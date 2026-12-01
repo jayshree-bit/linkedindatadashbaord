@@ -1,0 +1,84 @@
+import mongoose from "mongoose";
+
+export const createCdqaSchema = ({ requireCallVerified = true } = {}) => {
+  const cdqaSchema = new mongoose.Schema(
+  {
+    employeeCode: { type: String, trim: true, default: "" },
+    employeeName: { type: String, trim: true, default: "" },
+    uploadedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+      index: true,
+    },
+    uploadedByName: { type: String, trim: true, required: true },
+    date: { type: Date, default: null },
+    linkedinLastUpdatedAt: { type: Date, default: null },
+    linkedinLastAttemptAt: { type: Date, default: null },
+    campaign: { type: String, trim: true, default: "" },
+
+    firstName: { type: String, trim: true, default: "" },
+    lastName: { type: String, trim: true, default: "" },
+    companyName: { type: String, trim: true, default: "" },
+    emailAddress: { type: String, trim: true, lowercase: true, default: "" },
+
+    specificTitle: { type: String, trim: true, default: "" },
+    jobLevel: { type: String, trim: true, default: "" },
+    jobRole: { type: String, trim: true, default: "" },
+    phoneNumber: { type: String, trim: true, default: "" },
+
+    address1: { type: String, trim: true, default: "" },
+    address2: { type: String, trim: true, default: "" },
+    city: { type: String, trim: true, default: "" },
+    state: { type: String, trim: true, default: "" },
+    zipcode: { type: String, trim: true, default: "" },
+    country: { type: String, trim: true, default: "" },
+
+    mainIndustry: { type: String, trim: true, default: "" },
+    industry: { type: String, trim: true, default: "" },
+    companyEmployeeCount: { type: String, trim: true, default: "" },
+    seeAllEmployeeSize: { type: String, trim: true, default: "" },
+    employeeSize: { type: String, trim: true, default: "" },
+    exactRevenue: { type: String, trim: true, default: "" },
+    revenue: { type: String, trim: true, default: "" },
+    competitors: { type: String, trim: true, default: "" },
+
+    companyDomain: { type: String, trim: true, default: "" },
+    website: { type: String, trim: true, default: "" },
+    companyLinkedinUrl: { type: String, trim: true, default: "" },
+    linkedinProfileLink: { type: String, trim: true, default: "" },
+    linkedinProfileLinkSN: { type: String, trim: true, default: "" },
+    revenueLink: { type: String, trim: true, default: "" },
+
+    sicCode: { type: String, trim: true, default: "" },
+    naicsCode: { type: String, trim: true, default: "" },
+    linkedinEmploymentStartDate: { type: String, trim: true, default: "" },
+    linkedinEmploymentEndDate: { type: String, trim: true, default: "" },
+    linkedinLocation: { type: String, trim: true, default: "" },
+    linkedinAbout: { type: String, trim: true, default: "" },
+
+    prospectTenure: { type: String, trim: true, default: "" },
+    raComment: { type: String, trim: true, default: "" },
+    addressLink: { type: String, trim: true, default: "" },
+    callNotes: { type: String, trim: true, default: "" },
+    dispositions: { type: String, trim: true, default: "" },
+    note1: { type: String, trim: true, default: "" },
+    note2: { type: String, trim: true, default: "" },
+    note3: { type: String, trim: true, default: "" },
+    call_verified: {
+      type: String,
+      trim: true,
+      ...(requireCallVerified
+        ? { required: [true, "Call Verified is required."] }
+        : { default: "" }),
+    },
+  },
+  { timestamps: true },
+);
+
+  cdqaSchema.index({ createdAt: -1, _id: -1 });
+  cdqaSchema.index({ uploadedBy: 1, createdAt: 1 });
+  return cdqaSchema;
+};
+
+export default mongoose.model("cdqa", createCdqaSchema());

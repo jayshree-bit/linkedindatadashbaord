@@ -7,6 +7,7 @@ import {
   markAllNotificationsRead,
   clearAllNotifications,
 } from '../features/notificationSlice';
+import { getNotificationPresentation } from '../utils/notificationPresentation';
 
 export default function NotificationPage() {
   const dispatch = useDispatch();
@@ -109,22 +110,27 @@ export default function NotificationPage() {
           </div>
         ) : (
           <div className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-            {allItems.map((item) => (
-              <div
-                key={item.id || item._id}
-                className="border-b border-slate-100 p-4 last:border-b-0 dark:border-slate-800"
-              >
+            {allItems.map((item) => {
+              const presentation = getNotificationPresentation(item.type);
+              const NotificationIcon = presentation.Icon;
+              return (
+                <div
+                  key={item.id || item._id}
+                  className="border-b border-slate-100 p-4 last:border-b-0 dark:border-slate-800"
+                >
                 <div className="flex items-start gap-3">
                   <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-xl dark:bg-indigo-950">
-                    {item.type === 'company' ? '🏢' : '👥'}
+                    <NotificationIcon
+                      aria-hidden="true"
+                      className="text-indigo-600 dark:text-indigo-300"
+                      size={19}
+                    />
                   </div>
 
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <h2 className="font-semibold">
-                        {item.type === 'company'
-                          ? 'Company import'
-                          : 'Prospect import'}
+                        {presentation.title}
                       </h2>
 
                       <span
@@ -174,6 +180,11 @@ export default function NotificationPage() {
                         Companies imported: {item.companyCount ?? item.totalImported ?? 0}
                       </p>
                     )}
+                    {presentation.dataUpload && (
+                      <p className="mt-2 text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                        {presentation.countLabel}: {item.totalImported ?? 0}
+                      </p>
+                    )}
 
                     <p className="mt-2 text-xs text-slate-400">
                       {item.createdAt
@@ -182,8 +193,9 @@ export default function NotificationPage() {
                     </p>
                   </div>
                 </div>
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </div>
         )}
 

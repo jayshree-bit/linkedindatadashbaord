@@ -1,5 +1,6 @@
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
+import { hasPermission } from '../utils/permissions.js';
 
 export const authenticate = async (req, res, next) => {
   try {
@@ -65,6 +66,6 @@ export const authenticate = async (req, res, next) => {
 export const authorize = (resource, action) => (req, res, next) => {
   const r = typeof resource === 'function' ? resource(req) : resource;
   const a = typeof action === 'function' ? action(req) : action;
-  if (req.user?.role?.permissions?.[r]?.[a]) return next();
+  if (hasPermission(req.user, r, a)) return next();
   res.status(403).json({ message: `No ${a} permission for ${r}` });
 };

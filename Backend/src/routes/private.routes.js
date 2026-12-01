@@ -10,14 +10,18 @@ import {
   getCompanyImportStatus,
 } from '../controllers/companyImport.controller.js';
 import * as rawImport from '../controllers/rawImport.controller.js';
+import * as cdqa from '../controllers/cdqa.controller.js';
+import * as abm from '../controllers/abm.controller.js';
 import { getUserActivities } from "../controllers/userActivity.controller.js";
 import { userActivityLogger } from "../middleware/userActivityLogger.js";
+import productivityRoutes from "./productivity.routes.js";
 
 
 const r = Router();
 r.use(authenticate);
 r.use(userActivityLogger);
 r.use(authenticate); // everything below needs a valid token
+r.use("/productivity", productivityRoutes);
 //User Activity routes  
 r.get(
   "/user-activities",
@@ -50,7 +54,13 @@ r.get("/data/:resource/export", authorize(resource, action), data.exportExcel);
 r.get("/data/:resource/export-start", authorize(resource, action), data.startExport);
 r.get("/data/:resource/export-status/:jobId", authorize(resource, action), data.exportStatus);
 r.get("/data/:resource/export-file/:jobId", authorize(resource, action), data.exportFile);
+r.post("/data/cdqa", authorize("cdqa", "edit"), cdqa.createCdqa);
+r.post("/data/cd", authorize("cd", "edit"), cdqa.createCd);
+r.post("/data/abm", authorize("abm", "edit"), abm.createAbm);
 r.post("/data/:resource", authorize(resource, action), data.add);
+r.put("/data/cdqa/:id", authorize("cdqa", "edit"), cdqa.updateCdqa);
+r.put("/data/cd/:id", authorize("cd", "edit"), cdqa.updateCd);
+r.put("/data/abm/:id", authorize("abm", "edit"), abm.updateAbm);
 r.put("/data/:resource/:id", authorize(resource, action), data.edit);
 r.delete("/data/:resource/:id", authorize(resource, action), data.del);
 r.get(
@@ -65,7 +75,7 @@ r.get(
 );
 r.get(
   "/dashboard",
-  authorize("prospect", "view"),
+  authorize("dashboard", "view"),
   getDashboard
 );
 r.post("/:resource/update-linkedin",authorize("prospect", "view"), data.updateLinkedinProfiles);
@@ -93,6 +103,40 @@ r.post(
   authorize("prospect", "edit"),
   excelUpload.single("file"),
   importProspectsExcel,
+);
+
+r.post(
+  "/data/cdqa/import-excel",
+  authorize("cdqa", "edit"),
+  excelUpload.single("file"),
+  cdqa.importCdqaExcel,
+);
+r.post(
+  "/data/cd/import-excel",
+  authorize("cd", "edit"),
+  excelUpload.single("file"),
+  cdqa.importCdExcel,
+);
+r.get(
+  "/data/cdqa/import-template",
+  authorize("cdqa", "edit"),
+  cdqa.downloadCdqaImportTemplate,
+);
+r.get(
+  "/data/cd/import-template",
+  authorize("cd", "edit"),
+  cdqa.downloadCdImportTemplate,
+);
+r.post(
+  "/data/abm/import-excel",
+  authorize("abm", "edit"),
+  excelUpload.single("file"),
+  abm.importAbmExcel,
+);
+r.get(
+  "/data/abm/import-template",
+  authorize("abm", "edit"),
+  abm.downloadAbmImportTemplate,
 );
 
 r.get(

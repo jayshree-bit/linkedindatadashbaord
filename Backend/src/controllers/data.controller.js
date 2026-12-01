@@ -190,7 +190,9 @@ const wrap = (fn) => async (req, res, next) => {
 };
 
 // req.query carries page, limit, search, sortBy, sortOrder and filters.
-export const getAll = wrap((req) => svc.list(req.params.resource, req.query));
+export const getAll = wrap((req) =>
+  svc.list(req.params.resource, req.query, req.user),
+);
 
 export const getCompanyDomainHistory = async (req, res, next) => {
   const domain =
@@ -243,17 +245,17 @@ export const getCompanyDomainHistory = async (req, res, next) => {
 export const add = wrap((req) => svc.create(req.params.resource, req.body));
 
 export const edit = wrap((req) =>
-  svc.update(req.params.resource, req.params.id, req.body),
+  svc.update(req.params.resource, req.params.id, req.body, req.user),
 );
 
 export const del = wrap(async (req) => {
-  await svc.remove(req.params.resource, req.params.id);
+  await svc.remove(req.params.resource, req.params.id, req.user);
   return { ok: true };
 });
 
 // Distinct values for the column filter checklist.
 export const distinctValues = wrap((req) =>
-  svc.distinct(req.params.resource, req.params.field, req.query),
+  svc.distinct(req.params.resource, req.params.field, req.query, req.user),
 );
 
 /* ====================================================================
@@ -292,10 +294,10 @@ export const exportExcel = async (req, res, next) => {
 
     if (columns.length > 0) {
       // Projection: only the visible columns are read from MongoDB.
-      cursor = svc.exportCursor(resource, req.query, dbFields);
+      cursor = svc.exportCursor(resource, req.query, dbFields, req.user);
     } else {
       // No columns sent: read everything and use the first record's keys.
-      cursor = svc.exportCursor(resource, req.query);
+      cursor = svc.exportCursor(resource, req.query, [], req.user);
       first = await cursor.next();
       columns = Object.keys(first || {})
         .filter((k) => !["_id", "__v"].includes(k))
@@ -401,7 +403,7 @@ const parseColumns = (raw) => {
     .map((c) => ({ key: c.key, name: String(c.name || c.key) }));
 };
 
-async function buildExportFile(job, resource, query) {
+async function buildExportFile(job, resource, query, user) {
   let cursor;
   try {
     let columns = parseColumns(query.columns);
@@ -409,9 +411,9 @@ async function buildExportFile(job, resource, query) {
     let first = null;
 
     if (columns.length) {
-      cursor = svc.exportCursor(resource, query, dbFields);
+      cursor = svc.exportCursor(resource, query, dbFields, user);
     } else {
-      cursor = svc.exportCursor(resource, query);
+      cursor = svc.exportCursor(resource, query, [], user);
       first = await cursor.next();
       columns = Object.keys(first || {})
         .filter((k) => !["_id", "__v"].includes(k))
@@ -495,7 +497,7 @@ export const startExport = (req, res) => {
   res.status(202).json({ jobId: job.id });
 
   // Not awaited: the response is already sent.
-  buildExportFile(job, req.params.resource, req.query);
+  buildExportFile(job, req.params.resource, req.query, req.user);
 };
 
 const ownJob = (req) => {

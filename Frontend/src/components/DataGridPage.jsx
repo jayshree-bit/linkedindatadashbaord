@@ -2596,7 +2596,7 @@ export default function DataGridPage({
               style={{
                 width: `${linkedinJob.total ? ((linkedinJob.processed ?? 0) / linkedinJob.total) * 100 : 0}%`,
                 height: "100%",
-                background: "#0f9f92",
+                background: "#ef5b24",
                 transition: "width .3s",
               }}
             />

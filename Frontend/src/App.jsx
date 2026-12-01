@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 
-import { fetchMe } from "./features/authSlice";
+import { can, fetchMe } from "./features/authSlice";
 import ProtectedRoute from "./components/ProtectedRoute";
 import Layout from "./components/layout/Layout";
 
@@ -15,6 +15,28 @@ import DashboardProspects from "./pages/Prospects/Dashboard";
 import NotificationPage from "./pages/NotificationPage";
 import UserActivityPage from "./pages/UserActivityPage";
 import RawDataPage from "./pages/RawDataPage";
+import Cdqa, { Cd } from "./pages/Cdqa";
+import Abm from "./pages/Abm";
+import { ProductivityDashboard, DailyProductivity } from "./pages/ProductivityDashboard";
+import ProductivityTargets from "./pages/ProductivityTargets";
+import ProductivityReports from "./pages/ProductivityReports";
+
+const getLandingPath = (user) => {
+  const isStandardUser = user?.role?.name?.toLowerCase() === "user";
+  const routes = [
+    ...(isStandardUser ? [["productivity", "/productivity/dashboard"]] : []),
+    ["dashboard", "/dashboard"],
+    ["prospect", "/prospects/viewall"],
+    ["company", "/companies"],
+    ["cdqa", "/cdqa"],
+    ["cd", "/cd"],
+    ["abm", "/abm"],
+    ...(!isStandardUser ? [["productivity", "/productivity/dashboard"]] : []),
+    ["user", "/users"],
+  ];
+  return routes.find(([resource]) => can(user, resource, "view"))?.[1] || "/dashboard";
+};
+
 export default function App() {
   const dispatch = useDispatch();
   const { initialized, user } = useSelector((state) => state.auth);
@@ -36,7 +58,7 @@ export default function App() {
       {/* Login */}
       <Route
         path="/login"
-        element={user ? <Navigate to="/dashboard" replace /> : <Login />}
+        element={user ? <Navigate to={getLandingPath(user)} replace /> : <Login />}
       />
 
       {/* Shared layout */}
@@ -47,13 +69,13 @@ export default function App() {
           </ProtectedRoute>
         }
       >
-        <Route path="/" element={<Navigate to="/dashboard" replace />} />
+        <Route path="/" element={<Navigate to={getLandingPath(user)} replace />} />
 
-        {/* Admin-only dashboard */}
+        {/* Dashboard access is controlled by its permission. */}
         <Route
           path="/dashboard"
           element={
-            <ProtectedRoute>
+            <ProtectedRoute resource="dashboard">
               <Dashboard />
             </ProtectedRoute>
           }
@@ -108,6 +130,70 @@ export default function App() {
           element={
             <ProtectedRoute resource="company">
               <RawDataPage resource="company" />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/cdqa"
+          element={
+            <ProtectedRoute resource="cdqa">
+              <Cdqa />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/cd"
+          element={
+            <ProtectedRoute resource="cd">
+              <Cd />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/abm"
+          element={
+            <ProtectedRoute resource="abm">
+              <Abm />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/productivity/dashboard"
+          element={
+            <ProtectedRoute resource="productivity">
+              <ProductivityDashboard />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/productivity/daily"
+          element={
+            <ProtectedRoute resource="productivity">
+              <DailyProductivity />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/productivity/targets"
+          element={
+            <ProtectedRoute resource="productivity">
+              <ProductivityTargets />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/productivity/reports/monthly"
+          element={
+            <ProtectedRoute resource="productivity">
+              <ProductivityReports />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/productivity/reports/employees"
+          element={
+            <ProtectedRoute resource="productivity">
+              <ProductivityReports mode="yearly" />
             </ProtectedRoute>
           }
         />

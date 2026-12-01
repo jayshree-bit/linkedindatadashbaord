@@ -6,15 +6,39 @@ import Company from './models/Company.js';
 
 const P = (view, edit) => ({ view, edit });
 const roles = [
-  { name: 'Admin',   permissions: { prospect: P(true, true),  company: P(true, true),  user: P(true, true) } },
-  { name: 'Manager', permissions: { prospect: P(true, true),  company: P(true, true),  user: P(false, false) } },
-  { name: 'User',    permissions: { prospect: P(true, false), company: P(true, false), user: P(false, false) } },
+  { name: 'Admin',   permissions: { dashboard: P(true, false), prospect: P(true, true),  company: P(true, true),  cdqa: P(true, true),  cd: P(true, true),  abm: P(true, true),  productivity: { ...P(true, true), team: true }, user: P(true, true) } },
+  { name: 'Manager', permissions: { dashboard: P(true, false), prospect: P(true, true),  company: P(true, true),  cdqa: P(true, true),  cd: P(true, true),  abm: P(true, true),  productivity: { ...P(true, false), team: true }, user: P(false, false) } },
+  { name: 'User',    permissions: { dashboard: P(false, false), prospect: P(true, false), company: P(true, false), cdqa: P(true, false), cd: P(true, false), abm: P(true, false), productivity: { ...P(true, false), team: false }, user: P(false, false) } },
 ];
 
 export const seed = async () => {
   for (const r of roles) {
     // create only; later permission changes made in the UI are not overwritten
     await Role.updateOne({ name: r.name }, { $setOnInsert: r }, { upsert: true });
+    await Role.updateOne(
+      { name: r.name, 'permissions.dashboard': { $exists: false } },
+      { $set: { 'permissions.dashboard': r.permissions.dashboard } },
+    );
+    await Role.updateOne(
+      { name: r.name, 'permissions.productivity': { $exists: false } },
+      { $set: { 'permissions.productivity': r.permissions.productivity } },
+    );
+    await Role.updateOne(
+      { name: r.name, 'permissions.productivity.team': { $exists: false } },
+      { $set: { 'permissions.productivity.team': r.permissions.productivity.team } },
+    );
+    await Role.updateOne(
+      { name: r.name, 'permissions.cdqa': { $exists: false } },
+      { $set: { 'permissions.cdqa': r.permissions.cdqa } },
+    );
+    await Role.updateOne(
+      { name: r.name, 'permissions.cd': { $exists: false } },
+      { $set: { 'permissions.cd': r.permissions.cd } },
+    );
+    await Role.updateOne(
+      { name: r.name, 'permissions.abm': { $exists: false } },
+      { $set: { 'permissions.abm': r.permissions.abm } },
+    );
   }
   const admin = await Role.findOne({ name: 'Admin' });
   const email = process.env.ADMIN_EMAIL.toLowerCase();

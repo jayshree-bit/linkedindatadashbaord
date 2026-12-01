@@ -2,36 +2,38 @@
 @custom-variant dark (&:where(.dark, .dark *));
 :root {
   color-scheme: light;
+  --font-lato: "Lato";
+  --default-font-family: var(--font-lato), Arial, Helvetica, sans-serif;
   --ink: #17243b;
   --muted: #68778f;
   --line: #e4e9f2;
   --bg: #f5f7fc;
-  --brand: #0f9f92;
+  --brand: #ef5b24;
   --danger: #c62828;
   --app-canvas: #f5f7fc;
   --app-card-shadow: 0 2px 8px rgb(23 36 59 / 5%), 0 14px 34px rgb(23 36 59 / 3%);
-  --color-indigo-50: #f0fdfa;
-  --color-indigo-100: #ccfbf1;
-  --color-indigo-200: #99f6e4;
-  --color-indigo-300: #5eead4;
-  --color-indigo-400: #2dd4bf;
-  --color-indigo-500: #14b8a6;
-  --color-indigo-600: #0f9f92;
-  --color-indigo-700: #0f766e;
-  --color-indigo-800: #115e59;
-  --color-indigo-900: #134e4a;
-  --color-indigo-950: #042f2e;
-  --color-violet-50: #f0f9ff;
-  --color-violet-100: #e0f2fe;
-  --color-violet-200: #bae6fd;
-  --color-violet-300: #7dd3fc;
-  --color-violet-400: #38bdf8;
-  --color-violet-500: #0ea5e9;
-  --color-violet-600: #0284c7;
-  --color-violet-700: #0369a1;
-  --color-violet-800: #075985;
-  --color-violet-900: #0c4a6e;
-  --color-violet-950: #082f49;
+  --color-indigo-50: #fff7ed;
+  --color-indigo-100: #ffedd5;
+  --color-indigo-200: #fed7aa;
+  --color-indigo-300: #fdba74;
+  --color-indigo-400: #fb923c;
+  --color-indigo-500: #f97316;
+  --color-indigo-600: #ea580c;
+  --color-indigo-700: #c2410c;
+  --color-indigo-800: #9a3412;
+  --color-indigo-900: #7c2d12;
+  --color-indigo-950: #431407;
+  --color-violet-50: #fffbeb;
+  --color-violet-100: #fef3c7;
+  --color-violet-200: #fde68a;
+  --color-violet-300: #fcd34d;
+  --color-violet-400: #fbbf24;
+  --color-violet-500: #f59e0b;
+  --color-violet-600: #d97706;
+  --color-violet-700: #b45309;
+  --color-violet-800: #92400e;
+  --color-violet-900: #78350f;
+  --color-violet-950: #451a03;
   --color-purple-50: #fffbeb;
   --color-purple-100: #fef3c7;
   --color-purple-200: #fde68a;
@@ -51,7 +53,7 @@ html.dark {
   --muted: #9aa9be;
   --line: #29374d;
   --bg: #0b1322;
-  --brand: #2dd4bf;
+  --brand: #ff875a;
   --app-canvas: #0b1322;
   --app-card-shadow: 0 2px 12px rgb(0 0 0 / 16%);
 }
@@ -60,7 +62,7 @@ body {
   margin: 0;
   min-width: 320px;
   min-height: 100vh;
-  font-family: "Manrope", "Segoe UI", sans-serif;
+  font-family: var(--default-font-family);
   color: var(--ink);
   background: var(--bg);
   font-feature-settings: "ss01" on;
@@ -69,12 +71,12 @@ body {
 }
 
 ::selection {
-  color: #134e4a;
-  background: #99f6e4;
+  color: #7c2d12;
+  background: #fed7aa;
 }
 
 :focus-visible {
-  outline-color: #0f9f92;
+  outline-color: #ef5b24;
 }
 
 @layer components {
@@ -200,8 +202,8 @@ body {
 }
 
 .grid-toolbar input[type="search"]:focus {
-  border-color: #0f9f92;
-  box-shadow: 0 0 0 2px #0f9f9222;
+  border-color: #ef5b24;
+  box-shadow: 0 0 0 2px #ef5b2422;
 }
 
 .column-menu-container {
@@ -321,8 +323,8 @@ body {
 .app-main {
   background-color: var(--app-canvas);
   background-image:
-    radial-gradient(ellipse at 12% 0%, rgb(20 184 166 / 7%), transparent 34rem),
-    radial-gradient(ellipse at 92% 18%, rgb(14 165 233 / 5%), transparent 30rem);
+    radial-gradient(ellipse at 12% 0%, rgb(239 91 36 / 7%), transparent 34rem),
+    radial-gradient(ellipse at 92% 18%, rgb(245 158 11 / 5%), transparent 30rem);
 }
 
 .app-topbar {
@@ -334,12 +336,12 @@ body {
 }
 
 .app-sidebar .bg-indigo-50 {
-  background-image: linear-gradient(110deg, #ccfbf1, #e0f2fe);
+  background-image: linear-gradient(110deg, #fff7ed, #ffedd5);
 }
 
 .app-sidebar .bg-indigo-600 {
-  background-image: linear-gradient(140deg, #14b8a6, #0f9f92 58%, #0284c7);
-  box-shadow: 0 5px 14px rgb(15 159 146 / 25%);
+  background-image: linear-gradient(140deg, #fb923c, #ef5b24 58%, #c2410c);
+  box-shadow: 0 5px 14px rgb(239 91 36 / 25%);
 }
 
 .app-main .rounded-2xl.border {
@@ -354,8 +356,8 @@ body {
 
 html.dark .app-main {
   background-image:
-    radial-gradient(ellipse at 12% 0%, rgb(20 184 166 / 11%), transparent 34rem),
-    radial-gradient(ellipse at 92% 18%, rgb(14 165 233 / 7%), transparent 30rem);
+    radial-gradient(ellipse at 12% 0%, rgb(239 91 36 / 11%), transparent 34rem),
+    radial-gradient(ellipse at 92% 18%, rgb(245 158 11 / 7%), transparent 30rem);
 }
 
 html.dark .app-topbar {
@@ -367,7 +369,7 @@ html.dark .app-sidebar {
 }
 
 html.dark .app-sidebar .bg-indigo-50 {
-  background-image: linear-gradient(110deg, rgb(45 212 191 / 16%), rgb(56 189 248 / 10%));
+  background-image: linear-gradient(110deg, rgb(249 115 22 / 16%), rgb(234 88 12 / 10%));
 }
 
 @media (max-width: 640px) {

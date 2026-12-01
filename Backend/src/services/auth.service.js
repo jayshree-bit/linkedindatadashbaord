@@ -8,8 +8,11 @@ export const publicUser = (u) => ({
   email: u.email,
   username: u.username,
   name: u.name,
+  employeeCode: u.employeeCode || "",
   profilePhoto: u.profilePhoto || null,
+  department: u.department || "",
   phone: u.phone,
+  permissionOverrides: u.permissionOverrides || {},
   role: u.role,
 });
 

@@ -5,8 +5,8 @@ import { Eye, EyeOff, Mail, Lock, ShieldCheck, Loader2 } from 'lucide-react';
 
 /*
   Palette (from your index.css overrides):
-  indigo-*  -> teal   (brand, #0f9f92 at 600)
-  violet-*  -> sky
+  indigo-*  -> orange (brand, #ea580c at 600)
+  violet-*  -> amber
   purple-*  -> amber  (accent)
 */
 
@@ -43,8 +43,11 @@ export default function Login() {
     e.preventDefault();
 
     try {
-      await login(email, password);
-      navigate('/dashboard', { replace: true });
+      const { user: authenticatedUser } = await login(email, password);
+      navigate(
+        authenticatedUser?.role?.name?.toLowerCase() === 'user' ? '/' : '/dashboard',
+        { replace: true },
+      );
     } catch (err) {
       console.error('Login failed:', err);
     }

@@ -1,3 +1,5 @@
 *.venv
 .env
 __pycache__
+*python312env
+python312env

@@ -4,7 +4,6 @@ import { can } from '../features/authSlice';
 
 export default function ProtectedRoute({
   resource,
-  adminOnly = false,
   children,
 }) {
   const { user, initialized } = useSelector((state) => state.auth);
@@ -22,11 +21,6 @@ export default function ProtectedRoute({
         state={{ from: location }}
       />
     );
-  }
-
-  // Dashboard is restricted to Admin.
-  if (adminOnly && user.role?.name?.toLowerCase() !== 'admin') {
-    return <p className="p-6 text-red-600">You do not have access to this page.</p>;
   }
 
   // Permission checks for other pages.

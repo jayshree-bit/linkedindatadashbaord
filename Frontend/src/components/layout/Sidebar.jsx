@@ -1,29 +1,44 @@
 import { useState } from "react";
 import { NavLink, useLocation } from "react-router-dom";
+import {
+  BarChart3,
+  Briefcase,
+  Building2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ClipboardList,
+  FileBarChart,
+  History,
+  LayoutDashboard,
+  Target,
+  UserRound,
+  Users,
+} from "lucide-react";
 import { can } from "../../features/authSlice";
 
 const navigation = [
   {
-    label: "OVERVIEW",
+    label: "Overview",
     items: [
       {
         name: "Dashboard",
         path: "/dashboard",
-        icon: "▦",
-        resource: null,
+        icon: LayoutDashboard,
+        resource: "dashboard",
       },
     ],
   },
   {
-    label: "WORKSPACE",
+    label: "Sales workspace",
     items: [
       {
         name: "Prospects",
         path: "/prospects",
-        icon: "♙",
+        icon: Briefcase,
         resource: "prospect",
         children: [
-          { name: "Dashboard", path: "/prospects/dashbaord" },
+          { name: "Overview", path: "/prospects/dashbaord" },
           { name: "All Prospects", path: "/prospects/viewall" },
           { name: "Raw Prospects", path: "/prospects/raw" },
         ],
@@ -31,40 +46,70 @@ const navigation = [
       {
         name: "Companies",
         path: "/companies",
-        icon: "▤",
+        icon: Building2,
         resource: "company",
         children: [
           { name: "All Companies", path: "/companies" },
           { name: "Raw Companies", path: "/companies/raw" },
         ],
       },
+    ],
+  },
+  {
+    label: "Productivity",
+    items: [
       {
-        name: "User management",
-        path: "/users",
-        icon: "♧",
-        resource: "user",
+        name: "Productivity",
+        path: "/productivity/dashboard",
+        icon: BarChart3,
+        resource: "productivity",
+        children: [
+          { name: "Dashboard", path: "/productivity/dashboard" },
+          { name: "Daily Productivity", path: "/productivity/daily" },
+          {
+            name: "Monthly Targets",
+            path: "/productivity/targets",
+            resource: "productivity",
+            action: "edit",
+          },
+          { name: "Monthly Reports", path: "/productivity/reports/monthly" },
+          { name: "Employee Reports", path: "/productivity/reports/employees" },
+        ],
       },
-      {
-        name: "User Activity",
-        path: "/user-activities",
-        icon: "♙",
-        resource: "user",
-      },
+    ],
+  },
+  {
+    label: "Data entry",
+    items: [
+      { name: "CDQA", path: "/cdqa", icon: ClipboardList, resource: "cdqa" },
+      { name: "CD", path: "/cd", icon: FileBarChart, resource: "cd" },
+      { name: "ABM", path: "/abm", icon: Target, resource: "abm" },
+    ],
+  },
+  {
+    label: "Administration",
+    items: [
+      { name: "User management", path: "/users", icon: Users, resource: "user" },
+      { name: "User activity", path: "/user-activities", icon: History, resource: "user" },
     ],
   },
 ];
 
 export default function Sidebar({ user, isOpen, onClose, mini, onToggleMini }) {
   const location = useLocation();
+  const [expandedMenus, setExpandedMenus] = useState({});
+  const displayName = user?.name || user?.username || user?.email || "Workspace user";
+  const initials = displayName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0].toUpperCase())
+    .join("");
 
-  const [expandedMenus, setExpandedMenus] = useState({
-    Prospects: true,
-  });
-
-  const toggleSubmenu = (name) => {
+  const toggleSubmenu = (name, isExpanded) => {
     setExpandedMenus((previous) => ({
       ...previous,
-      [name]: !previous[name],
+      [name]: !isExpanded,
     }));
   };
 
@@ -90,25 +135,26 @@ export default function Sidebar({ user, isOpen, onClose, mini, onToggleMini }) {
       >
         {/* Brand */}
         <div
-          className={`relative flex h-20 shrink-0 items-center border-b
+          className={`relative flex h-24 shrink-0 items-center border-b
             border-slate-200 dark:border-slate-800
-            ${mini ? "justify-center px-2" : "justify-between px-5"}`}
+            ${mini ? "justify-center px-2" : "justify-between px-3"}`}
         >
-          <div className="flex min-w-0 items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-600 text-xl font-bold text-white shadow-sm">
-              P
-            </div>
-
-            {!mini && (
-              <div className="min-w-0">
-                <h1 className="whitespace-nowrap text-lg font-bold tracking-tight text-slate-900 dark:text-white">
-                  Prospect
-                  <span className="text-indigo-600 dark:text-indigo-400">
-                    Flow
-                  </span>
-                </h1>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Sales intelligence
+          <div className={`min-w-0 ${mini ? "" : "flex-1 pr-2"}`}>
+            {mini ? (
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-600 text-lg font-extrabold text-white shadow-sm ring-4 ring-orange-50 dark:ring-orange-500/10">
+                M
+              </div>
+            ) : (
+              <div className="w-full">
+                <div className="flex h-11 w-full items-center justify-center rounded-lg bg-white px-2">
+                  <img
+                    src="/logo.webp"
+                    alt="Valasys Media"
+                    className="max-h-10 w-full object-contain"
+                  />
+                </div>
+                <p className="mt-1 text-center text-xs font-extrabold tracking-wide text-orange-700 dark:text-orange-400">
+                  MIS Database
                 </p>
               </div>
             )}
@@ -124,77 +170,88 @@ export default function Sidebar({ user, isOpen, onClose, mini, onToggleMini }) {
               dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-indigo-400
               lg:flex ${
                 mini
-                  ? "absolute -right-3 top-7 z-10 border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900"
+                    ? "absolute -right-3 top-10 z-10 border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900"
                   : ""
               }`}
           >
-            {mini ? "»" : "«"}
+            {mini ? <ChevronRight size={16} /> : <ChevronLeft size={16} />}
           </button>
         </div>
 
         {/* Navigation */}
-        <div
-          className={`flex-1 overflow-y-auto py-6 ${mini ? "px-2" : "px-3"}`}
-        >
+        <div className={`flex-1 overflow-y-auto py-5 ${mini ? "px-2" : "px-3"}`}>
           {navigation.map((group) => {
-            const visibleItems = group.items.filter(
-              (item) => !item.resource || can(user, item.resource, "view"),
-            );
+            const visibleItems = group.items
+              .map((item) => ({
+                ...item,
+                children: item.children?.filter((child) =>
+                  child.resource
+                    ? can(user, child.resource, child.action || "view")
+                    : child.action
+                      ? can(user, item.resource, child.action)
+                      : true,
+                ),
+              }))
+              .filter(
+                (item) =>
+                  (!item.resource || can(user, item.resource, "view")) &&
+                  (!item.children || item.children.length > 0),
+              );
 
             if (!visibleItems.length) return null;
 
             return (
-              <div key={group.label} className="mb-7">
+              <div key={group.label} className="mb-6 last:mb-0">
                 {!mini && (
-                  <p className="mb-3 px-3 text-[10px] font-bold tracking-[0.16em] text-slate-400 dark:text-slate-500">
+                  <p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400 dark:text-slate-500">
                     {group.label}
                   </p>
                 )}
 
-                <nav className="space-y-1">
+                <nav aria-label={group.label} className="space-y-1">
                   {visibleItems.map((item) => {
                     const hasChildren = Boolean(item.children?.length);
-
-                    const isExpanded =
-                      expandedMenus[item.name] ||
-                      item.children?.some(
-                        (child) => child.path === location.pathname,
-                      );
-
                     const isParentActive = hasChildren
                       ? item.children.some(
                           (child) => child.path === location.pathname,
                         )
                       : location.pathname === item.path;
+                    const isExpanded = expandedMenus[item.name] ?? isParentActive;
+                    const Icon = item.icon;
 
                     return (
                       <div key={item.path}>
                         <div
                           className={`flex items-center rounded-lg border
-                            transition-colors
+                            transition-all duration-200
                             ${
                               isParentActive
-                                ? "border-indigo-100 bg-indigo-50 text-indigo-700 dark:border-indigo-400/30 dark:bg-indigo-500/15 dark:text-indigo-300"
-                                : "border-transparent text-slate-600 dark:text-slate-300"
+                                ? "border-indigo-100 bg-indigo-50 text-indigo-700 shadow-sm dark:border-indigo-400/30 dark:bg-indigo-500/15 dark:text-indigo-300"
+                                : "border-transparent text-slate-600 hover:bg-slate-100/80 dark:text-slate-300 dark:hover:bg-slate-800/80"
                             }`}
                         >
                           {hasChildren ? (
                             <button
                               type="button"
                               title={mini ? item.name : undefined}
+                              aria-expanded={isExpanded}
+                              aria-controls={`sidebar-${item.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
                               onClick={() => {
                                 if (mini) {
                                   onToggleMini();
                                   return;
                                 }
-                                toggleSubmenu(item.name);
+                                toggleSubmenu(item.name, isExpanded);
                               }}
-                              className={`flex min-w-0 flex-1 items-center py-2.5 text-left text-sm font-medium
-                                hover:text-indigo-600 dark:hover:text-indigo-400
+                              className={`flex min-h-11 min-w-0 flex-1 items-center text-left text-[13px] font-semibold
                                 ${mini ? "justify-center px-2" : "gap-3 px-3"}`}
                             >
-                              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-lg">
-                                {item.icon}
+                              <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors ${
+                                isParentActive
+                                  ? "bg-white/80 text-indigo-600 dark:bg-slate-900/60 dark:text-indigo-300"
+                                  : "text-slate-500 dark:text-slate-400"
+                              }`}>
+                                <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
                               </span>
 
                               {!mini && (
@@ -202,13 +259,13 @@ export default function Sidebar({ user, isOpen, onClose, mini, onToggleMini }) {
                                   <span className="flex-1 truncate">
                                     {item.name}
                                   </span>
-                                  <span
-                                    className={`text-xs transition-transform ${
-                                      isExpanded ? "rotate-90" : ""
+                                  <ChevronDown
+                                    size={15}
+                                    aria-hidden="true"
+                                    className={`shrink-0 text-slate-400 transition-transform duration-200 ${
+                                      isExpanded ? "rotate-180" : ""
                                     }`}
-                                  >
-                                    ›
-                                  </span>
+                                  />
                                 </>
                               )}
                             </button>
@@ -217,11 +274,15 @@ export default function Sidebar({ user, isOpen, onClose, mini, onToggleMini }) {
                               to={item.path}
                               onClick={onClose}
                               title={mini ? item.name : undefined}
-                              className={`flex min-w-0 flex-1 items-center py-2.5 text-sm font-medium
+                              className={`flex min-h-11 min-w-0 flex-1 items-center text-[13px] font-semibold
                                 ${mini ? "justify-center px-2" : "gap-3 px-3"}`}
                             >
-                              <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-lg">
-                                {item.icon}
+                              <span className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                                isParentActive
+                                  ? "bg-white/80 text-indigo-600 dark:bg-slate-900/60 dark:text-indigo-300"
+                                  : "text-slate-500 dark:text-slate-400"
+                              }`}>
+                                <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
                               </span>
                               {!mini && (
                                 <span className="truncate">{item.name}</span>
@@ -232,7 +293,10 @@ export default function Sidebar({ user, isOpen, onClose, mini, onToggleMini }) {
 
                         {/* Submenu */}
                         {hasChildren && !mini && isExpanded && (
-                          <div className="ml-6 mt-1 space-y-1 border-l border-slate-200 pl-4 dark:border-slate-700">
+                          <div
+                            id={`sidebar-${item.name.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`}
+                            className="ml-7 mt-1.5 space-y-1 border-l border-slate-200 pl-3 dark:border-slate-700"
+                          >
                             {item.children.map((child) => (
                               <NavLink
                                 key={child.path}
@@ -240,14 +304,14 @@ export default function Sidebar({ user, isOpen, onClose, mini, onToggleMini }) {
                                 onClick={onClose}
                                 end
                                 className={({ isActive }) =>
-                                  `flex items-center gap-2 rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+                                  `flex min-h-9 items-center gap-2.5 rounded-lg px-3 py-2 text-[11px] font-medium transition-colors ${
                                     isActive
-                                      ? "bg-indigo-50 text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
-                                      : "text-slate-500 hover:bg-slate-50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white"
+                                      ? "bg-indigo-50 font-semibold text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-300"
+                                      : "text-slate-500 hover:bg-slate-100/80 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800/80 dark:hover:text-white"
                                   }`
                                 }
                               >
-                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" />
+                                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-70" />
                                 <span className="truncate">{child.name}</span>
                               </NavLink>
                             ))}
@@ -264,30 +328,27 @@ export default function Sidebar({ user, isOpen, onClose, mini, onToggleMini }) {
 
         {/* Workspace status */}
         {!mini ? (
-          <div className="shrink-0 border-t border-slate-200 p-4 dark:border-slate-800">
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-900">
-              <div className="mb-2 flex items-center gap-2">
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                <span className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                  Workspace active
-                </span>
+          <div className="shrink-0 border-t border-slate-200 p-3 dark:border-slate-800">
+            <div className="flex min-w-0 items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-2.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white text-xs font-bold text-indigo-700 shadow-sm dark:bg-slate-800 dark:text-indigo-300">
+                {initials || <UserRound size={16} aria-hidden="true" />}
               </div>
-
-              <p className="text-xs leading-5 text-slate-500 dark:text-slate-400">
-                Manage your sales pipeline and company data in one place.
-              </p>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
+                  {displayName}
+                </p>
+                <p className="mt-0.5 flex items-center gap-1.5 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                  {user?.role?.name || "Workspace member"}
+                </p>
+              </div>
             </div>
-
-            <p className="pt-4 text-center text-[11px] text-slate-400 dark:text-slate-500">
-              ProspectFlow · Workspace
-            </p>
           </div>
         ) : (
-          <div className="flex shrink-0 justify-center border-t border-slate-200 py-5 dark:border-slate-800">
-            <span
-              title="Workspace active"
-              className="h-2.5 w-2.5 rounded-full bg-emerald-500"
-            />
+          <div className="flex shrink-0 justify-center border-t border-slate-200 py-3 dark:border-slate-800">
+            <span title={`${displayName} — ${user?.role?.name || "Workspace member"}`} className="flex h-9 w-9 items-center justify-center rounded-lg bg-slate-100 text-xs font-bold text-indigo-700 dark:bg-slate-800 dark:text-indigo-300">
+              {initials || <UserRound size={16} aria-hidden="true" />}
+            </span>
           </div>
         )}
       </aside>

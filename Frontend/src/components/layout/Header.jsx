@@ -1,7 +1,16 @@
 import { useEffect, useState, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
-import { logoutUser } from "../../features/authSlice";
+import {
+  Bell,
+  ChevronDown,
+  LogOut,
+  Menu,
+  Moon,
+  Sun,
+  X,
+} from "lucide-react";
+import { can, logoutUser, profileUpdated } from "../../features/authSlice";
 import { io } from "socket.io-client";
 import {
   fetchNotifications,
@@ -11,7 +20,7 @@ import {
 } from "../../features/notificationSlice";
 import { uploadProfilePhoto } from "../../services/profileService";
 import { updateMyProfile } from "../../features/usersSlice";
-import {  profileUpdated } from "../../features/authSlice";
+import { getNotificationPresentation } from "../../utils/notificationPresentation";
 function getInitialTheme() {
   try {
     const savedTheme = localStorage.getItem("theme");
@@ -40,6 +49,7 @@ export default function Header({ user, onMenuClick }) {
   const [photoUploading, setPhotoUploading] = useState(false);
   const [photoError, setPhotoError] = useState("");
   const [uploadedProfilePhoto, setUploadedProfilePhoto] = useState(null);
+  const [failedProfilePhotoSrc, setFailedProfilePhotoSrc] = useState(null);
 
 const [editingProfile, setEditingProfile] = useState(false);
 const [profileName, setProfileName] = useState(user?.name || "");
@@ -129,6 +139,7 @@ dispatch(profileUpdated(result.user));
       // Adapt this to your existing AuthContext or Redux state
       // if the logged-in user is not managed with local useState.
       setUploadedProfilePhoto(updatedUser?.profilePhoto || null);
+      setFailedProfilePhotoSrc(null);
     } catch (error) {
       console.error("Profile photo upload failed:", error);
 
@@ -218,12 +229,24 @@ dispatch(profileUpdated(result.user));
     }
   };
 
-  const initials = (user?.name || user?.email || "U")
-    .split(/\s+/)
+  const initialsSource = [user?.name, user?.username, user?.email?.split("@")[0]]
+    .find((value) => typeof value === "string" && value.trim()) || "U";
+  const initials = initialsSource
+    .trim()
+    .split(/[\s._-]+/)
+    .filter(Boolean)
+    .slice(0, 2)
     .map((part) => part[0])
     .join("")
-    .slice(0, 2)
     .toUpperCase();
+  const profilePhoto = uploadedProfilePhoto || user?.profilePhoto;
+  const apiOrigin = (import.meta.env.VITE_API_URL || "http://localhost:5000/api")
+    .replace(/\/api\/?$/, "");
+  const profilePhotoSrc = profilePhoto
+    ? /^https?:\/\//i.test(profilePhoto)
+      ? profilePhoto
+      : `${apiOrigin}${profilePhoto}`
+    : null;
 
   const isDark = theme === "dark";
 
@@ -239,15 +262,15 @@ dispatch(profileUpdated(result.user));
               aria-label="Open navigation"
               className="rounded-xl border border-slate-200 p-2 text-xl text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800 lg:hidden"
             >
-              ☰
+              <Menu aria-hidden="true" size={18} />
             </button>
 
             <div className="min-w-0">
               <h2 className="truncate text-lg font-bold text-slate-900 dark:text-white sm:text-xl">
-                Workspace
+                MIS Database
               </h2>
               <p className="hidden text-xs text-slate-500 dark:text-slate-400 sm:block">
-                Welcome back! Here's your sales overview.
+                Operations workspace
               </p>
             </div>
           </div>
@@ -280,7 +303,7 @@ dispatch(profileUpdated(result.user));
               className="flex h-10 items-center justify-center gap-2 rounded-xl border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
               <span className="text-lg" aria-hidden="true">
-                {isDark ? "☀️" : "🌙"}
+                {isDark ? <Sun size={18} /> : <Moon size={18} />}
               </span>
               <span className="hidden sm:inline">
                 {isDark ? "Light" : "Dark"}
@@ -297,7 +320,7 @@ dispatch(profileUpdated(result.user));
                 onClick={handleOpenNotifications}
                 className="relative rounded-xl border border-slate-200 p-2.5 text-slate-600 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
-                <span aria-hidden="true">♧</span>
+                <Bell aria-hidden="true" size={18} />
 
                 {unreadCount > 0 && (
                   <span className="absolute -right-1 -top-1 flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1 text-[10px] font-bold text-white">
@@ -324,7 +347,7 @@ dispatch(profileUpdated(result.user));
                       aria-label="Close notifications"
                       className="rounded-lg px-2 py-1 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
                     >
-                      ✕
+                      <X aria-hidden="true" size={16} />
                     </button>
                   </div>
 
@@ -343,21 +366,26 @@ dispatch(profileUpdated(result.user));
                         </p>
                       </div>
                     ) : (
-                      notifications.slice(0, 10).map((item) => (
-                        <div
-                          key={item.id || item._id}
-                          className="border-b border-slate-100 px-4 py-3 last:border-b-0 dark:border-slate-800"
-                        >
+                      notifications.slice(0, 10).map((item) => {
+                        const presentation = getNotificationPresentation(item.type);
+                        const NotificationIcon = presentation.Icon;
+                        return (
+                          <div
+                            key={item.id || item._id}
+                            className="border-b border-slate-100 px-4 py-3 last:border-b-0 dark:border-slate-800"
+                          >
                           <div className="flex items-start gap-3">
                             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-indigo-50 text-lg dark:bg-indigo-950">
-                              {item.type === "company" ? "🏢" : "👥"}
+                              <NotificationIcon
+                                aria-hidden="true"
+                                className="text-indigo-600 dark:text-indigo-300"
+                                size={18}
+                              />
                             </div>
 
                             <div className="min-w-0 flex-1">
                               <p className="text-sm font-semibold text-slate-900 dark:text-white">
-                                {item.type === "company"
-                                  ? "Company import"
-                                  : "Prospect import"}
+                                {presentation.title}
                               </p>
 
                               <p className="mt-1 break-words text-sm text-slate-600 dark:text-slate-300">
@@ -387,6 +415,11 @@ dispatch(profileUpdated(result.user));
                                   {item.companyCount ?? item.totalImported ?? 0}
                                 </p>
                               )}
+                              {presentation.dataUpload && (
+                                <p className="mt-2 text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                                  {presentation.countLabel}: {item.totalImported ?? 0}
+                                </p>
+                              )}
 
                               <p className="mt-2 text-xs text-slate-400">
                                 {item.createdAt
@@ -407,8 +440,9 @@ dispatch(profileUpdated(result.user));
                               {item.status || "info"}
                             </span>
                           </div>
-                        </div>
-                      ))
+                          </div>
+                        );
+                      })
                     )}
                   </div>
 
@@ -441,37 +475,39 @@ dispatch(profileUpdated(result.user));
             <div className="hidden h-9 w-px bg-slate-200 dark:bg-slate-700 sm:block" />
 
             {/* User profile */}
-            <div className="flex items-center gap-2">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-violet-600 text-sm font-bold text-white shadow-md shadow-indigo-200 dark:shadow-none">
-                {uploadedProfilePhoto || user?.profilePhoto ? (
+            <button
+              type="button"
+              onClick={() => setProfileOpen(true)}
+              aria-label="Open user profile"
+              className="flex items-center gap-2 rounded-full border border-slate-200 py-1 pl-1 pr-2 text-left transition hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-orange-500 dark:border-slate-700 dark:hover:bg-slate-800"
+            >
+              <div className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-orange-500 to-amber-600 text-sm font-bold text-white">
+                {profilePhotoSrc && failedProfilePhotoSrc !== profilePhotoSrc ? (
                   <img
-                    src={`${import.meta.env.VITE_API_URL.replace(/\/api\/?$/, "")}${
-                      uploadedProfilePhoto || user?.profilePhoto
-                    }`}
-                    alt="Profile"
+                    src={profilePhotoSrc}
+                    alt=""
                     className="h-full w-full object-cover"
+                    onError={() => setFailedProfilePhotoSrc(profilePhotoSrc)}
                   />
                 ) : (
-                  <span>{initials}</span>
+                  <span aria-hidden="true">{initials}</span>
                 )}
               </div>
 
-              <button
-                type="button"
-                onClick={() => setProfileOpen(true)}
-                aria-label="Open user profile"
-                className="flex items-center gap-2 rounded-xl p-1.5 text-left transition hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:hover:bg-slate-800"
-              >
-                <div className="hidden max-w-32 sm:block">
-                  <p className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
-                    {user?.name || user?.username || "User"}
-                  </p>
-                  <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                    {user?.role?.name || "Member"}
-                  </p>
-                </div>
-              </button>
-            </div>
+              <div className="hidden max-w-32 sm:block">
+                <p className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
+                  {user?.name || user?.username || "User"}
+                </p>
+                <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                  {user?.role?.name || "Member"}
+                </p>
+              </div>
+              <ChevronDown
+                aria-hidden="true"
+                className="hidden text-slate-400 sm:block"
+                size={15}
+              />
+            </button>
 
             {/* Logout */}
             <button
@@ -483,7 +519,7 @@ dispatch(profileUpdated(result.user));
               <span className="hidden sm:inline">
                 {loggingOut ? "Signing out..." : "Log out"}
               </span>
-              <span className="sm:hidden">↪</span>
+              <LogOut aria-hidden="true" className="sm:hidden" size={17} />
             </button>
           </div>
         </div>
@@ -543,13 +579,12 @@ dispatch(profileUpdated(result.user));
               aria-label="Upload or change profile photo"
               className="group relative flex h-20 w-20 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-xl font-bold text-white ring-2 ring-slate-200 transition hover:ring-indigo-400 disabled:cursor-wait dark:ring-slate-700"
             >
-              {uploadedProfilePhoto || user?.profilePhoto ? (
+              {profilePhotoSrc && failedProfilePhotoSrc !== profilePhotoSrc ? (
                 <img
-                  src={`${import.meta.env.VITE_API_URL.replace(/\/api\/?$/, "")}${
-                    uploadedProfilePhoto || user?.profilePhoto
-                  }`}
+                  src={profilePhotoSrc}
                   alt="Profile"
                   className="h-full w-full object-cover"
+                  onError={() => setFailedProfilePhotoSrc(profilePhotoSrc)}
                 />
               ) : (
                 <span>{initials}</span>
@@ -745,7 +780,16 @@ dispatch(profileUpdated(result.user));
           </h4>
 
           <div className="space-y-3">
-            {["prospect", "company", "user"].map((resource) => (
+            {[
+              "dashboard",
+              "prospect",
+              "company",
+              "cdqa",
+              "cd",
+              "abm",
+              "productivity",
+              "user",
+            ].map((resource) => (
               <div
                 key={resource}
                 className="flex items-center justify-between gap-3"
@@ -755,9 +799,11 @@ dispatch(profileUpdated(result.user));
                 </span>
 
                 <div className="flex gap-2">
-                  {["view", "edit"].map((action) => {
-                    const allowed =
-                      user?.role?.permissions?.[resource]?.[action] === true;
+                  {(resource === "productivity"
+                    ? ["view", "edit", "team"]
+                    : ["view", "edit"]
+                  ).map((action) => {
+                    const allowed = can(user, resource, action);
 
                     return (
                       <span
@@ -768,7 +814,7 @@ dispatch(profileUpdated(result.user));
                             : "bg-slate-200 text-slate-500 dark:bg-slate-700 dark:text-slate-400"
                         }`}
                       >
-                        {action}: {allowed ? "Yes" : "No"}
+                        {action === "team" ? "Team view" : action}: {allowed ? "Yes" : "No"}
                       </span>
                     );
                   })}

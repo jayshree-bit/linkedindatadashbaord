@@ -18,6 +18,11 @@ import {
 } from "recharts";
 import { can } from "../features/authSlice";
 import { fetchDashboard } from "../features/dataSlice";
+import { fetchAllNotifications } from "../features/notificationSlice";
+import {
+  getNotificationPresentation,
+  isDataUploadNotification,
+} from "../utils/notificationPresentation";
 import {
   exportFileApi,
   exportStartApi,
@@ -85,10 +90,10 @@ const buildTimeline = (from, to, prospects = [], companies = []) => {
 };
 
 const PALETTE = [
-  "#0f9f92",
+  "#ef5b24",
   "#10b981",
   "#f59e0b",
-  "#0284c7",
+  "#c2410c",
   "#f43f5e",
   "#06b6d4",
   "#ef4444",
@@ -188,7 +193,7 @@ function HBar({
   data,
   dataKey = "count",
   labelKey = "label",
-  color = "#0f9f92",
+  color = "#ef5b24",
   format = nf.format,
 }) {
   return (
@@ -284,6 +289,11 @@ export default function Dashboard() {
   const dispatch = useDispatch();
   const { user } = useSelector((state) => state.auth);
   const { data, loading, error } = useSelector((state) => state.data.dashboard);
+  const {
+    allItems: notifications,
+    allLoading: notificationsLoading,
+    allError: notificationsError,
+  } = useSelector((state) => state.notifications);
 
   const [from, setFrom] = useState(monthStart());
   const [to, setTo] = useState(today());
@@ -300,6 +310,10 @@ export default function Dashboard() {
     const request = dispatch(fetchDashboard({ from, to, limit: 10 }));
     return () => request.abort(); // ignore stale responses when dates change quickly
   }, [dispatch, from, to, invalidRange]);
+
+  useEffect(() => {
+    dispatch(fetchAllNotifications({ page: 1, limit: 50 }));
+  }, [dispatch]);
 
   useEffect(
     () => () => {
@@ -337,6 +351,10 @@ export default function Dashboard() {
   const jobLevelData = charts?.prospectsByJobLevel ?? [];
   const jobRoleData = charts?.prospectsByJobRole ?? [];
   const showSkeleton = loading && !data;
+  const uploadNotifications = useMemo(
+    () => notifications.filter(isDataUploadNotification).slice(0, 5),
+    [notifications],
+  );
 
   const presets = [
     { label: "Today", from: today(), to: today() },
@@ -590,6 +608,79 @@ export default function Dashboard() {
         </p>
       )}
 
+      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4 dark:border-slate-800">
+          <div>
+            <h2 className="font-semibold text-slate-900 dark:text-white">
+              Recent data uploads
+            </h2>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Latest CDQA, CD, and ABM activity
+            </p>
+          </div>
+          <Link
+            to="/notifications"
+            className="text-sm font-semibold text-orange-600 hover:text-orange-700 dark:text-orange-400"
+          >
+            View all notifications
+          </Link>
+        </div>
+
+        {notificationsError && (
+          <p
+            role="alert"
+            className="border-b border-rose-100 px-5 py-3 text-sm text-rose-700 dark:border-rose-900/50 dark:text-rose-300"
+          >
+            Could not load recent uploads: {notificationsError}
+          </p>
+        )}
+
+        {notificationsLoading && uploadNotifications.length === 0 ? (
+          <p className="px-5 py-6 text-sm text-slate-500 dark:text-slate-400">
+            Loading recent uploads...
+          </p>
+        ) : uploadNotifications.length === 0 ? (
+          <p className="px-5 py-6 text-sm text-slate-500 dark:text-slate-400">
+            No CDQA, CD, or ABM uploads yet.
+          </p>
+        ) : (
+          <div className="divide-y divide-slate-100 dark:divide-slate-800">
+            {uploadNotifications.map((item) => {
+              const presentation = getNotificationPresentation(item.type);
+              const UploadIcon = presentation.Icon;
+              return (
+                <div
+                  key={item.id || item._id}
+                  className="flex flex-wrap items-center gap-3 px-5 py-4"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-orange-50 text-orange-600 dark:bg-orange-950/40 dark:text-orange-300">
+                    <UploadIcon aria-hidden="true" size={18} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium text-slate-900 dark:text-white">
+                      {presentation.title}
+                    </p>
+                    <p className="mt-0.5 truncate text-sm text-slate-500 dark:text-slate-400">
+                      {item.message || `Uploaded by ${item.uploaderName || "Unknown user"}`}
+                    </p>
+                  </div>
+                  <div className="text-right">
+                    <p className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                      {Number(item.totalImported ?? 0).toLocaleString()} records
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-400">
+                      {item.createdAt
+                        ? new Date(item.createdAt).toLocaleString()
+                        : "Just now"}
+                    </p>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
       {/* KPI cards */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Kpi
@@ -644,8 +735,8 @@ export default function Dashboard() {
             >
               <defs>
                 <linearGradient id="gProspects" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#0f9f92" stopOpacity={0.45} />
-                  <stop offset="100%" stopColor="#0f9f92" stopOpacity={0} />
+                  <stop offset="0%" stopColor="#ef5b24" stopOpacity={0.45} />
+                  <stop offset="100%" stopColor="#ef5b24" stopOpacity={0} />
                 </linearGradient>
                 <linearGradient id="gCompanies" x1="0" y1="0" x2="0" y2="1">
                   <stop offset="0%" stopColor="#10b981" stopOpacity={0.4} />
@@ -675,7 +766,7 @@ export default function Dashboard() {
                 type="monotone"
                 dataKey="prospects"
                 name="Prospects"
-                stroke="#0f9f92"
+                stroke="#ef5b24"
                 strokeWidth={2.5}
                 fill="url(#gProspects)"
                 dot={false}

@@ -4,7 +4,7 @@ const importNotificationSchema = new mongoose.Schema(
   {
     type: {
       type: String,
-      enum: ['prospect', 'company'],
+      enum: ['prospect', 'company', 'cdqa', 'cd', 'abm'],
       required: true,
     },
     uploaderName: {

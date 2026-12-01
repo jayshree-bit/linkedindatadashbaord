@@ -1,6 +1,15 @@
 
 import mongoose from "mongoose";
 
+const permissionOverride = new mongoose.Schema(
+  {
+    view: { type: Boolean, default: null },
+    edit: { type: Boolean, default: null },
+    team: { type: Boolean, default: null },
+  },
+  { _id: false },
+);
+
 const userSchema = new mongoose.Schema(
   {
     email: {
@@ -21,6 +30,15 @@ const userSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+    employeeCode: {
+      type: String,
+      trim: true,
+    },
+    department: {
+      type: String,
+      trim: true,
+      default: "",
+    },
     phone: {
       type: String,
       trim: true,
@@ -38,8 +56,20 @@ const userSchema = new mongoose.Schema(
       ref: "Role",
       required: true,
     },
+    permissionOverrides: {
+      dashboard: { type: permissionOverride, default: () => ({}) },
+      prospect: { type: permissionOverride, default: () => ({}) },
+      company: { type: permissionOverride, default: () => ({}) },
+      cdqa: { type: permissionOverride, default: () => ({}) },
+      cd: { type: permissionOverride, default: () => ({}) },
+      abm: { type: permissionOverride, default: () => ({}) },
+      productivity: { type: permissionOverride, default: () => ({}) },
+      user: { type: permissionOverride, default: () => ({}) },
+    },
   },
   { timestamps: true }
 );
+
+userSchema.index({ employeeCode: 1 }, { unique: true, sparse: true });
 
 export default mongoose.model("User", userSchema);

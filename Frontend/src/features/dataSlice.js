@@ -191,6 +191,8 @@ export const deleteDisqualified = thunk('deleteDisqualified', async ({ ids }) =>
 const initialState = {
   prospect: [],
   company: [],
+  cdqa: [],
+  cd: [],
   pagination: {},
   latestRequestId: null,
   dashboard: { data: null, loading: false, error: null },

@@ -1,13 +1,21 @@
 import mongoose from "mongoose";
 import Prospect from "../models/Prospect.js";
 import Company from "../models/Company.js";
+import Cdqa from "../models/Cdqa.js";
+import Cd from "../models/Cd.js";
+import Abm from "../models/Abm.js";
 import User from "../models/User.js";
 import { companyLists } from "../controllers/data.controller.js";
 import DisqualifiedList from "../models/DisqualifiedList.js";
+import { stampShiftUploadRecord } from "../utils/shiftDate.js";
+import { restrictToUploader } from "../utils/recordAccess.js";
 
 const models = {
   prospect: Prospect,
   company: Company,
+  cdqa: Cdqa,
+  cd: Cd,
+  abm: Abm,
 };
 
 // Optional: map a grid column key to the real MongoDB field name.
@@ -16,6 +24,9 @@ const models = {
 const FIELD_MAP = {
   prospect: {},
   company: {},
+  cdqa: {},
+  cd: {},
+  abm: {},
 };
 
 const badRequest = (message) => {
@@ -267,23 +278,23 @@ const buildFilter = (resource, { search = "", filters = "" } = {}) => {
 };
 
 /* ---------- List ---------- */
-export const list = async (
-  resource,
-  {
+export const list = async (resource, options = {}, user) => {
+  const {
     page = 1,
     limit = 10,
     search = "",
     sortBy = "",
     sortOrder = "asc",
     filters = "",
-  } = {},
-) => {
+  } = options;
   const Model = getModel(resource);
 
   const currentPage = Math.max(1, Number.parseInt(page, 10) || 1);
   const pageSize = Math.min(100, Math.max(1, Number.parseInt(limit, 10) || 10));
 
-  const filter = buildFilter(resource, { search, filters });
+  const filter = ["cdqa", "cd", "abm"].includes(resource)
+    ? restrictToUploader(buildFilter(resource, { search, filters }), user)
+    : buildFilter(resource, { search, filters });
 
   const sortField = resolveField(resource, sortBy);
   const sort = isSafeKey(sortField)
@@ -321,18 +332,22 @@ export const list = async (
    Returns { values: [...], hasMore }. Blank / missing values are returned as a single null.
    `filters` should already exclude the column being edited (the frontend does this).
 */
-export const distinct = async (
-  resource,
-  gridKey,
-  { search = "", filters = "", valueSearch = "", limit = 200 } = {},
-) => {
+export const distinct = async (resource, gridKey, options = {}, user) => {
+  const {
+    search = "",
+    filters = "",
+    valueSearch = "",
+    limit = 200,
+  } = options;
   const Model = getModel(resource);
 
   const field = resolveField(resource, gridKey);
   if (!isSafeKey(field)) throw badRequest("Invalid field");
 
   const max = Math.min(500, Math.max(1, Number.parseInt(limit, 10) || 200));
-  const filter = buildFilter(resource, { search, filters });
+  const filter = ["cdqa", "cd", "abm"].includes(resource)
+    ? restrictToUploader(buildFilter(resource, { search, filters }), user)
+    : buildFilter(resource, { search, filters });
   const own = String(valueSearch).trim().slice(0, 100);
 
   const raw = { $getField: { field, input: "$$ROOT" } };
@@ -371,9 +386,12 @@ export const exportCursor = (
   resource,
   { search = "", sortBy = "", sortOrder = "asc", filters = "" } = {},
   dbFields = [],
+  user,
 ) => {
   const Model = getModel(resource);
-  const filter = buildFilter(resource, { search, filters });
+  const filter = ["cdqa", "cd", "abm"].includes(resource)
+    ? restrictToUploader(buildFilter(resource, { search, filters }), user)
+    : buildFilter(resource, { search, filters });
 
   const sortField = resolveField(resource, sortBy);
   const sort = isSafeKey(sortField)
@@ -395,17 +413,39 @@ export const exportCursor = (
     .cursor();
 };
 
-export const create = (resource, data) => getModel(resource).create(data);
+export const create = (resource, data) => {
+  const Model = getModel(resource);
+  if (
+    ["cdqa", "cd", "abm"].includes(resource) &&
+    data &&
+    typeof data === "object" &&
+    !Array.isArray(data)
+  ) {
+    const uploadedAt = new Date();
+    return new Model(stampShiftUploadRecord(data, uploadedAt)).save({
+      timestamps: false,
+    });
+  }
+  return Model.create(data);
+};
 
-export const update = (resource, id, data) =>
-  getModel(resource).findByIdAndUpdate(
-    id,
+export const update = (resource, id, data, user) => {
+  const filter = ["cdqa", "cd", "abm"].includes(resource)
+    ? restrictToUploader({ _id: id }, user)
+    : { _id: id };
+  return getModel(resource).findOneAndUpdate(
+    filter,
     { $set: data },
     { new: true, runValidators: true },
   );
+};
 
-export const remove = (resource, id) =>
-  getModel(resource).findByIdAndDelete(id);
+export const remove = (resource, id, user) => {
+  const filter = ["cdqa", "cd", "abm"].includes(resource)
+    ? restrictToUploader({ _id: id }, user)
+    : { _id: id };
+  return getModel(resource).findOneAndDelete(filter);
+};
 
 /* India has no DST, so a fixed +05:30 offset is safe. */
 

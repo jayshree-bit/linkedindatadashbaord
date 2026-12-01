@@ -23,7 +23,7 @@ export default function Layout() {
       />
 
       <div
-        className={`min-h-screen transition-all duration-300 ${
+        className={`flex min-h-screen flex-col transition-all duration-300 ${
           sidebarMini ? 'lg:pl-20' : 'lg:pl-60'
         }`}
       >
@@ -32,11 +32,33 @@ export default function Layout() {
           onMenuClick={() => setSidebarOpen((open) => !open)}
         />
 
-        <main className="app-main min-h-[calc(100vh-5rem)] bg-slate-50 p-4 transition-colors duration-300 dark:bg-slate-950 sm:p-5 lg:p-7">
+        <main className="app-main flex-1 bg-slate-50 p-4 transition-colors duration-300 dark:bg-slate-950 sm:p-5 lg:p-7">
           <div className="mx-auto w-full max-w-none">
             <Outlet />
           </div>
         </main>
+        <footer className="shrink-0 border-t border-slate-200 bg-white/70 px-4 py-4 dark:border-slate-800 dark:bg-slate-950/70 sm:px-6 lg:px-7">
+          <div className="flex flex-col items-center justify-between gap-2 text-center text-xs text-slate-500 dark:text-slate-400 sm:flex-row sm:text-left">
+            <p>
+              Copyright © 2026{" "}
+              <a
+                href="https://valasys.com/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-slate-700 transition-colors hover:text-orange-700 dark:text-slate-200 dark:hover:text-orange-400"
+              >
+                Valasys Media
+              </a>
+              . All rights reserved.
+            </p>
+            <p>
+              Powered by{" "}
+              <span className="font-bold tracking-wide text-orange-700 dark:text-orange-400">
+                MIS
+              </span>
+            </p>
+          </div>
+        </footer>
       </div>
     </div>
   );

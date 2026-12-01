@@ -116,6 +116,23 @@ export const importProspectsApi = (status, file,uploadedBy, onProgress) => {
     .then((response) => response.data);
 };
 
+export const importManagedExcelApi = (file, resource) => {
+  const formData = new FormData();
+  formData.append("file", file);
+  return api
+    .post(`/private/data/${encodeURIComponent(resource)}/import-excel`, formData, {
+      timeout: 0,
+    })
+    .then((response) => response.data);
+};
+
+export const downloadManagedImportTemplateApi = (resource) =>
+  api
+    .get(`/private/data/${encodeURIComponent(resource)}/import-template`, {
+      responseType: "blob",
+    })
+    .then((response) => response.data);
+
 export const getImportStatusApi = (jobId) =>
   api
     .get(`/private/data/prospect/import-excel/${encodeURIComponent(jobId)}`)
