@@ -2,13 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useSelector } from "react-redux";
 import {
-  Area,
-  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
-  Legend,
-  Line,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -16,9 +12,16 @@ import {
 } from "recharts";
 import { can } from "../features/authSlice";
 import { DEPARTMENTS } from "../constants/departments";
+import { DESIGNATIONS } from "../constants/designations";
 import {
+  archiveMonthlyProductivityScores,
+  exportProductivityReport,
+  getMonthlyProductivityScoreHistory,
   getProductivityEmployees,
   getProductivityOverview,
+  getProductivityTargets,
+  recalculateMonthlyProductivityScores,
+  updateMonthlyManagerPoints,
 } from "../services/productivityService";
 
 const getIstShiftState = (timestamp = new Date()) => {
@@ -34,7 +37,7 @@ const getIstShiftState = (timestamp = new Date()) => {
   const values = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
   const minutes = Number(values.hour) * 60 + Number(values.minute);
   const date = new Date(Date.UTC(Number(values.year), Number(values.month) - 1, Number(values.day)));
-  if (minutes <= 3 * 60 + 30) date.setUTCDate(date.getUTCDate() - 1);
+  if (minutes <= 5 * 60) date.setUTCDate(date.getUTCDate() - 1);
   const shiftDate = [
     date.getUTCFullYear(),
     String(date.getUTCMonth() + 1).padStart(2, "0"),
@@ -42,13 +45,26 @@ const getIstShiftState = (timestamp = new Date()) => {
   ].join("-");
   return {
     date: shiftDate,
-    active: minutes <= 3 * 60 + 30 || minutes >= 18 * 60 + 30,
+    active: minutes <= 5 * 60 || minutes >= 18 * 60 + 30,
   };
 };
 
 const getIstMonthYear = () => {
   const [year, month] = getIstShiftState().date.split("-").map(Number);
   return { year, month };
+};
+
+const formatDateOfJoining = (value) => {
+  if (!value) return "Not set";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? "Not set"
+    : date.toLocaleDateString(undefined, {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      });
 };
 
 function useCurrentIstShift() {
@@ -72,8 +88,42 @@ function useCurrentIstShift() {
   return shift;
 }
 
-const formatNumber = (value) =>
-  value == null ? "N/A" : Number(value).toLocaleString(undefined, { maximumFractionDigits: 2 });
+const getFiniteNumber = (value) => {
+  if (value == null || value === "") return null;
+  const parsed =
+    typeof value === "string" ? Number(value.replace(/,/g, "")) : Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+};
+
+const formatNumber = (value) => {
+  const number = getFiniteNumber(value);
+  return number == null
+    ? "N/A"
+    : number.toLocaleString(undefined, { maximumFractionDigits: 2 });
+};
+
+const getScoreNetDays = (record, fallback = null) => {
+  const netDays = getFiniteNumber(record.netDays);
+  if (netDays != null) return netDays;
+  return getFiniteNumber(record.monthlyTarget) == null
+    ? fallback
+    : getFiniteNumber(record.totalWorkingDays) ?? fallback;
+};
+
+const getScoreDailyTarget = (
+  record,
+  monthlyTargetFallback = null,
+  netDaysFallback = null,
+) => {
+  const dailyTarget = getFiniteNumber(record.dailyTarget);
+  if (dailyTarget != null) return dailyTarget;
+  const monthlyTarget =
+    getFiniteNumber(record.monthlyTarget) ?? monthlyTargetFallback;
+  const netDays = getScoreNetDays(record, netDaysFallback);
+  return monthlyTarget != null && Number(netDays) > 0
+    ? Number(monthlyTarget) / Number(netDays)
+    : null;
+};
 
 const getAboveTarget = (actual, target) =>
   target == null || target <= 0 ? null : Math.max(Number(actual || 0) - target, 0);
@@ -161,30 +211,86 @@ function CategoryCard({ name, count, factor, productivity, period = "Selected da
   );
 }
 
+function MultiSelectDropdown({ label, options, values, onChange }) {
+  const selectedLabels = options
+    .filter((option) => values.includes(option.value))
+    .map((option) => option.label);
+  const summary = selectedLabels.length
+    ? `${label}: ${selectedLabels.length} selected`
+    : `${label}: All`;
+
+  const toggleValue = (value) => {
+    onChange(
+      values.includes(value)
+        ? values.filter((selected) => selected !== value)
+        : [...values, value],
+    );
+  };
+
+  return (
+    <details className="relative min-w-48">
+      <summary className={`${selectClass} flex cursor-pointer list-none items-center justify-between gap-3`}>
+        <span className="truncate">{summary}</span>
+        <span aria-hidden="true">▾</span>
+      </summary>
+      <div className="absolute left-0 top-full z-30 mt-1 max-h-64 min-w-full w-max max-w-80 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+        <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-2 text-sm font-semibold hover:bg-slate-50 dark:hover:bg-slate-800">
+          <input
+            type="checkbox"
+            checked={values.length === 0}
+            onChange={() => onChange([])}
+          />
+          All {label.toLowerCase()}
+        </label>
+        {options.map((option) => (
+          <label
+            key={option.value}
+            className="flex cursor-pointer items-center gap-2 rounded px-2 py-2 text-sm hover:bg-slate-50 dark:hover:bg-slate-800"
+          >
+            <input
+              type="checkbox"
+              checked={values.includes(option.value)}
+              onChange={() => toggleValue(option.value)}
+            />
+            <span>{option.label}</span>
+          </label>
+        ))}
+      </div>
+    </details>
+  );
+}
+
 export function ProductivityDashboard() {
   const { user } = useSelector((state) => state.auth);
   const [searchParams] = useSearchParams();
   const currentShift = useCurrentIstShift();
   const defaults = useMemo(getIstMonthYear, []);
   const [followsCurrentShift, setFollowsCurrentShift] = useState(
-    !searchParams.get("date") && !searchParams.get("month") && !searchParams.get("year"),
+    !searchParams.get("month") && !searchParams.get("year"),
   );
   const [month, setMonth] = useState(Number(searchParams.get("month")) || defaults.month);
   const [year, setYear] = useState(Number(searchParams.get("year")) || defaults.year);
-  const [employeeId, setEmployeeId] = useState(searchParams.get("employeeId") || "");
-  const [selectedDate, setSelectedDate] = useState(searchParams.get("date") || "");
+  const [selectedEmployeeIds, setSelectedEmployeeIds] = useState(() => {
+    const values =
+      searchParams.get("employeeIds") || searchParams.get("employeeId") || "";
+    return values.split(",").filter(Boolean);
+  });
+  const [selectedDepartments, setSelectedDepartments] = useState(["Operation"]);
+  const [selectedDesignations, setSelectedDesignations] = useState([]);
   const [employees, setEmployees] = useState([]);
-  const [employeeSearch, setEmployeeSearch] = useState("");
-  const [departmentFilter, setDepartmentFilter] = useState("Operation");
-  const [statusFilter, setStatusFilter] = useState("");
-  const [page, setPage] = useState(0);
-  const [report, setReport] = useState(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const canViewTeam =
-    ["Admin", "Manager"].includes(user?.role?.name) &&
-    can(user, "productivity", "team");
+  const [targetRows, setTargetRows] = useState([]);
+  const [scoreReport, setScoreReport] = useState(null);
+  const [scoreHistory, setScoreHistory] = useState([]);
+  const [scoreLoading, setScoreLoading] = useState(true);
+  const [scoreError, setScoreError] = useState("");
+  const [scoreActionLoading, setScoreActionLoading] = useState(false);
+  const [exportLoading, setExportLoading] = useState(false);
+  const [managerPointDraft, setManagerPointDraft] = useState({});
+  const [scoreRefreshKey, setScoreRefreshKey] = useState(0);
+  const canViewTeam = can(user, "productivity", "team");
   const canEditTargets = can(user, "productivity", "edit");
+  const selectedEmployeeId =
+    selectedEmployeeIds.length === 1 ? selectedEmployeeIds[0] : "";
 
   useEffect(() => {
     if (!followsCurrentShift) return;
@@ -201,7 +307,11 @@ export function ProductivityDashboard() {
         if (active) setEmployees(result);
       })
       .catch((requestError) => {
-        if (active) setError(requestError.response?.data?.message || requestError.message);
+        if (active) {
+          setScoreError(
+            requestError.response?.data?.message || requestError.message,
+          );
+        }
       });
     return () => {
       active = false;
@@ -210,149 +320,221 @@ export function ProductivityDashboard() {
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    setError("");
-    getProductivityOverview({
+    setScoreLoading(true);
+    setScoreError("");
+    setScoreReport(null);
+    setScoreHistory([]);
+    setTargetRows([]);
+    const params = {
       month,
       year,
-      ...(employeeId ? { employeeId } : {}),
-    })
-      .then((result) => {
-        if (active) setReport(result);
+      ...(selectedEmployeeId ? { employeeId: selectedEmployeeId } : {}),
+    };
+    Promise.all([
+      recalculateMonthlyProductivityScores(params),
+      getMonthlyProductivityScoreHistory({
+        year,
+        ...(selectedEmployeeId ? { employeeId: selectedEmployeeId } : {}),
+      }),
+      getProductivityTargets(params),
+    ])
+      .then(([scores, history, targets]) => {
+        if (!active) return;
+        setScoreReport(scores);
+        setScoreHistory(history.records || []);
+        setTargetRows(targets);
       })
       .catch((requestError) => {
-        if (active) setError(requestError.response?.data?.message || requestError.message);
+        if (active) {
+          setScoreError(
+            requestError.response?.data?.message || requestError.message,
+          );
+        }
       })
       .finally(() => {
-        if (active) setLoading(false);
+        if (active) setScoreLoading(false);
       });
     return () => {
       active = false;
     };
-  }, [month, year, employeeId, currentShift.date, currentShift.active]);
-
-  const selectedEmployee =
-    report?.selectedEmployee ||
-    (employeeId ? report?.employeeReports?.[0] : null) ||
-    (!canViewTeam ? report?.employeeReports?.[0] : null);
-  const summary = selectedEmployee || report?.teamSummary;
-  const reportRows = report?.employeeRows || [];
-  const date = selectedDate || (followsCurrentShift ? currentShift.date : report?.currentShiftDate || "");
-  const dailyRow = selectedEmployee?.dailyRows?.find((row) => row.date === date);
-  const dateRowsByEmployee = new Map(
-    (report?.employeeReports || []).map((employee) => [
-      employee.employeeId,
-      employee.dailyRows.find((row) => row.date === date),
-    ]),
-  );
-  const rowsForDate = reportRows.map((employee) => {
-    const dateRow = dateRowsByEmployee.get(employee.employeeId);
-    return {
-      ...employee,
-      dailyActual: dateRow?.actual ?? 0,
-      dailyCdqa: dateRow?.cdqa ?? 0,
-      dailyCd: dateRow?.cd ?? 0,
-      dailyAbm: dateRow?.abm ?? 0,
-      dailyCdqaConverted: dateRow?.cdqaConverted ?? 0,
-      dailyCdConverted: dateRow?.cdConverted ?? 0,
-      dailyAbmConverted: dateRow?.abmConverted ?? 0,
-      monthlyAboveTarget: getAboveTarget(employee.actual, employee.monthlyTarget),
-      dailyAboveTarget: getAboveTarget(dateRow?.actual, dateRow?.dailyTarget),
-      currentShiftStatus: dateRow?.status || (employee.monthlyTarget == null ? "No target" : "No data"),
-    };
-  });
-  const teamDailyActual = rowsForDate.reduce((total, employee) => total + employee.dailyActual, 0);
-  const teamDailyConversions = rowsForDate.reduce(
-    (totals, employee) => ({
-      cdqa: totals.cdqa + employee.dailyCdqaConverted,
-      cd: totals.cd + employee.dailyCdConverted,
-      abm: totals.abm + employee.dailyAbmConverted,
-    }),
-    { cdqa: 0, cd: 0, abm: 0 },
-  );
-  const teamMonthlyAboveTarget = sumAboveTarget(rowsForDate, "monthlyAboveTarget");
-  const teamDailyAboveTarget = sumAboveTarget(rowsForDate, "dailyAboveTarget");
-  const filteredEmployees = rowsForDate.filter((employee) => {
-    const query = employeeSearch.trim().toLowerCase();
-    const matchesSearch = !query ||
-      [employee.employeeName, employee.employeeCode, employee.department]
-        .some((value) => String(value || "").toLowerCase().includes(query));
-    const matchesDepartment = !departmentFilter || employee.department === departmentFilter;
-    const status = employee.currentShiftStatus;
-    const matchesStatus = !statusFilter ||
-      (statusFilter === "Pending"
-        ? ["Pending", "Missed", "In progress"].includes(status)
-        : status === statusFilter);
-    return matchesSearch && matchesDepartment && matchesStatus;
-  });
-  const pageSize = 9;
-  const pageCount = Math.ceil(filteredEmployees.length / pageSize);
-  const employeeCards = filteredEmployees.slice(page * pageSize, (page + 1) * pageSize);
-  const employeeTrend = (selectedEmployee?.dailyRows || []).map((row) => ({
-    day: row.date.slice(-2),
-    actual: row.actual,
-    target: row.dailyTarget,
-  }));
-  const teamChartData = filteredEmployees
-    .slice()
-    .sort((left, right) => right.dailyActual - left.dailyActual)
-    .slice(0, 8)
-    .map((employee) => ({
-      employee: employee.employeeName.length > 12
-        ? `${employee.employeeName.slice(0, 11)}...`
-        : employee.employeeName,
-      actual: employee.dailyActual,
-      target: employee.dailyTarget || 0,
-    }));
-
-  const chooseDate = (value) => {
-    setFollowsCurrentShift(false);
-    setSelectedDate(value);
-    if (!value) return;
-    const [nextYear, nextMonth] = value.split("-").map(Number);
-    if (nextYear !== year) setYear(nextYear);
-    if (nextMonth !== month) setMonth(nextMonth);
-  };
+  }, [
+    month,
+    year,
+    selectedEmployeeId,
+    currentShift.date,
+    currentShift.active,
+    scoreRefreshKey,
+  ]);
 
   const chooseMonth = (value) => {
     setFollowsCurrentShift(false);
     const nextMonth = Number(value);
     setMonth(nextMonth);
-    setSelectedDate(`${year}-${String(nextMonth).padStart(2, "0")}-01`);
-    setPage(0);
   };
 
   const chooseYear = (value) => {
     setFollowsCurrentShift(false);
     const nextYear = Number(value);
     setYear(nextYear);
-    setSelectedDate(`${nextYear}-${String(month).padStart(2, "0")}-01`);
-    setPage(0);
   };
 
-  const selectEmployee = (id) => {
-    setEmployeeId(id);
-    setPage(0);
+  const scoreRows = scoreReport?.employeeRows || [];
+  const employeesById = new Map(
+    employees.map((employee) => [String(employee._id), employee]),
+  );
+  const targetsByEmployeeId = new Map(
+    targetRows.map((target) => [String(target.employeeId), target]),
+  );
+  const matchesOrganizationFilters = (record) => {
+    const employee = employeesById.get(String(record.employeeId)) ||
+      (String(record.employeeId) === String(user?._id || user?.id) ? user : null);
+    const department = record.department || employee?.department || "";
+    const designation = record.designation || employee?.designation || "";
+    return (
+      (!selectedEmployeeIds.length ||
+        selectedEmployeeIds.includes(String(record.employeeId))) &&
+      (!selectedDepartments.length ||
+        selectedDepartments.includes(department)) &&
+      (!selectedDesignations.length ||
+        selectedDesignations.includes(designation))
+    );
   };
+  const filteredScoreRows = scoreRows.filter(matchesOrganizationFilters);
+  const filteredScoreHistory = scoreHistory.filter(
+    (record) =>
+      matchesOrganizationFilters(record),
+  );
+  const isSelectedMonthComplete = (() => {
+    const [currentYear, currentMonth] = currentShift.date.split("-").map(Number);
+    return year * 12 + month < currentYear * 12 + currentMonth;
+  })();
+  const canFinalizeFilteredScores =
+    (!selectedEmployeeIds.length &&
+      !selectedDepartments.length &&
+      !selectedDesignations.length) ||
+    (selectedEmployeeIds.length === 1 &&
+      filteredScoreRows.some((row) => !row.isFinalized));
+  const archiveScores = async () => {
+    if (!isSelectedMonthComplete) return;
+    const message = selectedEmployeeId
+      ? "Archive this employee's monthly score? Imported data and target changes will no longer change this score."
+      : "Archive all visible employees' monthly scores? Imported data and target changes will no longer change these scores.";
+    if (!window.confirm(message)) return;
+    setScoreActionLoading(true);
+    setScoreError("");
+    try {
+      await archiveMonthlyProductivityScores({
+        month,
+        year,
+        ...(selectedEmployeeId ? { employeeId: selectedEmployeeId } : {}),
+      });
+      setScoreRefreshKey((current) => current + 1);
+    } catch (requestError) {
+      setScoreError(
+        requestError.response?.data?.message || requestError.message,
+      );
+    } finally {
+      setScoreActionLoading(false);
+    }
+  };
+
+  const saveManagerPoints = async (record) => {
+    const managerPoints = Number(
+      managerPointDraft[record._id] ?? record.managerPoints ?? 0,
+    );
+    if (!Number.isFinite(managerPoints) || managerPoints < 0) {
+      setScoreError("Manager points must be a non-negative number.");
+      return;
+    }
+    setScoreActionLoading(true);
+    setScoreError("");
+    try {
+      await updateMonthlyManagerPoints(record._id, managerPoints);
+      setScoreRefreshKey((current) => current + 1);
+    } catch (requestError) {
+      setScoreError(
+        requestError.response?.data?.message || requestError.message,
+      );
+    } finally {
+      setScoreActionLoading(false);
+    }
+  };
+
+  const downloadProductivityWorkbook = async () => {
+    setExportLoading(true);
+    setScoreError("");
+    try {
+      const blob = await exportProductivityReport({
+        month,
+        year,
+        ...(canViewTeam && selectedEmployeeIds.length
+          ? { employeeIds: selectedEmployeeIds.join(",") }
+          : {}),
+        ...(selectedDepartments.length
+          ? { departments: selectedDepartments.join(",") }
+          : {}),
+        ...(selectedDesignations.length
+          ? { designations: selectedDesignations.join(",") }
+          : {}),
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `Productivity_${year}_${String(month).padStart(2, "0")}.xlsx`;
+      link.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (requestError) {
+      setScoreError(
+        requestError.response?.data?.message || requestError.message,
+      );
+    } finally {
+      setExportLoading(false);
+    }
+  };
+
+  const employeeOptions = employees.map((employee) => ({
+    value: String(employee._id),
+    label: `${employee.name || employee.username || employee.email}${employee.employeeCode ? ` - ${employee.employeeCode}` : ""}`,
+  }));
+  const departmentOptions = DEPARTMENTS.map((department) => ({
+    value: department,
+    label: department,
+  }));
+  const designationOptions = DESIGNATIONS.map((designation) => ({
+    value: designation,
+    label: designation,
+  }));
 
   return (
     <main className="space-y-6 p-4 sm:p-6">
       <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-indigo-600">Productivity</p>
-          <h1 className="mt-1 text-2xl font-bold text-slate-900 dark:text-white">Monthly dashboard</h1>
+          <h1 className="mt-1 text-2xl font-bold text-slate-900 dark:text-white">Employee Productivity Dashboard</h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Uploads count only during the IST shift, 6:30 PM to 3:30 AM.
+            Uploads count only during the IST shift, 6:30 PM to 5:00 AM.
           </p>
         </div>
-        {canEditTargets && (
-          <Link
-            to="/productivity/targets"
-            className="rounded-lg bg-indigo-600 px-4 py-2.5 text-center text-sm font-semibold text-white hover:bg-indigo-700"
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={downloadProductivityWorkbook}
+            disabled={exportLoading}
+            className="rounded-lg border border-indigo-200 px-4 py-2.5 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-indigo-500/30 dark:text-indigo-300 dark:hover:bg-indigo-500/10"
           >
-            Configure monthly targets
-          </Link>
-        )}
+            {exportLoading
+              ? "Preparing workbook..."
+              : "Download productivity workbook"}
+          </button>
+          {canEditTargets && (
+            <Link
+              to="/productivity/targets"
+              className="rounded-lg bg-indigo-600 px-4 py-2.5 text-center text-sm font-semibold text-white hover:bg-indigo-700"
+            >
+              Configure monthly targets
+            </Link>
+          )}
+        </div>
       </header>
 
       <section className={`${cardClass} flex flex-wrap items-end gap-3`}>
@@ -371,280 +553,247 @@ export function ProductivityDashboard() {
           <input className={selectClass} type="number" min="2000" max="2100" value={year} onChange={(event) => chooseYear(event.target.value)} />
         </label>
         {canViewTeam && (
-          <label className="grid min-w-56 gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
-            Employee
-            <select className={selectClass} value={employeeId} onChange={(event) => selectEmployee(event.target.value)}>
-              <option value="">Entire team</option>
-              {employees.map((employee) => (
-                <option key={employee._id} value={employee._id}>
-                  {employee.name || employee.username || employee.email}{employee.employeeCode ? ` - ${employee.employeeCode}` : ""}
-                </option>
-              ))}
-            </select>
-          </label>
+          <MultiSelectDropdown
+            label="Employee"
+            options={employeeOptions}
+            values={selectedEmployeeIds}
+            onChange={setSelectedEmployeeIds}
+          />
         )}
-        <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
-          Productivity date
-          <input className={selectClass} type="date" value={date} onChange={(event) => chooseDate(event.target.value)} />
-        </label>
-        {employeeId && (
-          <Link className="pb-2 text-sm font-semibold text-indigo-600 hover:underline" to={`/productivity/daily?employeeId=${employeeId}&month=${month}&year=${year}&date=${date}`}>
-            Daily view
-          </Link>
-        )}
+        <MultiSelectDropdown
+          label="Department"
+          options={departmentOptions}
+          values={selectedDepartments}
+          onChange={setSelectedDepartments}
+        />
+        <MultiSelectDropdown
+          label="Designation"
+          options={designationOptions}
+          values={selectedDesignations}
+          onChange={setSelectedDesignations}
+        />
       </section>
 
-      {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
-      {loading ? (
-        <p className="text-sm text-slate-500">Loading productivity...</p>
-      ) : (
-        <>
-          {selectedEmployee ? (
-            <>
-              <section className={`${cardClass} flex flex-wrap items-center gap-4`}>
-                <EmployeeAvatar employee={selectedEmployee} />
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold uppercase tracking-[0.14em] text-indigo-600">Employee profile</p>
-                  <h2 className="mt-1 text-xl font-bold text-slate-900 dark:text-white">{selectedEmployee.employeeName}</h2>
-                  <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                    Code: {selectedEmployee.employeeCode || "N/A"} | Department: {selectedEmployee.department || "Not set"}
-                  </p>
-                </div>
-                {canViewTeam && employeeId && (
-                  <button type="button" onClick={() => selectEmployee("")} className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-indigo-600 dark:border-slate-700">
-                    Back to team
-                  </button>
-                )}
-              </section>
-
-              <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-                <Metric label="Monthly RA lead target" value={formatNumber(selectedEmployee.monthlyTarget)} detail={`${month}/${year}`} />
-                <Metric label="Daily RA lead target" value={formatNumber(dailyRow?.dailyTarget ?? selectedEmployee.dailyTarget)} detail={`Net working days: ${selectedEmployee.netDays ?? "N/A"}`} />
-                <Metric label="Monthly achievement" value={selectedEmployee.achievementPercentage == null ? "N/A" : `${formatNumber(selectedEmployee.achievementPercentage)}%`} detail={`Actual: ${formatNumber(selectedEmployee.actual)}`} />
-                <Metric label="Remaining monthly target" value={formatNumber(selectedEmployee.monthlyTarget == null ? null : selectedEmployee.remainingTarget)} detail="Actual productivity is not capped" />
-                <Metric label="Monthly above target" value={formatNumber(getAboveTarget(selectedEmployee.actual, selectedEmployee.monthlyTarget))} detail="Additional converted productivity" />
-              </section>
-
-              <div className="space-y-4">
-                <section>
-                  <h2 className="mb-3 text-sm font-bold text-slate-700 dark:text-slate-200">Monthly conversion counts</h2>
-                  <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                    <CategoryCard period="Monthly" name="CDQA" count={selectedEmployee.cdqa} factor="/ 1" productivity={selectedEmployee.cdqaConverted} />
-                    <CategoryCard period="Monthly" name="CD" count={selectedEmployee.cd} factor="/ 2.5" productivity={selectedEmployee.cdConverted} />
-                    <CategoryCard period="Monthly" name="ABM" count={selectedEmployee.abm} factor="/ 10" productivity={selectedEmployee.abmConverted} />
-                  </div>
-                </section>
-                <section>
-                  <h2 className="mb-3 text-sm font-bold text-slate-700 dark:text-slate-200">Daily conversion counts</h2>
-                  <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                    <CategoryCard period="Daily" name="CDQA" count={dailyRow?.cdqa ?? 0} factor="/ 1" productivity={dailyRow?.cdqaConverted ?? 0} />
-                    <CategoryCard period="Daily" name="CD" count={dailyRow?.cd ?? 0} factor="/ 2.5" productivity={dailyRow?.cdConverted ?? 0} />
-                    <CategoryCard period="Daily" name="ABM" count={dailyRow?.abm ?? 0} factor="/ 10" productivity={dailyRow?.abmConverted ?? 0} />
-                    {dailyRow?.extraCategories?.map((category) => (
-                      <CategoryCard
-                        key={category.categoryName}
-                        period="Daily"
-                        name={category.categoryName}
-                        count={category.uploadedCount}
-                        factor={category.conversionFactor ? `/ ${category.conversionFactor}` : "Not configured"}
-                        productivity={category.productivity}
-                      />
-                    ))}
-                  </div>
-                </section>
-              </div>
-
-              <section className={cardClass}>
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900 dark:text-white">Monthly productivity trend</h2>
-                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Daily converted productivity compared with the daily target</p>
-                  </div>
-                  <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{month}/{year}</span>
-                </div>
-                <div className="mt-5 h-64 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <AreaChart data={employeeTrend} margin={{ top: 8, right: 12, left: -16, bottom: 0 }}>
-                      <defs>
-                        <linearGradient id="dailyProductivityFill" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor="#ef5b24" stopOpacity={0.28} />
-                          <stop offset="95%" stopColor="#ef5b24" stopOpacity={0.02} />
-                        </linearGradient>
-                      </defs>
-                      <CartesianGrid stroke="#e2e8f0" strokeDasharray="3 3" vertical={false} />
-                      <XAxis dataKey="day" tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: "#64748b" }} />
-                      <YAxis allowDecimals tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: "#64748b" }} />
-                      <Tooltip
-                        formatter={(value) => formatNumber(value)}
-                        labelFormatter={(label) => `Day ${label}`}
-                        contentStyle={{ borderRadius: 12, borderColor: "#e2e8f0", fontSize: 12 }}
-                      />
-                      <Legend wrapperStyle={{ fontSize: 12 }} />
-                      <Area type="monotone" dataKey="actual" name="Actual productivity" stroke="#ef5b24" strokeWidth={2.5} fill="url(#dailyProductivityFill)" activeDot={{ r: 4 }} />
-                      <Line type="monotone" dataKey="target" name="Daily target" stroke="#9a3412" strokeWidth={2} strokeDasharray="5 5" dot={false} />
-                    </AreaChart>
-                  </ResponsiveContainer>
-                </div>
-              </section>
-
-              <section className="rounded-2xl border border-indigo-200 bg-gradient-to-br from-indigo-600 to-violet-700 p-6 text-white shadow-lg dark:border-indigo-500/30">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div>
-                    <p className="text-sm font-semibold text-indigo-100">Daily total productivity</p>
-                    <p className="mt-2 text-4xl font-bold">{formatNumber(dailyRow?.actual ?? 0)}</p>
-                    <p className="mt-1 text-xs text-indigo-100">Converted productivity for shift date {date || "N/A"}</p>
-                  </div>
-                  <StatusBadge status={dailyRow?.status || (selectedEmployee.monthlyTarget == null ? "No target" : "No data")} />
-                </div>
-                <div className="mt-6 grid gap-4 sm:grid-cols-4">
-                  <div><p className="text-xs text-indigo-100">Daily target</p><p className="mt-1 text-xl font-bold">{formatNumber(dailyRow?.dailyTarget ?? selectedEmployee.dailyTarget)}</p></div>
-                  <div><p className="text-xs text-indigo-100">Remaining</p><p className="mt-1 text-xl font-bold">{formatNumber(dailyRow?.remainingTarget)}</p></div>
-                  <div><p className="text-xs text-indigo-100">Above target</p><p className="mt-1 text-xl font-bold">{formatNumber(getAboveTarget(dailyRow?.actual, dailyRow?.dailyTarget))}</p></div>
-                  <div><p className="text-xs text-indigo-100">Achievement</p><p className="mt-1 text-xl font-bold">{dailyRow?.achievementPercentage == null ? "N/A" : `${formatNumber(dailyRow.achievementPercentage)}%`}</p></div>
-                </div>
-                <div className="mt-4"><ProgressBar percentage={dailyRow?.achievementPercentage} /></div>
-              </section>
-              <p className="text-xs text-amber-700 dark:text-amber-300">{report.calendarNotice}</p>
-
-              <section className={`${cardClass} overflow-x-auto p-0`}>
-                <div className="flex flex-wrap items-center justify-between gap-2 px-5 pt-5">
-                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">Date-wise productivity history</h2>
-                  <span className="text-xs text-slate-500">CDQA x 1 | CD / 2.5 | ABM / 10</span>
-                </div>
-                <table className="mt-4 min-w-full text-left text-sm">
-                  <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-                    <tr>{["Date", "CDQA uploaded", "CD uploaded", "ABM uploaded", "Extra", "Total productivity", "Daily target", "Above target", "Achievement", "Status"].map((heading) => <th key={heading} className="px-4 py-3">{heading}</th>)}</tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {selectedEmployee.dailyRows.map((row) => (
-                      <tr key={row.date} className={row.date === date ? "bg-indigo-50/70 dark:bg-indigo-500/10" : ""}>
-                        <td className="px-4 py-3 font-medium">{row.date}</td>
-                        <td className="px-4 py-3">{row.cdqa}</td><td className="px-4 py-3">{row.cd}</td><td className="px-4 py-3">{row.abm}</td>
-                        <td className="px-4 py-3">{(row.extraCategories || []).reduce((total, category) => total + category.uploadedCount, 0)}</td>
-                        <td className="px-4 py-3">{formatNumber(row.actual)}</td><td className="px-4 py-3">{formatNumber(row.dailyTarget)}</td>
-                        <td className="px-4 py-3">{formatNumber(getAboveTarget(row.actual, row.dailyTarget))}</td>
-                        <td className="px-4 py-3">{row.achievementPercentage == null ? "N/A" : `${formatNumber(row.achievementPercentage)}%`}</td>
-                        <td className="px-4 py-3"><StatusBadge status={row.status} /></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </section>
-            </>
-          ) : (
-            <>
-              <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                <Metric label="Team monthly target" value={formatNumber(summary?.monthlyTarget)} />
-                <Metric
-                  label="Team monthly converted productivity"
-                  value={formatNumber(summary?.actual)}
-                  detail={`CDQA ${formatNumber(summary?.cdqaConverted)} | CD ${formatNumber(summary?.cdConverted)} | ABM ${formatNumber(summary?.abmConverted)}`}
-                />
-                <Metric label="Team achievement" value={summary?.achievementPercentage == null ? "N/A" : `${formatNumber(summary.achievementPercentage)}%`} />
-                <Metric label="Team monthly above target" value={formatNumber(teamMonthlyAboveTarget)} detail="Additional converted productivity" />
-                <Metric
-                  label="Team daily converted productivity"
-                  value={formatNumber(teamDailyActual)}
-                  detail={`CDQA ${formatNumber(teamDailyConversions.cdqa)} | CD ${formatNumber(teamDailyConversions.cd)} | ABM ${formatNumber(teamDailyConversions.abm)} · ${date || "N/A"}`}
-                />
-                <Metric label="Team daily above target" value={formatNumber(teamDailyAboveTarget)} detail="Additional converted productivity" />
-              </section>
-
-              <section className={cardClass}>
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <h2 className="text-base font-bold text-slate-900 dark:text-white">Daily team performance</h2>
-                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Top employees by actual productivity for {date || "the selected date"}</p>
-                  </div>
-                  <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">{departmentFilter || "All departments"}</span>
-                </div>
-                <div className="mt-5 h-72 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={teamChartData} layout="vertical" margin={{ top: 4, right: 18, left: 8, bottom: 4 }}>
-                      <CartesianGrid stroke="#e2e8f0" strokeDasharray="3 3" horizontal={false} />
-                      <XAxis type="number" allowDecimals tickLine={false} axisLine={false} tick={{ fontSize: 11, fill: "#64748b" }} />
-                      <YAxis type="category" dataKey="employee" width={92} tickLine={false} axisLine={false} tick={{ fontSize: 10, fill: "#64748b" }} />
-                      <Tooltip formatter={(value) => formatNumber(value)} contentStyle={{ borderRadius: 12, borderColor: "#e2e8f0", fontSize: 12 }} />
-                      <Legend wrapperStyle={{ fontSize: 12 }} />
-                      <Bar dataKey="actual" name="Daily actual" fill="#ef5b24" radius={[0, 5, 5, 0]} />
-                      <Bar dataKey="target" name="Daily target" fill="#fdba74" radius={[0, 5, 5, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
-              </section>
-
-              <section className={`${cardClass} space-y-4`}>
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <h2 className="text-lg font-bold text-slate-900 dark:text-white">Employee productivity</h2>
-                    <p className="text-sm text-slate-500 dark:text-slate-400">{filteredEmployees.length} employees match the filters</p>
-                  </div>
-                  <div className="flex flex-wrap gap-2">
-                    <input className={selectClass} value={employeeSearch} onChange={(event) => { setEmployeeSearch(event.target.value); setPage(0); }} placeholder="Search name or code" aria-label="Search employee name or code" />
-                    <select className={selectClass} value={departmentFilter} onChange={(event) => { setDepartmentFilter(event.target.value); setPage(0); }} aria-label="Filter by department">
-                      <option value="">(Select All)</option>
-                      {DEPARTMENTS.map((department) => <option key={department} value={department}>{department}</option>)}
-                    </select>
-                    <select className={selectClass} value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(0); }} aria-label="Filter by target status">
-                      <option value="">All statuses</option><option value="Achieved">Achieved</option><option value="Pending">Pending</option><option value="No target">No target</option>
-                    </select>
-                  </div>
-                </div>
-                {employeeCards.length ? (
-                  <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                    {employeeCards.map((employee) => (
-                      <button
-                        key={employee.employeeId}
-                        type="button"
-                        onClick={() => selectEmployee(employee.employeeId)}
-                        className="rounded-xl border border-slate-200 bg-white p-4 text-left transition hover:-translate-y-0.5 hover:border-indigo-300 hover:shadow-md dark:border-slate-700 dark:bg-slate-950 dark:hover:border-indigo-500"
-                      >
-                        <div className="flex items-center gap-3">
-                          <EmployeeAvatar employee={employee} size="h-12 w-12" />
-                          <div className="min-w-0 flex-1">
-                            <p className="truncate font-bold text-slate-900 dark:text-white">{employee.employeeName}</p>
-                            <p className="truncate text-xs text-slate-500">{employee.employeeCode || "No code"} | {employee.department || "Department not set"}</p>
-                          </div>
-                          <StatusBadge status={employee.currentShiftStatus} />
-                        </div>
-                        <div className="mt-4 grid grid-cols-2 gap-3 text-xs">
-                          <div><p className="text-slate-500">Monthly target</p><p className="mt-1 font-bold">{formatNumber(employee.monthlyTarget)}</p></div>
-                          <div><p className="text-slate-500">Daily target</p><p className="mt-1 font-bold">{formatNumber(employee.dailyTarget)}</p></div>
-                          <div><p className="text-slate-500">Uploads (CDQA / CD / ABM)</p><p className="mt-1 font-bold">{employee.cdqa} / {employee.cd} / {employee.abm}</p></div>
-                          <div><p className="text-slate-500">Daily actual</p><p className="mt-1 font-bold">{formatNumber(employee.dailyActual)}</p></div>
-                          <div><p className="text-slate-500">Daily above target</p><p className="mt-1 font-bold">{formatNumber(employee.dailyAboveTarget)}</p></div>
-                          <div><p className="text-slate-500">Monthly above target</p><p className="mt-1 font-bold">{formatNumber(employee.monthlyAboveTarget)}</p></div>
-                        </div>
-                        <div className="mt-3 space-y-1 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
-                          <p>
-                            Monthly converted: CDQA {formatNumber(employee.cdqaConverted)} · CD {formatNumber(employee.cdConverted)} · ABM {formatNumber(employee.abmConverted)} = {formatNumber(employee.actual)}
-                          </p>
-                          <p>
-                            Daily converted: CDQA {formatNumber(employee.dailyCdqaConverted)} · CD {formatNumber(employee.dailyCdConverted)} · ABM {formatNumber(employee.dailyAbmConverted)} = {formatNumber(employee.dailyActual)}
-                          </p>
-                        </div>
-                        <div className="mt-4">
-                          <div className="mb-1 flex justify-between text-xs"><span>Monthly actual {formatNumber(employee.actual)}</span><span>{employee.achievementPercentage == null ? "N/A" : `${formatNumber(employee.achievementPercentage)}%`}</span></div>
-                          <ProgressBar percentage={employee.achievementPercentage} />
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                ) : <p className="rounded-xl bg-slate-50 p-8 text-center text-sm text-slate-500 dark:bg-slate-800">No employees match the selected filters.</p>}
-                {pageCount > 1 && (
-                  <div className="flex items-center justify-between border-t border-slate-100 pt-4 text-sm dark:border-slate-800">
-                    <span>Page {page + 1} of {pageCount}</span>
-                    <div className="flex gap-2">
-                      <button type="button" disabled={page === 0} onClick={() => setPage((value) => value - 1)} className="rounded-lg border px-3 py-1.5 disabled:opacity-40">Previous</button>
-                      <button type="button" disabled={page + 1 >= pageCount} onClick={() => setPage((value) => value + 1)} className="rounded-lg border px-3 py-1.5 disabled:opacity-40">Next</button>
-                    </div>
-                  </div>
-                )}
-              </section>
-            </>
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-xl font-bold text-slate-900 dark:text-white">
+              Monthly performance
+            </h2>
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              Backend-calculated scores for {new Date(Date.UTC(year, month - 1, 1)).toLocaleString("en", { month: "long", timeZone: "UTC" })} {year}.
+              CDQA counts follow the existing IST shift-date and duplicate handling.
+            </p>
+          </div>
+          {canViewTeam && canFinalizeFilteredScores && isSelectedMonthComplete && scoreRows.some((row) => !row.isFinalized) && (
+            <button
+              type="button"
+              onClick={archiveScores}
+              disabled={scoreActionLoading || scoreLoading}
+              className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {scoreActionLoading ? "Saving..." : "Finalize monthly scores"}
+            </button>
           )}
-        </>
-      )}
+        </div>
+
+        {scoreError && (
+          <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
+            {scoreError}
+          </div>
+        )}
+        {scoreLoading ? (
+          <p className="text-sm text-slate-500 dark:text-slate-400">Loading monthly scores...</p>
+        ) : filteredScoreRows.length ? (
+          <div className="monthly-score-cards">
+            {filteredScoreRows.map((record) => {
+              const employee = employeesById.get(String(record.employeeId)) ||
+                (String(record.employeeId) === String(user?._id || user?.id) ? user : null);
+              const configuredTarget = targetsByEmployeeId.get(
+                String(record.employeeId),
+              );
+              const monthlyTarget =
+                getFiniteNumber(record.monthlyTarget) ??
+                (!record.isFinalized
+                  ? getFiniteNumber(configuredTarget?.monthlyTarget)
+                  : null);
+              const netDays = getScoreNetDays(
+                record,
+                !record.isFinalized
+                  ? getFiniteNumber(configuredTarget?.netDays)
+                  : null,
+              );
+              const dailyTarget = getScoreDailyTarget(
+                record,
+                monthlyTarget,
+                netDays,
+              );
+              const department = record.department || employee?.department;
+              const designation = record.designation || employee?.designation;
+              return (
+              <article key={record._id} className={`${cardClass} space-y-5`}>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold uppercase tracking-[0.14em] text-indigo-600">
+                      {record.month}/{record.year} performance
+                    </p>
+                    <h3 className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
+                      {record.employeeName}
+                    </h3>
+                    <Link
+                      to={`/productivity/employee/${record.employeeId}?month=${month}&year=${year}`}
+                      className="mt-1 text-left text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-300"
+                    >
+                      View daily productivity
+                    </Link>
+                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                      ID: {record.employeeCode || "Not set"} · {department || "Department not set"} · {designation || "Designation not set"}
+                    </p>
+                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                      DOJ: {formatDateOfJoining(record.dateOfJoining)} · Tenure: {record.tenureYears == null ? "Not available" : `${record.tenureYears} years ${record.tenureMonths} months`}
+                    </p>
+                  </div>
+                  <div className="shrink-0 rounded-xl bg-indigo-50 px-4 py-3 text-right dark:bg-indigo-500/10">
+                    <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600 dark:text-indigo-300">
+                      Total score
+                    </p>
+                    <p className="mt-1 text-3xl font-bold text-indigo-700 dark:text-indigo-200">
+                      {formatNumber(record.totalScore)}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      {record.isFinalized ? "Archived" : "Live"}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="monthly-score-metrics">
+                  {[
+                    ["Monthly target", formatNumber(monthlyTarget)],
+                    ["Net working days", formatNumber(netDays)],
+                    ["CDQA count (overall converted)", formatNumber(record.convertedProductivity ?? record.cdqaCount)],
+                    ["Productivity", record.productivityPercentage == null ? "N/A" : `${formatNumber(record.productivityPercentage)}%`],
+                    ["Quality percentage", `${formatNumber(record.qualityPercentage ?? 0)}%`],
+                    ["Attendance", record.attendancePercentage == null ? "N/A" : `${formatNumber(record.attendancePercentage)}%`],
+                    ["Manager points", formatNumber(record.managerPoints)],
+                    ["Working days", formatNumber(record.totalWorkingDays)],
+                    ["Present days", formatNumber(record.presentDays)],
+                    ["Absent days", formatNumber(record.absentDays)],
+                    ["PL / UPL / Late", "Not tracked"],
+                  ].map(([label, value]) => (
+                    <div key={label} className="rounded-lg bg-slate-50 px-3 py-2.5 dark:bg-slate-800/70">
+                      <p className="text-xs text-slate-500 dark:text-slate-400">{label}</p>
+                      <p className="mt-1 font-semibold text-slate-900 dark:text-white">{value}</p>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <div className="mb-1 flex justify-between text-xs text-slate-500 dark:text-slate-400">
+                      <span>Productivity progress</span>
+                      <span>{record.productivityPercentage == null ? "No target" : `${formatNumber(record.productivityPercentage)}%`}</span>
+                    </div>
+                    <ProgressBar percentage={record.productivityPercentage} />
+                  </div>
+                  <div>
+                    <div className="mb-1 flex justify-between text-xs text-slate-500 dark:text-slate-400">
+                      <span>Attendance progress</span>
+                      <span>{record.attendancePercentage == null ? "N/A" : `${formatNumber(record.attendancePercentage)}%`}</span>
+                    </div>
+                    <ProgressBar percentage={record.attendancePercentage} />
+                  </div>
+                </div>
+
+                {canViewTeam && record.isFinalized && (
+                  <div className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
+                    <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                      Manager points
+                      <input
+                        className={selectClass}
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={managerPointDraft[record._id] ?? record.managerPoints ?? 0}
+                        onChange={(event) =>
+                          setManagerPointDraft((current) => ({
+                            ...current,
+                            [record._id]: event.target.value,
+                          }))
+                        }
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => saveManagerPoints(record)}
+                      disabled={scoreActionLoading}
+                      className="rounded-lg border border-indigo-200 px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-indigo-500/30 dark:text-indigo-300 dark:hover:bg-indigo-500/10"
+                    >
+                      Save manager points
+                    </button>
+                  </div>
+                )}
+              </article>
+              );
+            })}
+          </div>
+        ) : (
+          <div className={`${cardClass} text-sm text-slate-500 dark:text-slate-400`}>
+            No monthly score records match the selected filters and period.
+          </div>
+        )}
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          PL, UPL, and late counts are not tracked by the current attendance system. Approve month-end attendance before finalizing scores; attendance points use the existing approval rule.
+        </p>
+      </section>
+
+      <section className={`${cardClass} overflow-x-auto`}>
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white">Monthly score history</h2>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+              Finalized snapshots for {year}; later imports and target edits do not change archived values.
+            </p>
+          </div>
+        </div>
+        <table className="mt-4 min-w-full text-left text-sm">
+          <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+            <tr>
+              {["Month", "Employee", "CDQA count", "Monthly target", "Daily target", "Net working days", "Productivity %", "Productivity points", "Quality points", "Quality %", "Attendance", "Manager", "Total score"].map((heading) => (
+                <th key={heading} className="px-4 py-3">{heading}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            {filteredScoreHistory.map((record) => (
+              <tr key={record._id}>
+                <td className="px-4 py-3 font-medium">
+                  {new Date(Date.UTC(record.year, record.month - 1, 1)).toLocaleString("en", { month: "short", timeZone: "UTC" })} {record.year}
+                </td>
+                <td className="px-4 py-3">{record.employeeName}</td>
+                <td className="px-4 py-3">{formatNumber(record.cdqaCount)}</td>
+                <td className="px-4 py-3">{formatNumber(record.monthlyTarget)}</td>
+                <td className="px-4 py-3">{formatNumber(getScoreDailyTarget(record))}</td>
+                <td className="px-4 py-3">{formatNumber(getScoreNetDays(record))}</td>
+                <td className="px-4 py-3">{record.productivityPercentage == null ? "N/A" : `${formatNumber(record.productivityPercentage)}%`}</td>
+                <td className="px-4 py-3">{formatNumber(record.productivityPoints)}</td>
+                <td className="px-4 py-3">{formatNumber(record.qualityPoints)}</td>
+                <td className="px-4 py-3">{formatNumber(record.qualityPercentage ?? 0)}%</td>
+                <td className="px-4 py-3">{record.attendancePercentage == null ? "N/A" : `${formatNumber(record.attendancePercentage)}%`}</td>
+                <td className="px-4 py-3">{formatNumber(record.managerPoints)}</td>
+                <td className="px-4 py-3 font-bold">{formatNumber(record.totalScore)}</td>
+              </tr>
+            ))}
+            {!filteredScoreHistory.length && (
+              <tr>
+                <td colSpan={13} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
+                  No finalized scores for this year.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </section>
+
     </main>
   );
 }
@@ -806,7 +955,7 @@ export function DailyProductivity() {
             </select>
           </label>
         )}
-        <span className="pb-2 text-sm text-slate-500">Shift window: 6:30 PM through 3:30 AM IST</span>
+        <span className="pb-2 text-sm text-slate-500">Shift window: 6:30 PM through 5:00 AM IST</span>
       </section>
       {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
       {selectedRow && (

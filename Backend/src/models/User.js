@@ -34,10 +34,31 @@ const userSchema = new mongoose.Schema(
       type: String,
       trim: true,
     },
+    dateOfJoining: {
+      type: Date,
+      default: null,
+    },
     department: {
       type: String,
       trim: true,
       default: "",
+    },
+    designation: {
+      type: String,
+      trim: true,
+      default: "",
+      enum: [
+        "",
+        "Assistant Manager – Operations & MIS",
+        "Email Marketing Executive",
+        "Lead Generation Executive",
+        "MIS Executive",
+        "Research Analyst",
+        "Senior MIS Executive",
+        "Senior Research Analyst",
+        "Subject Matter Expert (SME)",
+        "Web Scraper",
+      ],
     },
     phone: {
       type: String,
@@ -55,6 +76,12 @@ const userSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: "Role",
       required: true,
+    },
+    managerId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+      index: true,
     },
     permissionOverrides: {
       dashboard: { type: permissionOverride, default: () => ({}) },

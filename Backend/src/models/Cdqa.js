@@ -1,5 +1,15 @@
 import mongoose from "mongoose";
 
+const recordEditSchema = new mongoose.Schema(
+  {
+    editedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    editedByName: { type: String, trim: true, required: true },
+    editedAt: { type: Date, required: true },
+    changedFields: { type: [String], required: true },
+  },
+  { _id: false },
+);
+
 export const createCdqaSchema = ({ requireCallVerified = true } = {}) => {
   const cdqaSchema = new mongoose.Schema(
   {
@@ -12,6 +22,7 @@ export const createCdqaSchema = ({ requireCallVerified = true } = {}) => {
       index: true,
     },
     uploadedByName: { type: String, trim: true, required: true },
+    recordEditHistory: { type: [recordEditSchema], default: [] },
     date: { type: Date, default: null },
     linkedinLastUpdatedAt: { type: Date, default: null },
     linkedinLastAttemptAt: { type: Date, default: null },

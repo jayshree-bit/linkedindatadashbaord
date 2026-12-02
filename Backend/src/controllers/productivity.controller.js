@@ -1,11 +1,18 @@
 import ExcelJS from "exceljs";
 import mongoose from "mongoose";
+import ProductivityMonthlyApproval from "../models/ProductivityMonthlyApproval.js";
+import ProductivityMonthlyScore from "../models/ProductivityMonthlyScore.js";
 import * as productivity from "../services/productivity.service.js";
+import * as productivityScores from "../services/productivityScore.service.js";
 import { hasPermission } from "../utils/permissions.js";
-import { isManagerOrAdmin } from "../utils/recordAccess.js";
+import { getAttendanceBonus } from "../utils/attendance.js";
+import { getMonthLifecycle } from "../utils/productivityReview.js";
+import { getProductivityVisibleUsers } from "../utils/productivityAccess.js";
 
+const isAdmin = (user) =>
+  String(user?.role?.name || "").toLowerCase() === "admin";
 const hasTeamAccess = (user) =>
-  isManagerOrAdmin(user) && hasPermission(user, "productivity", "team");
+  hasPermission(user, "productivity", "team");
 
 const withErrorHandling = (handler) => async (req, res, next) => {
   try {
@@ -37,22 +44,64 @@ const visibleUsers = async (req, employeeId) => {
   if (!hasTeamAccess(req.user)) {
     return [req.user];
   }
+  const allUsers = await productivity.listProductivityUsers();
+  const adminAccess = isAdmin(req.user);
+  const users = getProductivityVisibleUsers(
+    allUsers,
+    req.user._id,
+    adminAccess,
+  );
   if (employeeId) {
     if (!mongoose.isValidObjectId(employeeId)) {
       const error = new Error("Employee ID is invalid.");
       error.status = 400;
       throw error;
     }
-    const users = await productivity.listProductivityUsers();
     const selected = users.find((user) => String(user._id) === employeeId);
     if (!selected) {
-      const error = new Error("Employee not found.");
-      error.status = 404;
+      const error = new Error("Employee is not assigned to this manager or does not exist.");
+      error.status = adminAccess ? 404 : 403;
       throw error;
     }
     return [selected];
   }
-  return productivity.listProductivityUsers();
+  return users;
+};
+
+const parseFilterValues = (value) => {
+  const values = Array.isArray(value) ? value : String(value || "").split(",");
+  return [...new Set(values.map((item) => String(item).trim()).filter(Boolean))];
+};
+
+const exportUsers = async (req) => {
+  let users = await visibleUsers(req);
+  const employeeIds = parseFilterValues(
+    req.query.employeeIds || req.query.employeeId,
+  );
+  if (employeeIds.length) {
+    if (employeeIds.some((id) => !mongoose.isValidObjectId(id))) {
+      const error = new Error("An employee filter contains an invalid ID.");
+      error.status = 400;
+      throw error;
+    }
+    const visibleIds = new Set(users.map((user) => String(user._id)));
+    const inaccessibleIds = employeeIds.filter((id) => !visibleIds.has(id));
+    if (inaccessibleIds.length) {
+      const error = new Error("One or more selected employees are not available.");
+      error.status = isAdmin(req.user) ? 404 : 403;
+      throw error;
+    }
+    const selectedIds = new Set(employeeIds);
+    users = users.filter((user) => selectedIds.has(String(user._id)));
+  }
+
+  const departments = parseFilterValues(req.query.departments);
+  const designations = parseFilterValues(req.query.designations);
+  return users.filter(
+    (user) =>
+      (!departments.length || departments.includes(user.department || "")) &&
+      (!designations.length || designations.includes(user.designation || "")),
+  );
 };
 
 const validateTargetInput = (body, { requireEmployee = true } = {}) => {
@@ -92,6 +141,13 @@ export const overview = withErrorHandling(async (req, res) => {
     year,
     employeeId: users.length === 1 ? String(users[0]._id) : undefined,
   });
+  if (req.query.includeEdits === "true") {
+    result.recordEdits = await productivity.getMonthlyRecordEdits({
+      users,
+      month,
+      year,
+    });
+  }
   res.json(result);
 });
 
@@ -113,7 +169,7 @@ export const employees = withErrorHandling(async (req, res) => {
   if (!hasTeamAccess(req.user)) {
     return res.status(403).json({ message: "Team employee access is restricted." });
   }
-  res.json(await productivity.listProductivityUsers());
+  res.json(await visibleUsers(req));
 });
 
 export const createTarget = withErrorHandling(async (req, res) => {
@@ -189,6 +245,127 @@ export const monthlyReports = withErrorHandling(async (req, res) => {
   });
 });
 
+export const monthlyScores = withErrorHandling(async (req, res) => {
+  const { month, year } = readMonthYear(req);
+  const users = await visibleUsers(req, req.query.employeeId);
+  const employeeRows = await productivityScores.refreshMonthlyProductivityScores({
+    users,
+    month,
+    year,
+  });
+  res.json({ month, year, employeeRows });
+});
+
+export const monthlyScoreHistory = withErrorHandling(async (req, res) => {
+  const currentYear = Number(productivity.getIstParts(new Date()).year);
+  const year = Number(req.query.year ?? currentYear);
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+    const error = new Error("Year must be between 2000 and 2100.");
+    error.status = 400;
+    throw error;
+  }
+  const users = await visibleUsers(req, req.query.employeeId);
+  const records = await productivityScores.getMonthlyProductivityScoreHistory({
+    users,
+    year,
+  });
+  res.json({ year, records });
+});
+
+export const archiveMonthlyScores = withErrorHandling(async (req, res) => {
+  if (!hasTeamAccess(req.user)) {
+    const error = new Error("Manager access is required to archive productivity scores.");
+    error.status = 403;
+    throw error;
+  }
+  const month = Number(req.body?.month);
+  const year = Number(req.body?.year);
+  if (!Number.isInteger(month) || month < 1 || month > 12) {
+    const error = new Error("Month must be a number from 1 to 12.");
+    error.status = 400;
+    throw error;
+  }
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+    const error = new Error("Year must be between 2000 and 2100.");
+    error.status = 400;
+    throw error;
+  }
+  const employeeId = req.body?.employeeId ? String(req.body.employeeId) : "";
+  if (employeeId && !mongoose.isValidObjectId(employeeId)) {
+    const error = new Error("Employee ID is invalid.");
+    error.status = 400;
+    throw error;
+  }
+  const [currentYear, currentMonth] = productivity
+    .shiftDateNow(new Date())
+    .date.split("-")
+    .map(Number);
+  if (
+    getMonthLifecycle(year, month, currentYear, currentMonth) !== "completed"
+  ) {
+    const error = new Error("A month can be archived only after it has ended.");
+    error.status = 400;
+    throw error;
+  }
+  const users = await visibleUsers(req, employeeId || undefined);
+  const records = await productivityScores.finalizeMonthlyProductivityScores({
+    users,
+    month,
+    year,
+    actorId: req.user._id,
+  });
+  res.json({ month, year, records });
+});
+
+export const updateMonthlyManagerPoints = withErrorHandling(async (req, res) => {
+  if (!hasTeamAccess(req.user)) {
+    const error = new Error("Manager access is required to update manager points.");
+    error.status = 403;
+    throw error;
+  }
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    const error = new Error("Monthly score ID is invalid.");
+    error.status = 400;
+    throw error;
+  }
+  const managerPoints = Number(req.body?.managerPoints);
+  if (!Number.isFinite(managerPoints) || managerPoints < 0) {
+    const error = new Error("Manager points must be a non-negative number.");
+    error.status = 400;
+    throw error;
+  }
+  const record = await ProductivityMonthlyScore.findById(req.params.id);
+  if (!record) {
+    const error = new Error("Monthly productivity score not found.");
+    error.status = 404;
+    throw error;
+  }
+  if (!record.isFinalized) {
+    const error = new Error("Manager points can be entered after the month is archived.");
+    error.status = 400;
+    throw error;
+  }
+  const [currentYear, currentMonth] = productivity
+    .shiftDateNow(new Date())
+    .date.split("-")
+    .map(Number);
+  if (
+    getMonthLifecycle(record.year, record.month, currentYear, currentMonth) !==
+    "completed"
+  ) {
+    const error = new Error("Manager points can be entered only after the month has ended.");
+    error.status = 400;
+    throw error;
+  }
+  await visibleUsers(req, String(record.employeeId));
+  const updated = await productivityScores.updateMonthlyManagerPoints({
+    record,
+    managerPoints,
+    actorId: req.user._id,
+  });
+  res.json(updated);
+});
+
 export const yearlyReports = withErrorHandling(async (req, res) => {
   const { year } = readMonthYear(req);
   const users = await visibleUsers(req, req.query.employeeId);
@@ -200,6 +377,14 @@ export const yearlyReports = withErrorHandling(async (req, res) => {
         month.employeeRows.find((employee) => employee.employeeId === String(user._id)),
       );
       const actual = monthlyRows.reduce((total, row) => total + (row?.actual || 0), 0);
+      const attendanceBonus = monthlyRows.reduce(
+        (total, row) => total + (row?.attendanceBonus || 0),
+        0,
+      );
+      const attendanceAbsenceDays = monthlyRows.reduce(
+        (total, row) => total + (row?.attendanceAbsenceDays || 0),
+        0,
+      );
       const monthlyTarget = monthlyRows.reduce((total, row) => total + (row?.monthlyTarget || 0), 0);
       return {
         employeeId: String(user._id),
@@ -207,6 +392,8 @@ export const yearlyReports = withErrorHandling(async (req, res) => {
         employeeCode: user.employeeCode || "",
         department: user.department || "",
         profilePhoto: user.profilePhoto || null,
+        attendanceBonus,
+        attendanceAbsenceDays,
         actual: Math.round(actual * 100) / 100,
         monthlyTarget: Math.round(monthlyTarget * 100) / 100,
         achievementPercentage: monthlyTarget
@@ -218,7 +405,447 @@ export const yearlyReports = withErrorHandling(async (req, res) => {
   });
 });
 
+export const approveMonthlyReview = withErrorHandling(async (req, res) => {
+  if (!hasTeamAccess(req.user)) {
+    const error = new Error("Manager access is required to approve productivity.");
+    error.status = 403;
+    throw error;
+  }
+  const month = Number(req.body?.month);
+  const year = Number(req.body?.year);
+  const employeeId = String(req.body?.employeeId || "");
+  if (!Number.isInteger(month) || month < 1 || month > 12) {
+    const error = new Error("Month must be a number from 1 to 12.");
+    error.status = 400;
+    throw error;
+  }
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+    const error = new Error("Year must be between 2000 and 2100.");
+    error.status = 400;
+    throw error;
+  }
+  if (!mongoose.isValidObjectId(employeeId)) {
+    const error = new Error("A valid employee is required.");
+    error.status = 400;
+    throw error;
+  }
+
+  const now = productivity.getIstParts(new Date());
+  const currentMonth = Number(now.month);
+  const currentYear = Number(now.year);
+  if (getMonthLifecycle(year, month, currentYear, currentMonth) !== "completed") {
+    const error = new Error("A month can be approved only after it has ended.");
+    error.status = 400;
+    throw error;
+  }
+
+  const [employee] = await visibleUsers(req, employeeId);
+  const existing = await ProductivityMonthlyApproval.findOne({
+    employeeId,
+    month,
+    year,
+  }).lean();
+  if (existing) {
+    const error = new Error("This employee's month has already been approved.");
+    error.status = 409;
+    throw error;
+  }
+
+  const report = await productivity.getMonthlyOverview({
+    users: [employee],
+    month,
+    year,
+    employeeId,
+  });
+  const employeeReport = report.selectedEmployee || report.employeeReports[0];
+  if (!employeeReport) {
+    const error = new Error("Employee productivity report not found.");
+    error.status = 404;
+    throw error;
+  }
+
+  const approval = await ProductivityMonthlyApproval.create({
+    employeeId,
+    month,
+    year,
+    approvedBy: req.user._id,
+    absentDays: employeeReport.attendanceAbsenceDays,
+    attendancePoint: getAttendanceBonus(employeeReport.attendanceAbsenceDays),
+    convertedProductivity: employeeReport.convertedProductivity,
+    uploads: {
+      cdqa: employeeReport.cdqa,
+      cd: employeeReport.cd,
+      abm: employeeReport.abm,
+    },
+    conversions: {
+      cdqa: employeeReport.cdqaConverted,
+      cd: employeeReport.cdConverted,
+      abm: employeeReport.abmConverted,
+    },
+  });
+  res.status(201).json(approval);
+});
+
 export const exportReport = withErrorHandling(async (req, res) => {
+  const { month, year } = readMonthYear(req);
+  const users = await exportUsers(req);
+  const report = await productivity.getMonthlyOverview({
+    users,
+    month,
+    year,
+  });
+  const scores = await productivityScores.refreshMonthlyProductivityScores({
+    users,
+    month,
+    year,
+  });
+  const scoreByEmployeeId = new Map(
+    scores.map((score) => [String(score.employeeId), score]),
+  );
+  const missingScoreEmployee = report.employeeReports.find(
+    (employee) => !scoreByEmployeeId.has(employee.employeeId),
+  );
+  if (missingScoreEmployee) {
+    const error = new Error(
+      `Could not calculate the monthly score for ${missingScoreEmployee.employeeName}.`,
+    );
+    error.status = 500;
+    throw error;
+  }
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "Productivity Reports";
+  workbook.created = new Date();
+  const summary = workbook.addWorksheet("Employee Summary");
+  summary.addRow([
+    "Employee ID",
+    "Employee Name",
+    "Department",
+    "Designation",
+    "Date of Joining",
+    "Tenure",
+    "Month",
+    "Year",
+    "Monthly Target",
+    "Daily Target",
+    "Net Working Days",
+    "CDQA Count",
+    "CDQA Conversion",
+    "CD Count",
+    "CD Conversion",
+    "ABM Count",
+    "ABM Conversion",
+    "Overall Productivity",
+    "Productivity %",
+    "Productivity Points",
+    "Quality Points",
+    "Quality %",
+    "Attendance %",
+    "Attendance Points",
+    "Manager Points",
+    "Total Points",
+    "Final Points",
+    "Total Working Days",
+    "Present Days",
+    "Absent Days",
+    "PL",
+    "UPL",
+    "Late Count",
+  ]);
+  report.employeeReports.forEach((employee) => {
+    const score = scoreByEmployeeId.get(employee.employeeId);
+    const netDays =
+      score.netDays ??
+      (score.monthlyTarget == null ? null : score.totalWorkingDays);
+    const dailyTarget =
+      score.dailyTarget ??
+      (score.monthlyTarget != null && Number(netDays) > 0
+        ? Number(score.monthlyTarget) / Number(netDays)
+        : null);
+    summary.addRow([
+      employee.employeeCode,
+      employee.employeeName,
+      employee.department,
+      employee.designation,
+      score.dateOfJoining
+        ? new Date(score.dateOfJoining).toISOString().slice(0, 10)
+        : "Not set",
+      score.tenureYears == null || score.tenureMonths == null
+        ? "Not available"
+        : `${score.tenureYears} Years ${score.tenureMonths} Months`,
+      month,
+      year,
+      score.monthlyTarget,
+      dailyTarget,
+      netDays,
+      score.cdqaCount,
+      employee.cdqaConverted,
+      employee.cd,
+      employee.cdConverted,
+      employee.abm,
+      employee.abmConverted,
+      score.convertedProductivity,
+      score.productivityPercentage,
+      score.productivityPoints,
+      score.qualityPoints,
+      score.qualityPercentage ?? 0,
+      score.attendancePercentage,
+      score.attendancePoints,
+      score.managerPoints,
+      Number(score.productivityPoints || 0) +
+        Number(score.qualityPoints || 0) +
+        Number(score.attendancePoints || 0),
+      score.totalScore,
+      score.totalWorkingDays,
+      score.presentDays,
+      score.absentDays,
+      "Not tracked",
+      "Not tracked",
+      "Not tracked",
+    ]);
+  });
+
+  const overall = workbook.addWorksheet("Overall Productivity");
+  overall.addRow([
+    "Employee Name",
+    "Employee Code",
+    "Department",
+    "Designation",
+    "Date",
+    "CDQA Count",
+    "CDQA converted",
+    "CD Count",
+    "CD converted",
+    "ABM Count",
+    "ABM converted",
+    "Overall CDQA",
+    "Daily Target",
+    "Daily Productivity %",
+    "Status",
+    "Attendance Status",
+  ]);
+  report.employeeReports.forEach((employee) => {
+    employee.dailyRows.forEach((row) => {
+      overall.addRow([
+        employee.employeeName,
+        employee.employeeCode,
+        employee.department,
+        employee.designation,
+        row.date,
+        row.cdqa,
+        row.cdqaConverted,
+        row.cd,
+        row.cdConverted,
+        row.abm,
+        row.abmConverted,
+        row.actual,
+        row.dailyTarget,
+        row.achievementPercentage,
+        row.status,
+        row.attendanceStatus,
+      ]);
+    });
+    const score = scoreByEmployeeId.get(employee.employeeId);
+    overall.addRow([
+      employee.employeeName,
+      employee.employeeCode,
+      employee.department,
+      employee.designation,
+      "MONTHLY TOTAL",
+      score.cdqaCount,
+      employee.cdqaConverted,
+      employee.cd,
+      employee.cdConverted,
+      employee.abm,
+      employee.abmConverted,
+      score.convertedProductivity,
+      score.monthlyTarget,
+      score.productivityPercentage,
+      "Monthly",
+      "",
+    ]);
+  });
+
+  const addCategorySheet = (name, countField, convertedField) => {
+    const sheet = workbook.addWorksheet(name);
+    sheet.addRow([
+      "Employee Name",
+      "Employee Code",
+      "Department",
+      "Designation",
+      "Shift Date",
+      `${name} Count`,
+      "Converted Productivity",
+    ]);
+    report.employeeReports.forEach((employee) => {
+      employee.dailyRows.forEach((row) =>
+        sheet.addRow([
+          employee.employeeName,
+          employee.employeeCode,
+          employee.department,
+          employee.designation,
+          row.date,
+          row[countField],
+          row[convertedField],
+        ]),
+      );
+      const totalCount = employee.dailyRows.reduce(
+        (total, row) => total + Number(row[countField] || 0),
+        0,
+      );
+      const totalConverted = employee.dailyRows.reduce(
+        (total, row) => total + Number(row[convertedField] || 0),
+        0,
+      );
+      sheet.addRow([
+        employee.employeeName,
+        employee.employeeCode,
+        employee.department,
+        employee.designation,
+        "MONTHLY TOTAL",
+        totalCount,
+        Math.round((totalConverted + Number.EPSILON) * 100) / 100,
+      ]);
+    });
+    return sheet;
+  };
+  const categorySheets = [
+    addCategorySheet("CDQA", "cdqa", "cdqaConverted"),
+    addCategorySheet("CD", "cd", "cdConverted"),
+    addCategorySheet("ABM", "abm", "abmConverted"),
+  ];
+
+  const attendance = workbook.addWorksheet("Attendance");
+  attendance.addRow([
+    "Employee Name",
+    "Employee Code",
+    "Department",
+    "Designation",
+    "Shift Date",
+    "Day",
+    "Attendance Status",
+    "CDQA Count",
+    "CD Count",
+    "ABM Count",
+    "Working Days",
+    "Present Days",
+    "Absent Days",
+    "Attendance %",
+    "Attendance Points",
+    "PL",
+    "UPL",
+    "Late Count",
+  ]);
+  report.employeeReports.forEach((employee) => {
+    employee.dailyRows.forEach((row) => {
+      const weekday = new Date(`${row.date}T00:00:00.000Z`).toLocaleDateString(
+        "en",
+        { weekday: "long", timeZone: "UTC" },
+      );
+      attendance.addRow([
+        employee.employeeName,
+        employee.employeeCode,
+        employee.department,
+        employee.designation,
+        row.date,
+        weekday,
+        row.attendanceStatus,
+        row.cdqa,
+        row.cd,
+        row.abm,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+      ]);
+    });
+    const score = scoreByEmployeeId.get(employee.employeeId);
+    attendance.addRow([
+      employee.employeeName,
+      employee.employeeCode,
+      employee.department,
+      employee.designation,
+      "MONTHLY TOTAL",
+      "",
+      "",
+      employee.cdqa,
+      employee.cd,
+      employee.abm,
+      score.totalWorkingDays,
+      score.presentDays,
+      score.absentDays,
+      score.attendancePercentage,
+      score.attendancePoints,
+      "Not tracked",
+      "Not tracked",
+      "Not tracked",
+    ]);
+  });
+
+  for (const sheet of [
+    summary,
+    overall,
+    ...categorySheets,
+    attendance,
+  ]) {
+    sheet.views = [{ state: "frozen", ySplit: 1 }];
+    sheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
+    sheet.getRow(1).fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: "FF3730A3" },
+    };
+    sheet.autoFilter = {
+      from: { row: 1, column: 1 },
+      to: { row: 1, column: sheet.columnCount },
+    };
+    sheet.columns.forEach((column) => {
+      const maxContentLength = column.values
+        .slice(1)
+        .reduce(
+          (width, value) =>
+            Math.max(width, value == null ? 0 : String(value).length),
+          0,
+        );
+      column.width = Math.min(
+        Math.max(maxContentLength, String(column.header || "").length, 12) + 2,
+        32,
+      );
+    });
+  }
+  summary.getColumn(19).numFmt = '0.00"%"';
+  summary.getColumn(22).numFmt = '0.00"%"';
+  summary.getColumn(23).numFmt = '0.00"%"';
+  overall.getColumn(15).numFmt = '0.00"%"';
+  attendance.getColumn(14).numFmt = '0.00"%"';
+  const notes = workbook.addWorksheet("Notes");
+  notes.addRows([
+    ["Productivity workbook notes"],
+    ["Monthly score totals use the stored monthly score snapshot; finalized scores do not change when new records are imported."],
+    ["Daily category and attendance details are built from source records using the existing IST shift-date rules."],
+    ["CDQA conversion is 1.0 per record; CD conversion is 0.4 per record; ABM conversion is 0.1 per record."],
+    ["Quality percentage remains 0 until quality scoring is configured."],
+    ["PL, UPL, and late counts are not tracked and are shown as Not tracked."],
+  ]);
+  notes.getColumn(1).width = 125;
+  notes.getRow(1).font = { bold: true, size: 14 };
+
+  const buffer = await workbook.xlsx.writeBuffer();
+  res.setHeader(
+    "Content-Type",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  );
+  res.setHeader(
+    "Content-Disposition",
+    `attachment; filename="Productivity_${year}_${String(month).padStart(2, "0")}.xlsx"`,
+  );
+  res.send(Buffer.from(buffer));
+});
+
+export const exportAttendance = withErrorHandling(async (req, res) => {
   const { month, year } = readMonthYear(req);
   const users = await visibleUsers(req, req.query.employeeId);
   const report = await productivity.getMonthlyOverview({
@@ -228,75 +855,86 @@ export const exportReport = withErrorHandling(async (req, res) => {
     employeeId: users.length === 1 ? String(users[0]._id) : undefined,
   });
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = "Productivity Reports";
-  const summary = workbook.addWorksheet("Monthly Summary");
+  workbook.creator = "Attendance Reports";
+
+  const summary = workbook.addWorksheet("Monthly Attendance");
   summary.addRow([
     "Employee Name",
     "Employee Code",
+    "Department",
+    "Designation",
     "Month",
     "Year",
-    "CDQA uploads",
-    "CDQA converted",
-    "CD uploads",
-    "CD converted",
-    "ABM uploads",
-    "ABM converted",
-    "Monthly Target",
-    "Total Converted Productivity",
-    "Achievement %",
+    "Net Days",
+    "Present Days",
+    "Absent Days",
+    "Off Days",
+    "Upcoming Days",
+    "Attendance Point",
+    "Monthly Productivity",
   ]);
-  report.employeeRows.forEach((row) =>
+  report.employeeReports.forEach((employee) => {
+    const counts = employee.dailyRows.reduce(
+      (total, row) => {
+        if (row.attendanceStatus === "Present") total.present += 1;
+        if (row.attendanceStatus === "Absent") total.absent += 1;
+        if (row.attendanceStatus === "Off") total.off += 1;
+        if (row.attendanceStatus === "Upcoming") total.upcoming += 1;
+        return total;
+      },
+      { present: 0, absent: 0, off: 0, upcoming: 0 },
+    );
     summary.addRow([
-      row.employeeName,
-      row.employeeCode,
-      row.month,
-      row.year,
-      row.cdqa,
-      row.cdqaConverted,
-      row.cd,
-      row.cdConverted,
-      row.abm,
-      row.abmConverted,
-      row.monthlyTarget,
-      row.actual,
-      row.achievementPercentage,
-    ]),
-  );
-  const daily = workbook.addWorksheet("Daily Details");
+      employee.employeeName,
+      employee.employeeCode,
+      employee.department,
+      employee.designation,
+      month,
+      year,
+      employee.netDays,
+      counts.present,
+      counts.absent,
+      counts.off,
+      counts.upcoming,
+      employee.attendanceBonus,
+      employee.actual,
+    ]);
+  });
+
+  const daily = workbook.addWorksheet("Daily Attendance");
   daily.addRow([
     "Employee Name",
     "Employee Code",
+    "Department",
+    "Designation",
     "Shift Date",
-    "CDQA uploads",
-    "CDQA converted",
-    "CD uploads",
-    "CD converted",
-    "ABM uploads",
-    "ABM converted",
-    "Daily Target",
-    "Total Converted Productivity",
-    "Achievement %",
-    "Status",
+    "Day",
+    "Attendance",
+    "CDQA Uploads",
+    "CD Uploads",
+    "ABM Uploads",
   ]);
   report.employeeReports.forEach((employee) =>
-    employee.dailyRows.forEach((row) =>
+    employee.dailyRows.forEach((row) => {
+      const weekday = new Date(`${row.date}T00:00:00.000Z`).toLocaleDateString(
+        "en",
+        { weekday: "long", timeZone: "UTC" },
+      );
       daily.addRow([
         employee.employeeName,
         employee.employeeCode,
+        employee.department,
+        employee.designation,
         row.date,
+        weekday,
+        row.attendanceStatus,
         row.cdqa,
-        row.cdqaConverted,
         row.cd,
-        row.cdConverted,
         row.abm,
-        row.abmConverted,
-        row.dailyTarget,
-        row.actual,
-        row.achievementPercentage,
-        row.status,
-      ]),
-    ),
+      ]);
+    }),
   );
+
   for (const sheet of [summary, daily]) {
     sheet.views = [{ state: "frozen", ySplit: 1 }];
     sheet.getRow(1).font = { bold: true };
@@ -304,18 +942,7 @@ export const exportReport = withErrorHandling(async (req, res) => {
       column.width = Math.min(Math.max(column.header?.length + 3 || 16, 14), 30);
     });
   }
-  const notes = workbook.addWorksheet("Notes");
-  notes.addRows([
-    ["Productivity calculation notes"],
-    ["CDQA productivity = 1 unit per uploaded record."],
-    ["CD productivity = 0.4 units per uploaded record (record count / 2.5)."],
-    ["ABM productivity = 0.1 units per uploaded record (record count / 10)."],
-    ["Daily target = monthly target / (working days excluding paid leave - company holidays)."],
-    ["Uploads are assigned to IST shifts from 6:30 PM through 3:30 AM; after-midnight uploads through 3:30 AM belong to the previous shift date."],
-    ["Date-specific holiday and attendance calendars are not configured; daily status is based on target and upload activity only."],
-  ]);
-  notes.getColumn(1).width = 125;
-  notes.getRow(1).font = { bold: true, size: 14 };
+
   const buffer = await workbook.xlsx.writeBuffer();
   res.setHeader(
     "Content-Type",
@@ -323,7 +950,7 @@ export const exportReport = withErrorHandling(async (req, res) => {
   );
   res.setHeader(
     "Content-Disposition",
-    `attachment; filename="Productivity_${year}_${String(month).padStart(2, "0")}.xlsx"`,
+    `attachment; filename="Attendance_${year}_${String(month).padStart(2, "0")}.xlsx"`,
   );
   res.send(Buffer.from(buffer));
 });

@@ -7,7 +7,13 @@ import {
   stampShiftUploadRecord,
 } from "../utils/shiftDate.js";
 import { isCallVerifiedMissing } from "../utils/callVerified.js";
-import { restrictToUploader } from "../utils/recordAccess.js";
+import {
+  getChangedFieldNames,
+  isCurrentIstMonth,
+  isRecordOwnedBy,
+  matchCdqaRecords,
+  resolveUniqueMatch,
+} from "../utils/recordUpdates.js";
 
 const CDQA_FIELDS = [
   "employeeCode",
@@ -218,17 +224,13 @@ const findExistingByKeys = async (Model, rows) => {
 
   const existingById = new Map();
   for (const part of chunk(emails, LOOKUP_CHUNK_SIZE)) {
-    const matches = await Model.find(
-      { emailAddress: { $in: part } },
-      { emailAddress: 1, linkedinProfileLink: 1, firstName: 1, lastName: 1 },
-    ).lean();
+    const matches = await Model.find({ emailAddress: { $in: part } }).lean();
     matches.forEach((row) => existingById.set(String(row._id), row));
   }
   for (const part of chunk(linkedinLinks, LOOKUP_CHUNK_SIZE)) {
-    const matches = await Model.find(
-      { linkedinProfileLink: { $in: part } },
-      { emailAddress: 1, linkedinProfileLink: 1, firstName: 1, lastName: 1 },
-    ).lean();
+    const matches = await Model.find({
+      linkedinProfileLink: { $in: part },
+    }).lean();
     matches.forEach((row) => existingById.set(String(row._id), row));
   }
   return [...existingById.values()];
@@ -323,13 +325,20 @@ const createRecord = async (config, req, res, next) => {
 
 const updateRecord = async (config, req, res, next) => {
   try {
-    const current = await config.Model.findOne(
-      restrictToUploader({ _id: req.params.id }, req.user),
-    );
+    const current = await config.Model.findById(req.params.id);
     if (!current) {
       return res
         .status(404)
         .json({ message: `${config.label} record not found.` });
+    }
+    if (!isRecordOwnedBy(current, req.user)) {
+      return res.status(404).json({ message: `${config.label} record not found.` });
+    }
+    const editedAt = new Date();
+    if (!isCurrentIstMonth(current.createdAt, editedAt)) {
+      return res.status(403).json({
+        message: "Uploaded records can only be updated during their upload month.",
+      });
     }
 
     const source = req.body && typeof req.body === "object" ? req.body : {};
@@ -365,6 +374,15 @@ const updateRecord = async (config, req, res, next) => {
       });
     }
 
+    const changedFields = getChangedFieldNames(current, record);
+    if (changedFields.length) {
+      current.recordEditHistory.push({
+        editedBy: req.user?._id || req.user?.id,
+        editedByName: getUploaderName(req),
+        editedAt,
+        changedFields,
+      });
+    }
     Object.assign(current, record);
     await current.save();
     return res.json(current);
@@ -437,11 +455,10 @@ const importExcel = async (config, req, res, next) => {
     }
 
     try {
-      const record = stampShiftUploadRecord(
-        normalizeRecord(source, { ignoreDate: shiftDate !== null }),
-        uploadedAt,
-        shiftDate,
-      );
+      const updatePatch = normalizeRecord(source, {
+        ignoreDate: shiftDate !== null,
+      });
+      const record = stampShiftUploadRecord(updatePatch, uploadedAt, shiftDate);
       record.uploadedByName = getUploaderName(req);
       record.uploadedBy = req.user?._id || null;
       const verified = String(record.call_verified ?? "").trim();
@@ -456,7 +473,7 @@ const importExcel = async (config, req, res, next) => {
         return;
       }
       record.call_verified = verified;
-      parsedRows.push({ record, rowNumber });
+      parsedRows.push({ record, updatePatch, rowNumber });
     } catch (error) {
       invalidRows.push({ rowNumber, message: error.message });
     }
@@ -474,29 +491,115 @@ const importExcel = async (config, req, res, next) => {
       config.Model,
       parsedRows.map(({ record }) => record),
     );
-    const checkedRows = findDuplicateKeys(parsedRows, existing);
-    const uniqueRows = checkedRows.filter((row) => !row.duplicate);
-    const duplicates = checkedRows
-      .filter((row) => row.duplicate)
-      .map(({ rowNumber, record, reason }) => ({
-        rowNumber,
-        firstName: record.firstName || "",
-        lastName: record.lastName || "",
-        emailAddress: record.emailAddress || "",
-        linkedinProfileLink: record.linkedinProfileLink || "",
-        reason,
-      }));
+    const seenKeys = new Set();
+    const usedRecords = new Set();
+    const insertRows = [];
+    const updateRows = [];
+    const updatedRecords = [];
+    let unchangedCount = 0;
+    const duplicates = [];
+    for (const row of parsedRows) {
+      const email = normalizeEmail(row.record.emailAddress);
+      const linkedin = normalizeLinkedIn(row.record.linkedinProfileLink);
+      const keys = [
+        ...(email ? [`email:${email}`] : []),
+        ...(linkedin ? [`linkedin:${linkedin}`] : []),
+      ];
+      const repeatedInFile = keys.some((key) => seenKeys.has(key));
+      const matches = matchCdqaRecords(row.record, existing);
+      const resolved = resolveUniqueMatch(matches);
+      let reason = "";
 
-    if (uniqueRows.length) {
+      if (repeatedInFile) {
+        reason = "Email or LinkedIn profile repeats in this file";
+      } else if (resolved.ambiguous) {
+        reason = "Email and LinkedIn identifiers match different records";
+      } else if (resolved.record) {
+        const existingRecord = resolved.record;
+        if (usedRecords.has(String(existingRecord._id))) {
+          reason = "The matching record appears more than once in this file";
+        } else if (!isRecordOwnedBy(existingRecord, req.user)) {
+          reason = "The matching record belongs to another user";
+        } else if (!isCurrentIstMonth(existingRecord.createdAt, uploadedAt)) {
+          reason = "Records can only be updated during their upload month";
+        } else {
+          const patch = { ...row.updatePatch };
+          delete patch.uploadedByName;
+          const changedFields = getChangedFieldNames(existingRecord, patch);
+          if (changedFields.length) {
+            updateRows.push({
+              existingRecord,
+              patch,
+              changedFields,
+            });
+            updatedRecords.push({
+              rowNumber: row.rowNumber,
+              firstName: row.record.firstName || existingRecord.firstName || "",
+              lastName: row.record.lastName || existingRecord.lastName || "",
+              emailAddress:
+                row.record.emailAddress || existingRecord.emailAddress || "",
+              linkedinProfileLink:
+                row.record.linkedinProfileLink ||
+                existingRecord.linkedinProfileLink ||
+                "",
+              changedFields,
+            });
+          } else {
+            unchangedCount += 1;
+          }
+          usedRecords.add(String(existingRecord._id));
+        }
+      } else {
+        insertRows.push(row);
+      }
+
+      keys.forEach((key) => seenKeys.add(key));
+      if (reason) {
+        duplicates.push({
+          rowNumber: row.rowNumber,
+          firstName: row.record.firstName || "",
+          lastName: row.record.lastName || "",
+          emailAddress: row.record.emailAddress || "",
+          linkedinProfileLink: row.record.linkedinProfileLink || "",
+          reason,
+        });
+      }
+    }
+
+    for (const { existingRecord, patch, changedFields } of updateRows) {
+      const current = await config.Model.findById(existingRecord._id);
+      if (
+        !current ||
+        !isRecordOwnedBy(current, req.user) ||
+        !isCurrentIstMonth(current.createdAt, uploadedAt)
+      ) {
+        return res.status(409).json({
+          message: "A matching record changed while the Excel file was being processed. Please import it again.",
+        });
+      }
+      Object.assign(current, patch);
+      current.recordEditHistory.push({
+        editedBy: req.user?._id || req.user?.id,
+        editedByName: getUploaderName(req),
+        editedAt: uploadedAt,
+        changedFields,
+      });
+      await current.save();
+    }
+
+    if (insertRows.length) {
       await config.Model.insertMany(
-        uniqueRows.map(({ record }) => record),
+        insertRows.map(({ record }) => record),
         { ordered: true, timestamps: false },
       );
-      await publishUploadNotification(req, config, uniqueRows.length);
+      await publishUploadNotification(req, config, insertRows.length);
     }
 
     return res.json({
-      importedCount: uniqueRows.length,
+      importedCount: insertRows.length,
+      updatedCount: updateRows.length,
+      updatedRecords,
+      unchangedCount,
       duplicateCount: duplicates.length,
       blankRowCount,
       duplicates,
@@ -531,7 +634,7 @@ const downloadImportTemplate = async (config, req, res, next) => {
       [`${config.label} Excel Import Instructions`],
       ["Use the headers in the first worksheet and enter one record per row."],
       [
-        "Date is assigned automatically from the upload time during the 6:30 PM to 3:30 AM Asia/Kolkata shift.",
+        "Date is assigned automatically from the upload time during the 6:30 PM to 5:00 AM Asia/Kolkata shift.",
       ],
       ["Uploaded By Name is assigned automatically from the logged-in user."],
       [
@@ -540,8 +643,9 @@ const downloadImportTemplate = async (config, req, res, next) => {
           : "Include the Call Verified column. Its values may be blank or NA.",
       ],
       [
-        "Rows with a duplicate Email Address or LinkedIn Profile Link are skipped and reported.",
+        "A matching Email Address or LinkedIn Profile Link updates your own record from the current IST month. Other users' records and records from past months are skipped and reported.",
       ],
+      ["Only provided, nonblank fields are updated; blank cells leave existing values unchanged."],
     ]);
     instructions.getRow(1).font = { bold: true, size: 14 };
     instructions.getColumn(1).width = 95;

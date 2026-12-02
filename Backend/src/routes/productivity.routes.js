@@ -10,8 +10,14 @@ router.get("/targets", authorize("productivity", "view"), productivity.targets);
 router.post("/targets/bulk", authorize("productivity", "edit"), productivity.createTargetsForAll);
 router.post("/targets", authorize("productivity", "edit"), productivity.createTarget);
 router.put("/targets/:id", authorize("productivity", "edit"), productivity.updateTarget);
+router.post("/scores/recalculate", authorize("productivity", "view"), productivity.monthlyScores);
+router.get("/scores/history", authorize("productivity", "view"), productivity.monthlyScoreHistory);
+router.post("/scores/archive", authorize("productivity", "team"), productivity.archiveMonthlyScores);
+router.put("/scores/:id/manager-points", authorize("productivity", "team"), productivity.updateMonthlyManagerPoints);
 router.get("/reports/monthly", authorize("productivity", "view"), productivity.monthlyReports);
 router.get("/reports/yearly", authorize("productivity", "view"), productivity.yearlyReports);
+router.post("/reviews/approve", authorize("productivity", "view"), productivity.approveMonthlyReview);
+router.get("/reports/attendance/export", authorize("productivity", "view"), productivity.exportAttendance);
 router.get("/export", authorize("productivity", "view"), productivity.exportReport);
 
 export default router;

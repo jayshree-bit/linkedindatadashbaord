@@ -1,6 +1,6 @@
 export const IST_OFFSET_MINUTES = 330;
 export const SHIFT_START_MINUTES = 18 * 60 + 30;
-export const SHIFT_END_MINUTES = 3 * 60 + 30;
+export const SHIFT_END_MINUTES = 5 * 60;
 
 export const getIstParts = (date) => {
   const parts = new Intl.DateTimeFormat("en-CA", {

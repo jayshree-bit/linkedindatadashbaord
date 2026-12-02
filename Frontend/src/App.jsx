@@ -17,9 +17,12 @@ import UserActivityPage from "./pages/UserActivityPage";
 import RawDataPage from "./pages/RawDataPage";
 import Cdqa, { Cd } from "./pages/Cdqa";
 import Abm from "./pages/Abm";
-import { ProductivityDashboard, DailyProductivity } from "./pages/ProductivityDashboard";
+import { ProductivityDashboard } from "./pages/ProductivityDashboard";
+import ProductivityEmployeeDetails from "./pages/ProductivityEmployeeDetails";
+import ProductivityAttendance from "./pages/ProductivityAttendance";
 import ProductivityTargets from "./pages/ProductivityTargets";
 import ProductivityReports from "./pages/ProductivityReports";
+import ProductivityApprovals from "./pages/ProductivityApprovals";
 
 const getLandingPath = (user) => {
   const isStandardUser = user?.role?.name?.toLowerCase() === "user";
@@ -166,10 +169,18 @@ export default function App() {
           }
         />
         <Route
-          path="/productivity/daily"
+          path="/productivity/employee/:employeeId"
           element={
             <ProtectedRoute resource="productivity">
-              <DailyProductivity />
+              <ProductivityEmployeeDetails />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/productivity/attendance"
+          element={
+            <ProtectedRoute resource="productivity">
+              <ProductivityAttendance />
             </ProtectedRoute>
           }
         />
@@ -178,6 +189,14 @@ export default function App() {
           element={
             <ProtectedRoute resource="productivity">
               <ProductivityTargets />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/productivity/reviews"
+          element={
+            <ProtectedRoute resource="productivity">
+              <ProductivityApprovals />
             </ProtectedRoute>
           }
         />

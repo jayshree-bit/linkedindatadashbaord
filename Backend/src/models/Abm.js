@@ -1,5 +1,15 @@
 import mongoose from "mongoose";
 
+const recordEditSchema = new mongoose.Schema(
+  {
+    editedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    editedByName: { type: String, trim: true, required: true },
+    editedAt: { type: Date, required: true },
+    changedFields: { type: [String], required: true },
+  },
+  { _id: false },
+);
+
 const abmSchema = new mongoose.Schema(
   {
     companyName: { type: String, trim: true, default: "" },
@@ -17,6 +27,7 @@ const abmSchema = new mongoose.Schema(
       index: true,
     },
     uploadedByName: { type: String, trim: true, required: true },
+    recordEditHistory: { type: [recordEditSchema], default: [] },
   },
   { timestamps: true },
 );

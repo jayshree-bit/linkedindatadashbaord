@@ -1,4 +1,5 @@
 import bcrypt from "bcryptjs";
+import mongoose from "mongoose";
 import User from "../models/User.js";
 import Role from "../models/Role.js";
 
@@ -69,16 +70,63 @@ export const normalizePermissionOverrides = (overrides = {}) => {
 };
 
 export const listUsers = () =>
-  User.find().select("-password").populate("role").sort("-createdAt");
+  User.find()
+    .select("-password")
+    .populate("role")
+    .populate({
+      path: "managerId",
+      select: "name username email employeeCode role",
+      populate: { path: "role", select: "name" },
+    })
+    .sort("-createdAt");
 export const listRoles = () => Role.find().sort("name");
 
+const resolveManagerAssignment = async (roleId, managerId) => {
+  const role = await Role.findById(roleId).select("name");
+  if (!role) fail("Role not found", 404);
+  if (role.name !== "User") {
+    if (managerId) fail("Only User accounts can be assigned a reporting manager.");
+    return { role, managerId: null };
+  }
+  if (!managerId || !mongoose.isValidObjectId(managerId)) {
+    fail("A valid reporting manager is required for User accounts.");
+  }
+  const manager = await User.findById(managerId).populate("role", "name");
+  if (!manager || manager.role?.name !== "Manager") {
+    fail("Select an active user with the Manager role.");
+  }
+  return { role, managerId: manager._id };
+};
+
 // Keep blank profile fields out of the document; usernames are generated separately.
-const optional = ({ name, phone, employeeCode, department }) => {
+const parseDateOfJoining = (value) => {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    fail("Date of joining must be a valid date in YYYY-MM-DD format.");
+  }
+  const date = new Date(`${value}T00:00:00.000Z`);
+  if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== value) {
+    fail("Date of joining must be a valid date in YYYY-MM-DD format.");
+  }
+  return date;
+};
+
+const optional = ({
+  name,
+  phone,
+  employeeCode,
+  department,
+  designation,
+  dateOfJoining,
+}) => {
   const o = {};
   if (name?.trim()) o.name = name.trim();
   if (phone?.trim()) o.phone = phone.trim();
   if (employeeCode?.trim()) o.employeeCode = employeeCode.trim().toUpperCase();
   if (department?.trim()) o.department = department.trim();
+  if (designation?.trim()) o.designation = designation.trim();
+  const joiningDate = parseDateOfJoining(dateOfJoining);
+  if (joiningDate) o.dateOfJoining = joiningDate;
   return o;
 };
 
@@ -110,11 +158,13 @@ export const createUser = async ({
   email,
   password,
   roleId,
+  managerId,
   permissionOverrides,
   ...rest
 }) => {
   if (!email || !password || !roleId)
     fail("Email, password and role are required");
+  const assignment = await resolveManagerAssignment(roleId, managerId);
   if (await User.findOne({ email: email.toLowerCase() }))
     fail("Email already exists");
   const extra = optional(rest);
@@ -128,7 +178,8 @@ export const createUser = async ({
   const userInput = {
     email,
     password: await bcrypt.hash(password, 10),
-    role: roleId,
+    role: assignment.role._id,
+    managerId: assignment.managerId,
     permissionOverrides: normalizePermissionOverrides(permissionOverrides),
     ...extra,
   };
@@ -144,21 +195,44 @@ export const createUser = async ({
       username = await findAvailableUsername(base);
     }
   }
-  return User.findById(u._id).select("-password").populate("role");
+  return User.findById(u._id)
+    .select("-password")
+    .populate("role")
+    .populate("managerId", "name username email employeeCode");
 };
 
 export const updateUser = async (
   id,
-  { roleId, password, permissionOverrides, ...rest },
+  { roleId, managerId, password, permissionOverrides, ...rest },
 ) => {
+  const currentUser = await User.findById(id).populate("role");
+  if (!currentUser) fail("User not found", 404);
+  const nextRoleId = roleId || currentUser.role?._id;
+  const roleChanged =
+    roleId && String(roleId) !== String(currentUser.role?._id || "");
+  const nextManagerId = managerId === undefined
+    ? roleChanged
+      ? null
+      : currentUser.managerId
+    : managerId;
+  const assignment = await resolveManagerAssignment(nextRoleId, nextManagerId);
+  if (
+    currentUser.role?.name === "Manager" &&
+    assignment.role.name !== "Manager" &&
+    await User.exists({ managerId: currentUser._id })
+  ) {
+    fail("Reassign this manager's employees before changing their role.");
+  }
   const set = {},
     unset = {};
-  if (roleId) set.role = roleId;
+  if (roleId) set.role = assignment.role._id;
+  if (assignment.managerId) set.managerId = assignment.managerId;
+  else unset.managerId = 1;
   if (password) set.password = await bcrypt.hash(password, 10);
   if (permissionOverrides !== undefined) {
     set.permissionOverrides = normalizePermissionOverrides(permissionOverrides);
   }
-  for (const k of ["username", "name", "phone", "employeeCode", "department"]) {
+  for (const k of ["username", "name", "phone", "employeeCode", "department", "designation"]) {
     if (rest[k] === undefined) continue;
     const v = String(rest[k]).trim();
     if (v) {
@@ -169,6 +243,11 @@ export const updateUser = async (
           : v;
     }
     else unset[k] = 1;
+  }
+  if (rest.dateOfJoining !== undefined) {
+    const joiningDate = parseDateOfJoining(rest.dateOfJoining);
+    if (joiningDate) set.dateOfJoining = joiningDate;
+    else unset.dateOfJoining = 1;
   }
   if (set.username) {
     const dup = await User.findOne({
@@ -187,13 +266,17 @@ export const updateUser = async (
   const update = {};
   if (Object.keys(set).length) update.$set = set;
   if (Object.keys(unset).length) update.$unset = unset;
-  return User.findByIdAndUpdate(id, update, { new: true })
+  return User.findByIdAndUpdate(id, update, { new: true, runValidators: true })
     .select("-password")
-    .populate("role");
+    .populate("role")
+    .populate("managerId", "name username email employeeCode");
 };
 
 export const deleteUser = async (id, currentId) => {
   if (String(id) === String(currentId)) fail("You cannot delete yourself");
+  if (await User.exists({ managerId: id })) {
+    fail("Reassign this manager's employees before deleting the account.");
+  }
   await User.findByIdAndDelete(id);
 };
 

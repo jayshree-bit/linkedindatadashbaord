@@ -11,6 +11,7 @@ import {
   FileBarChart,
   History,
   LayoutDashboard,
+  Settings,
   Target,
   UserRound,
   Users,
@@ -65,15 +66,33 @@ const navigation = [
         resource: "productivity",
         children: [
           { name: "Dashboard", path: "/productivity/dashboard" },
-          { name: "Daily Productivity", path: "/productivity/daily" },
+          { name: "Attendance", path: "/productivity/attendance" },
           {
-            name: "Monthly Targets",
+            name: "Month-end approval",
+            path: "/productivity/reviews",
+            resource: "productivity",
+            action: "team",
+          },
+          { name: "Monthly Reports", path: "/productivity/reports/monthly" },
+          { name: "Employee Reports", path: "/productivity/reports/employees" },
+        ],
+      },
+    ],
+  },
+  {
+    label: "Settings",
+    items: [
+      {
+        name: "Settings",
+        path: "/settings",
+        icon: Settings,
+        children: [
+          {
+            name: "Monthly target setting",
             path: "/productivity/targets",
             resource: "productivity",
             action: "edit",
           },
-          { name: "Monthly Reports", path: "/productivity/reports/monthly" },
-          { name: "Employee Reports", path: "/productivity/reports/employees" },
         ],
       },
     ],
@@ -185,11 +204,11 @@ export default function Sidebar({ user, isOpen, onClose, mini, onToggleMini }) {
               .map((item) => ({
                 ...item,
                 children: item.children?.filter((child) =>
-                  child.resource
+                  (child.resource
                     ? can(user, child.resource, child.action || "view")
                     : child.action
                       ? can(user, item.resource, child.action)
-                      : true,
+                      : true),
                 ),
               }))
               .filter(

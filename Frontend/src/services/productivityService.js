@@ -29,3 +29,27 @@ export const exportProductivityReport = (params) =>
   api
     .get(`${ROOT}/export`, { params, responseType: "blob" })
     .then((response) => response.data);
+
+export const exportProductivityAttendance = (params) =>
+  api
+    .get(`${ROOT}/reports/attendance/export`, { params, responseType: "blob" })
+    .then((response) => response.data);
+
+export const approveProductivityMonth = (input) =>
+  api.post(`${ROOT}/reviews/approve`, input).then((response) => response.data);
+
+export const recalculateMonthlyProductivityScores = (params) =>
+  api
+    .post(`${ROOT}/scores/recalculate`, {}, { params })
+    .then((response) => response.data);
+
+export const getMonthlyProductivityScoreHistory = (params) =>
+  api.get(`${ROOT}/scores/history`, { params }).then((response) => response.data);
+
+export const archiveMonthlyProductivityScores = (input) =>
+  api.post(`${ROOT}/scores/archive`, input).then((response) => response.data);
+
+export const updateMonthlyManagerPoints = (id, managerPoints) =>
+  api
+    .put(`${ROOT}/scores/${id}/manager-points`, { managerPoints })
+    .then((response) => response.data);

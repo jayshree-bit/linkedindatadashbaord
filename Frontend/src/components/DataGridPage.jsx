@@ -93,6 +93,35 @@ const normKey = (k) =>
   String(k)
     .toLowerCase()
     .replace(/[^a-z0-9]/g, "");
+const getIstMonthKey = (value) => {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(date);
+  const values = Object.fromEntries(
+    parts.map(({ type, value: partValue }) => [type, partValue]),
+  );
+  return `${values.year}-${values.month}`;
+};
+const isOwnedCurrentMonthUpload = (row, user) => {
+  const userId = String(user?.id || user?._id || "");
+  const ownerId = String(row?.uploadedBy || "");
+  const ownsRecord = ownerId
+    ? Boolean(userId && ownerId === userId)
+    : new Set(
+        [user?.name, user?.fullName, user?.employeeName, user?.username, user?.email]
+          .map((name) => String(name || "").trim().toLowerCase())
+          .filter(Boolean),
+      ).has(String(row?.uploadedByName || "").trim().toLowerCase());
+  return (
+    ownsRecord &&
+    getIstMonthKey(row?.createdAt) === getIstMonthKey(new Date())
+  );
+};
+const UPLOAD_EDIT_RESOURCES = new Set(["cdqa", "cd", "abm"]);
 
 const pageList = (page, total) => {
   const nums = new Set([1, total, page - 1, page, page + 1]);
@@ -1338,6 +1367,13 @@ export default function DataGridPage({
   const loading = externalMode ? Boolean(externalLoading) : dataState.loading;
   const error = externalMode ? externalError : dataState.error;
   const canEdit = !externalMode && can(user, resource, "edit");
+  const canEditRow = useCallback(
+    (row) =>
+      canEdit &&
+      (!UPLOAD_EDIT_RESOURCES.has(resource) ||
+        isOwnedCurrentMonthUpload(row, user)),
+    [canEdit, resource, user],
+  );
 
   // cardConfig.defaultView = "card" opens the page in card view (used by Companies).
   const startInCards = cardConfig?.defaultView === "card";
@@ -1785,6 +1821,9 @@ export default function DataGridPage({
             dateOnly: isDateOnlyField(field),
           }),
           renderEditCell: canEdit ? textEditor : undefined,
+          editable: UPLOAD_EDIT_RESOURCES.has(resource)
+            ? canEditRow
+            : canEdit,
         };
       });
 
@@ -1803,6 +1842,7 @@ export default function DataGridPage({
     orderedFields,
     visibleKeys,
     canEdit,
+    canEditRow,
     showActions,
     showExternalActions,
     externalMode,
@@ -2271,7 +2311,7 @@ export default function DataGridPage({
     indexes.forEach((index) => {
       const row = newRows[index];
       const previous = rows[index];
-      if (!row?._id || !previous) return;
+      if (!row?._id || !previous || !canEditRow(previous)) return;
 
       // Only send the fields that actually changed.
       const changes = Object.fromEntries(

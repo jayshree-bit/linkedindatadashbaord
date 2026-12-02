@@ -4,6 +4,7 @@ import DataGridPage from "../components/DataGridPage";
 import { saveBlob } from "../components/LinkedinLogPanel";
 import { useToast } from "../components/Feedbackprovider";
 import { addRow } from "../features/dataSlice";
+import { can } from "../features/authSlice";
 import {
   downloadManagedImportTemplateApi,
   importManagedExcelApi,
@@ -227,9 +228,10 @@ function AbmImportModal({ onClose, onImported }) {
           <p className="text-sm text-slate-600">
             Company Name or Domain is required (either one is enough).
             Disposition, Employee Code, and Employee Name are required for every
-            row. Uploaded By Name is assigned from your login. Duplicate company
-            names or domains are skipped and listed below with the row number
-            and reason.
+            row. Uploaded By Name is assigned from your login. Matching company
+            names or domains with the same disposition are skipped as duplicates.
+            Edit existing records directly in the table when you are the uploader
+            and have edit permission.
           </p>
           <button
             type="button"
@@ -323,6 +325,7 @@ function AbmImportModal({ onClose, onImported }) {
 export default function Abm() {
   const toast = useToast();
   const { user } = useSelector((state) => state.auth);
+  const canEditData = can(user, "abm", "edit");
   const uploadedByName =
     user?.name ||
     user?.fullName ||
@@ -336,7 +339,9 @@ export default function Abm() {
   const refreshGrid = () => setGridKey((current) => current + 1);
   const afterImport = (result) => {
     refreshGrid();
-    toast.success(`${result.importedCount} ABM record(s) imported.`);
+    toast.success(
+      `${result.importedCount} ABM record(s) imported; ${result.duplicateCount || 0} duplicates skipped.`,
+    );
   };
   const afterCreate = () => {
     setCreateOpen(false);
@@ -351,7 +356,8 @@ export default function Abm() {
         resource="abm"
         title="ABM"
         fields={ABM_FIELDS}
-        headerActions={
+        headerSubtitle="Create and import require edit permission. ABM imports skip matching company/domain and disposition. Existing records can be edited directly by the uploader through the end of the upload month."
+        headerActions={canEditData ? (
           <>
             <button
               type="button"
@@ -368,7 +374,7 @@ export default function Abm() {
               Create ABM
             </button>
           </>
-        }
+        ) : null}
       />
       {createOpen && (
         <AbmCreateModal

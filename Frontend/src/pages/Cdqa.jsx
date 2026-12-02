@@ -3,6 +3,7 @@ import { useDispatch, useSelector } from "react-redux";
 import DataGridPage from "../components/DataGridPage";
 import { saveBlob } from "../components/LinkedinLogPanel";
 import { addRow } from "../features/dataSlice";
+import { can } from "../features/authSlice";
 import {
   downloadManagedImportTemplateApi,
   importManagedExcelApi,
@@ -55,6 +56,13 @@ const CDQA_FIELDS = [
 ].map(([key, name]) => ({ key, name }));
 
 const dateFields = new Set(["date"]);
+const formatUpdatedField = (field) =>
+  field
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .replace(/_/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase())
+    .replace(/\bLinkedin\b/g, "LinkedIn")
+    .replace(/\bUrl\b/g, "URL");
 const MAX_FILE_SIZE = 100 * 1024 * 1024;
 const emptyRecord = () =>
   Object.fromEntries(CDQA_FIELDS.map(({ key }) => [key, ""]));
@@ -238,7 +246,7 @@ function CdqaImportModal({
     try {
       const response = await importManagedExcelApi(file, resource);
       setResult(response);
-      onImported();
+      onImported(response);
     } catch (requestError) {
       const message =
         requestError?.response?.data?.message ||
@@ -287,9 +295,8 @@ function CdqaImportModal({
             {allowBlankCallVerified
               ? "Include the Call Verified column; its values may be blank or NA."
               : "Call Verified must contain a value for every row and cannot be blank, NA, or -."}{" "}
-            Rows matching an existing email address or LinkedIn profile are
-            skipped. Uploaded By Name is assigned automatically from your
-            account.
+            Records owned by someone else or from an earlier month are skipped.
+            Uploaded By Name is assigned from your account.
           </p>
           <button
             type="button"
@@ -329,10 +336,41 @@ function CdqaImportModal({
           {result && (
             <div className="grid gap-2 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">
               <p>
-                Imported {result.importedCount}; skipped{" "}
+                Imported {result.importedCount}; updated {result.updatedCount || 0}; unchanged{" "}
+                {result.unchangedCount || 0}; skipped{" "}
                 {result.duplicateCount} duplicate row(s); ignored{" "}
                 {result.blankRowCount} blank row(s).
               </p>
+              {result.updatedRecords?.length > 0 && (
+                <div className="grid gap-2">
+                  <p className="font-semibold">Updated records and fields</p>
+                  <div className="max-h-48 overflow-auto rounded border bg-white">
+                    {result.updatedRecords.map((record) => (
+                      <div
+                        key={`${record.rowNumber}-${record.emailAddress}-${record.linkedinProfileLink}`}
+                        className="border-b px-3 py-2 last:border-b-0"
+                      >
+                        <p className="font-medium">
+                          Row {record.rowNumber}
+                          {record.firstName || record.lastName
+                            ? ` — ${[record.firstName, record.lastName]
+                                .filter(Boolean)
+                                .join(" ")}`
+                            : ""}
+                        </p>
+                        {record.emailAddress && <p>Email: {record.emailAddress}</p>}
+                        {record.linkedinProfileLink && (
+                          <p>LinkedIn: {record.linkedinProfileLink}</p>
+                        )}
+                        <p>
+                          Updated fields:{" "}
+                          {record.changedFields.map(formatUpdatedField).join(", ")}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
               {result.duplicates?.length > 0 && (
                 <div className="max-h-48 overflow-auto rounded border bg-white">
                   {result.duplicates.map((duplicate) => (
@@ -387,6 +425,7 @@ function CdqaImportModal({
 function CdDataPage({ resource, title, allowBlankCallVerified = false }) {
   const toast = useToast();
   const { user } = useSelector((state) => state.auth);
+  const canEditData = can(user, resource, "edit");
   const uploadedByName =
     user?.name || user?.fullName || user?.employeeName || user?.username || user?.email || "";
   const [createOpen, setCreateOpen] = useState(false);
@@ -399,8 +438,11 @@ function CdDataPage({ resource, title, allowBlankCallVerified = false }) {
     refreshGrid();
     toast.success(`${title} record created.`);
   };
-  const afterImport = () => {
+  const afterImport = (result) => {
     refreshGrid();
+    toast.success(
+      `${result.importedCount} ${title} record(s) imported; ${result.updatedCount || 0} updated.`,
+    );
   };
 
   return (
@@ -410,7 +452,8 @@ function CdDataPage({ resource, title, allowBlankCallVerified = false }) {
         resource={resource}
         title={title}
         fields={CDQA_FIELDS}
-        headerActions={
+        headerSubtitle="Create and import require edit permission. Only the uploader can edit a record, and only through the end of its upload month. Excel updates match by email address or LinkedIn profile link."
+        headerActions={canEditData ? (
           <>
             <button
               type="button"
@@ -427,7 +470,7 @@ function CdDataPage({ resource, title, allowBlankCallVerified = false }) {
               Create {title}
             </button>
           </>
-        }
+        ) : null}
       />
       {createOpen && (
         <CdqaCreateModal

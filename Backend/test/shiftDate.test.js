@@ -7,7 +7,8 @@ test("calculates shift dates in Asia/Kolkata, including both shift boundaries", 
   assert.equal(getShiftDate("2026-12-02T13:00:00.000Z"), "2026-12-02");
   assert.equal(getShiftDate("2026-12-01T18:30:00.000Z"), "2026-12-01");
   assert.equal(getShiftDate("2026-12-01T22:00:00.000Z"), "2026-12-01");
-  assert.equal(getShiftDate("2026-12-01T22:01:00.000Z"), null);
+  assert.equal(getShiftDate("2026-12-01T23:30:00.000Z"), "2026-12-01");
+  assert.equal(getShiftDate("2026-12-01T23:31:00.000Z"), null);
   assert.equal(getShiftDate("2026-12-02T12:59:00.000Z"), null);
 });
 

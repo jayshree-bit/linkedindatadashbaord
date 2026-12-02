@@ -14,6 +14,7 @@ import {
 import { can, fetchMe } from "../features/authSlice";
 import { Link } from "react-router-dom";
 import { DEPARTMENTS } from "../constants/departments";
+import { DESIGNATIONS } from "../constants/designations";
 import { LayoutGrid, List, Plus, X } from "lucide-react";
 
 const RESOURCES = [
@@ -76,6 +77,18 @@ const buttonClass =
 
 const cardClass =
   "overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition-colors dark:border-slate-700 dark:bg-slate-900";
+const formatDateOfJoining = (value) => {
+  if (!value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? "—"
+    : date.toLocaleDateString(undefined, {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      });
+};
 
 const labelClass =
   "mb-2 block text-sm font-semibold text-slate-700 dark:text-slate-200";
@@ -194,20 +207,27 @@ function PermissionOverridesEditor({ value = {}, onChange, idPrefix }) {
   );
 }
 
-function EditUserModal({ user, roles, onClose, onSaved }) {
+function EditUserModal({ user, roles, managers, onClose, onSaved }) {
   const dispatch = useDispatch();
   const { error } = useSelector((state) => state.users);
   const departmentOptions =
     user.department && !DEPARTMENTS.includes(user.department)
       ? [user.department, ...DEPARTMENTS]
       : DEPARTMENTS;
+  const designationOptions =
+    user.designation && !DESIGNATIONS.includes(user.designation)
+      ? [user.designation, ...DESIGNATIONS]
+      : DESIGNATIONS;
   const [form, setForm] = useState({
     name: user.name || "",
     username: user.username || "",
     phone: user.phone || "",
     employeeCode: user.employeeCode || "",
+    dateOfJoining: String(user.dateOfJoining || "").slice(0, 10),
     department: user.department || "",
+    designation: user.designation || "",
     roleId: user.role?._id || "",
+    managerId: user.managerId?._id || "",
     permissionOverrides: user.permissionOverrides || {},
     password: "",
   });
@@ -227,6 +247,16 @@ function EditUserModal({ user, roles, onClose, onSaved }) {
   };
 
   const set = (k) => (e) => setForm({ ...form, [k]: e.target.value });
+  const selectedRole = roles.find((role) => role._id === form.roleId);
+  const setRole = (event) => {
+    const roleId = event.target.value;
+    const role = roles.find((item) => item._id === roleId);
+    setForm((current) => ({
+      ...current,
+      roleId,
+      managerId: role?.name === "User" ? current.managerId : "",
+    }));
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
@@ -296,6 +326,19 @@ function EditUserModal({ user, roles, onClose, onSaved }) {
           </div>
 
           <div>
+            <label htmlFor="edit-date-of-joining" className={labelClass}>
+              Date of joining
+            </label>
+            <input
+              id="edit-date-of-joining"
+              className={inputClass}
+              type="date"
+              value={form.dateOfJoining}
+              onChange={set("dateOfJoining")}
+            />
+          </div>
+
+          <div>
             <label htmlFor="edit-department" className={labelClass}>
               Department
             </label>
@@ -315,6 +358,25 @@ function EditUserModal({ user, roles, onClose, onSaved }) {
           </div>
 
           <div>
+            <label htmlFor="edit-designation" className={labelClass}>
+              Designation
+            </label>
+            <select
+              id="edit-designation"
+              className={selectClass}
+              value={form.designation}
+              onChange={set("designation")}
+            >
+              <option value="">Select designation</option>
+              {designationOptions.map((designation) => (
+                <option key={designation} value={designation}>
+                  {designation}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
             <label htmlFor="edit-role" className={labelClass}>
               Role
             </label>
@@ -322,7 +384,7 @@ function EditUserModal({ user, roles, onClose, onSaved }) {
               id="edit-role"
               className={selectClass}
               value={form.roleId}
-              onChange={set("roleId")}
+              onChange={setRole}
             >
               {roles.map((r) => (
                 <option key={r._id} value={r._id}>
@@ -331,6 +393,34 @@ function EditUserModal({ user, roles, onClose, onSaved }) {
               ))}
             </select>
           </div>
+
+          {selectedRole?.name === "User" && (
+            <div>
+              <label htmlFor="edit-manager" className={labelClass}>
+                Reporting manager <span className="text-red-500">*</span>
+              </label>
+              <select
+                id="edit-manager"
+                className={selectClass}
+                value={form.managerId}
+                onChange={set("managerId")}
+                required
+              >
+                <option value="">Select manager</option>
+                {managers.map((manager) => (
+                  <option key={manager._id} value={manager._id}>
+                    {manager.name || manager.username || manager.email}
+                    {manager.employeeCode ? ` - ${manager.employeeCode}` : ""}
+                  </option>
+                ))}
+              </select>
+              {!managers.length && (
+                <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                  Create a Manager account before assigning this employee.
+                </p>
+              )}
+            </div>
+          )}
 
           <PermissionOverridesEditor
             idPrefix="edit-user-permissions"
@@ -485,6 +575,7 @@ export default function UserManager() {
 
   const canEdit = can(me, "user", "edit");
   const canEditProductivity = can(me, "productivity", "edit");
+  const managers = list.filter((user) => user.role?.name === "Manager");
 
   const [editing, setEditing] = useState(null);
   const [addUserOpen, setAddUserOpen] = useState(false);
@@ -498,9 +589,13 @@ export default function UserManager() {
     name: "",
     phone: "",
     employeeCode: "",
+    dateOfJoining: "",
     department: "",
+    designation: "",
+    managerId: "",
     permissionOverrides: {},
   });
+  const selectedRole = roles.find((role) => role._id === form.roleId);
 
   const [search, setSearch] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -534,7 +629,10 @@ export default function UserManager() {
       user.phone,
       user.employeeCode,
       user.department,
+      user.designation,
       user.role?.name,
+      user.managerId?.name,
+      user.managerId?.email,
     ].some((value) =>
       String(value || "")
         .toLowerCase()
@@ -561,7 +659,10 @@ export default function UserManager() {
           name: "",
           phone: "",
           employeeCode: "",
+          dateOfJoining: "",
           department: "",
+          designation: "",
+          managerId: "",
           permissionOverrides: {},
         }));
       }
@@ -911,7 +1012,15 @@ export default function UserManager() {
                   id="new-role"
                   className={selectClass}
                   value={form.roleId}
-                  onChange={(e) => setForm({ ...form, roleId: e.target.value })}
+                  onChange={(e) => {
+                    const roleId = e.target.value;
+                    const role = roles.find((item) => item._id === roleId);
+                    setForm((current) => ({
+                      ...current,
+                      roleId,
+                      managerId: role?.name === "User" ? current.managerId : "",
+                    }));
+                  }}
                   required
                 >
                   {roles.map((role) => (
@@ -921,6 +1030,36 @@ export default function UserManager() {
                   ))}
                 </select>
               </div>
+
+              {selectedRole?.name === "User" && (
+                <div>
+                  <label htmlFor="new-manager" className={labelClass}>
+                    Reporting manager <span className="text-red-500">*</span>
+                  </label>
+                  <select
+                    id="new-manager"
+                    className={selectClass}
+                    value={form.managerId}
+                    onChange={(e) =>
+                      setForm({ ...form, managerId: e.target.value })
+                    }
+                    required
+                  >
+                    <option value="">Select manager</option>
+                    {managers.map((manager) => (
+                      <option key={manager._id} value={manager._id}>
+                        {manager.name || manager.username || manager.email}
+                        {manager.employeeCode ? ` - ${manager.employeeCode}` : ""}
+                      </option>
+                    ))}
+                  </select>
+                  {!managers.length && (
+                    <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">
+                      Create a Manager account before assigning this employee.
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div>
                 <label htmlFor="new-username" className={labelClass}>
@@ -978,6 +1117,19 @@ export default function UserManager() {
               </div>
 
               <div>
+                <label htmlFor="new-date-of-joining" className={labelClass}>
+                  Date of joining
+                </label>
+                <input
+                  id="new-date-of-joining"
+                  className={inputClass}
+                  type="date"
+                  value={form.dateOfJoining}
+                  onChange={(e) => setForm({ ...form, dateOfJoining: e.target.value })}
+                />
+              </div>
+
+              <div>
                 <label htmlFor="new-department" className={labelClass}>
                   Department
                 </label>
@@ -991,6 +1143,25 @@ export default function UserManager() {
                   {DEPARTMENTS.map((department) => (
                     <option key={department} value={department}>
                       {department}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="new-designation" className={labelClass}>
+                  Designation
+                </label>
+                <select
+                  id="new-designation"
+                  className={selectClass}
+                  value={form.designation}
+                  onChange={(e) => setForm({ ...form, designation: e.target.value })}
+                >
+                  <option value="">Select designation</option>
+                  {DESIGNATIONS.map((designation) => (
+                    <option key={designation} value={designation}>
+                      {designation}
                     </option>
                   ))}
                 </select>
@@ -1108,13 +1279,15 @@ export default function UserManager() {
 
         {userListView === "table" ? (
         <div className="overflow-x-auto">
-          <table className="w-full min-w-[850px] text-left text-sm">
+          <table className="w-full min-w-[980px] text-left text-sm">
             <thead className="bg-slate-50 text-xs uppercase tracking-wider text-slate-500 dark:bg-slate-800/60 dark:text-slate-400">
               <tr>
                 <th className="px-6 py-4 font-semibold">User</th>
                 <th className="px-5 py-4 font-semibold">Username</th>
                 <th className="px-5 py-4 font-semibold">Phone</th>
+                <th className="px-5 py-4 font-semibold">Date of joining</th>
                 <th className="px-5 py-4 font-semibold">Role</th>
+                <th className="px-5 py-4 font-semibold">Reporting manager</th>
                 {canEdit && (
                   <th className="px-6 py-4 text-right font-semibold">
                     Actions
@@ -1163,6 +1336,10 @@ export default function UserManager() {
                       {user.phone || "—"}
                     </td>
 
+                    <td className="px-5 py-4 text-slate-600 dark:text-slate-300">
+                      {formatDateOfJoining(user.dateOfJoining)}
+                    </td>
+
                     <td className="px-5 py-4">
                       {canEdit ? (
                         <select
@@ -1191,6 +1368,13 @@ export default function UserManager() {
                           {user.role?.name || "Unassigned"}
                         </span>
                       )}
+                    </td>
+
+                    <td className="px-5 py-4 text-slate-600 dark:text-slate-300">
+                      {user.managerId?.name ||
+                        user.managerId?.username ||
+                        user.managerId?.email ||
+                        "—"}
                     </td>
 
                     {canEdit && (
@@ -1227,7 +1411,7 @@ export default function UserManager() {
               {filteredUsers.length === 0 && (
                 <tr>
                   <td
-                    colSpan={canEdit ? 5 : 4}
+                    colSpan={canEdit ? 7 : 6}
                     className="px-6 py-14 text-center"
                   >
                     <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500">
@@ -1299,6 +1483,12 @@ export default function UserManager() {
                       </dd>
                     </div>
                     <div>
+                      <dt className="text-xs text-slate-500 dark:text-slate-400">Date of joining</dt>
+                      <dd className="mt-0.5 truncate text-slate-700 dark:text-slate-200">
+                        {formatDateOfJoining(user.dateOfJoining)}
+                      </dd>
+                    </div>
+                    <div>
                       <dt className="text-xs text-slate-500 dark:text-slate-400">Employee code</dt>
                       <dd className="mt-0.5 truncate text-slate-700 dark:text-slate-200">
                         {user.employeeCode || "—"}
@@ -1308,6 +1498,21 @@ export default function UserManager() {
                       <dt className="text-xs text-slate-500 dark:text-slate-400">Department</dt>
                       <dd className="mt-0.5 truncate text-slate-700 dark:text-slate-200">
                         {user.department || "—"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-slate-500 dark:text-slate-400">Designation</dt>
+                      <dd className="mt-0.5 truncate text-slate-700 dark:text-slate-200">
+                        {user.designation || "—"}
+                      </dd>
+                    </div>
+                    <div>
+                      <dt className="text-xs text-slate-500 dark:text-slate-400">Reporting manager</dt>
+                      <dd className="mt-0.5 truncate text-slate-700 dark:text-slate-200">
+                        {user.managerId?.name ||
+                          user.managerId?.username ||
+                          user.managerId?.email ||
+                          "—"}
                       </dd>
                     </div>
                   </dl>
@@ -1526,6 +1731,7 @@ export default function UserManager() {
         <EditUserModal
           user={editing}
           roles={roles}
+          managers={managers}
           onClose={() => setEditing(null)}
           onSaved={handleUserSaved}
         />

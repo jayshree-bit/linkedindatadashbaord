@@ -5,7 +5,13 @@ import {
   getShiftDate,
   stampShiftUploadRecord,
 } from "../utils/shiftDate.js";
-import { restrictToUploader } from "../utils/recordAccess.js";
+import {
+  getChangedFieldNames,
+  isCurrentIstMonth,
+  isRecordOwnedBy,
+  matchAbmRecords,
+  resolveUniqueMatch,
+} from "../utils/recordUpdates.js";
 import {
   checkAbmDuplicates,
   normalizeAbmDomain,
@@ -112,11 +118,17 @@ const findExisting = async (rows) => {
     const matches = await Abm.find(
       { companyNameKey: { $in: part } },
       {
+        uploadedBy: 1,
+        uploadedByName: 1,
+        createdAt: 1,
+        recordEditHistory: 1,
         companyName: 1,
         companyNameKey: 1,
         domain: 1,
         domainKey: 1,
         disposition: 1,
+        employeeCode: 1,
+        employeeName: 1,
       },
     ).lean();
     matches.forEach((row) => existingById.set(String(row._id), row));
@@ -125,11 +137,17 @@ const findExisting = async (rows) => {
     const matches = await Abm.find(
       { domainKey: { $in: part } },
       {
+        uploadedBy: 1,
+        uploadedByName: 1,
+        createdAt: 1,
+        recordEditHistory: 1,
         companyName: 1,
         companyNameKey: 1,
         domain: 1,
         domainKey: 1,
         disposition: 1,
+        employeeCode: 1,
+        employeeName: 1,
       },
     ).lean();
     matches.forEach((row) => existingById.set(String(row._id), row));
@@ -179,10 +197,17 @@ export const createAbm = async (req, res, next) => {
 
 export const updateAbm = async (req, res, next) => {
   try {
-    const current = await Abm.findOne(
-      restrictToUploader({ _id: req.params.id }, req.user),
-    );
+    const current = await Abm.findById(req.params.id);
     if (!current) return res.status(404).json({ message: "ABM record not found." });
+    if (!isRecordOwnedBy(current, req.user)) {
+      return res.status(404).json({ message: "ABM record not found." });
+    }
+    const editedAt = new Date();
+    if (!isCurrentIstMonth(current.createdAt, editedAt)) {
+      return res.status(403).json({
+        message: "Uploaded records can only be updated during their upload month.",
+      });
+    }
     const record = normalizeRecord(
       { ...current.toObject(), ...(req.body || {}) },
       req,
@@ -198,6 +223,18 @@ export const updateAbm = async (req, res, next) => {
       return res.status(409).json({
         message: `Duplicate ABM record: ${duplicate.reason}.`,
         duplicate: duplicateDetails(duplicate),
+      });
+    }
+    const changedFields = getChangedFieldNames(current, record).filter(
+      (field) =>
+        !["companyNameKey", "domainKey", "uploadedBy", "uploadedByName"].includes(field),
+    );
+    if (changedFields.length) {
+      current.recordEditHistory.push({
+        editedBy: req.user?._id || req.user?.id,
+        editedByName: getUploaderName(req),
+        editedAt,
+        changedFields,
       });
     }
     Object.assign(current, record);
@@ -271,12 +308,9 @@ export const importAbmExcel = async (req, res, next) => {
       return;
     }
     try {
+      const normalized = normalizeRecord(source, req);
       parsedRows.push({
-        record: stampShiftUploadRecord(
-          normalizeRecord(source, req),
-          uploadedAt,
-          shiftDate,
-        ),
+        record: stampShiftUploadRecord(normalized, uploadedAt, shiftDate),
         rowNumber,
       });
     } catch (error) {
@@ -292,20 +326,32 @@ export const importAbmExcel = async (req, res, next) => {
 
   try {
     const existing = await findExisting(parsedRows.map(({ record }) => record));
-    const checkedRows = checkAbmDuplicates(parsedRows, existing);
-    const uniqueRows = checkedRows.filter((row) => !row.duplicate);
-    const duplicates = checkedRows
-      .filter((row) => row.duplicate)
-      .map(duplicateDetails);
-    if (uniqueRows.length) {
+    const insertRows = [];
+    const duplicates = [];
+    for (const result of checkAbmDuplicates(parsedRows, existing)) {
+      if (result.duplicate) {
+        duplicates.push(duplicateDetails({
+          rowNumber: result.rowNumber,
+          record: result.record,
+          reason: result.reason,
+        }));
+      } else {
+        insertRows.push({
+          record: result.record,
+          rowNumber: result.rowNumber,
+        });
+      }
+    }
+
+    if (insertRows.length) {
       await Abm.insertMany(
-        uniqueRows.map(({ record }) => record),
+        insertRows.map(({ record }) => record),
         { ordered: true, timestamps: false },
       );
-      await publishUploadNotification(req, uniqueRows.length);
+      await publishUploadNotification(req, insertRows.length);
     }
     return res.json({
-      importedCount: uniqueRows.length,
+      importedCount: insertRows.length,
       duplicateCount: duplicates.length,
       blankRowCount,
       duplicates,
@@ -347,10 +393,11 @@ export const downloadAbmImportTemplate = async (req, res, next) => {
       ["Enter one record per row. Company Name or Domain is required; you may provide either or both."],
       ["Disposition, Employee Code, and Employee Name are required for every row."],
       [
-        "Date is assigned automatically from the upload time during the 6:30 PM to 3:30 AM Asia/Kolkata shift.",
+        "Date is assigned automatically from the upload time during the 6:30 PM to 5:00 AM Asia/Kolkata shift.",
       ],
       ["Uploaded By Name is assigned automatically from the logged-in user."],
-      ["Rows matching an existing or earlier Company Name or Domain are skipped and reported."],
+      ["Company names or domains matching an existing record with the same disposition are skipped as duplicates."],
+      ["Edit existing records directly in the table when you are the uploader and have edit permission."],
     ]);
     instructions.getRow(1).font = { bold: true, size: 14 };
     instructions.getColumn(1).width = 110;

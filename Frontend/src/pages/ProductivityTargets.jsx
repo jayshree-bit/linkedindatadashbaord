@@ -218,6 +218,11 @@ export default function ProductivityTargets() {
 
       {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
       {notice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{notice}</div>}
+      <p className="text-xs text-slate-500 dark:text-slate-400">
+        Net Days are calculated separately for each employee and selected month.
+        After month-end, a manager can approve +1 point for 2 or fewer weekday
+        absences; more than 2 absences adds 0.
+      </p>
 
       {canEdit && (
         <form onSubmit={submit} className={`${cardClass} grid gap-4 sm:grid-cols-2 xl:grid-cols-4`}>

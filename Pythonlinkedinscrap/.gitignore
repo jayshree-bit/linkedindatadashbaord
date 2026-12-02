@@ -3,3 +3,6 @@
 __pycache__
 *python312env
 python312env
+*venv
+env
+

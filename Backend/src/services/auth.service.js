@@ -11,6 +11,7 @@ export const publicUser = (u) => ({
   employeeCode: u.employeeCode || "",
   profilePhoto: u.profilePhoto || null,
   department: u.department || "",
+  designation: u.designation || "",
   phone: u.phone,
   permissionOverrides: u.permissionOverrides || {},
   role: u.role,
