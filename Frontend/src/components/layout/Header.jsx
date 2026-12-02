@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   Bell,
   ChevronDown,
@@ -40,6 +40,10 @@ function getInitialTheme() {
 export default function Header({ user, onMenuClick }) {
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const location = useLocation();
+  const workspaceTitle = location.pathname.startsWith("/productivity")
+    ? "Productivity"
+    : "MIS Database";
 
   const [loggingOut, setLoggingOut] = useState(false);
   const [theme, setTheme] = useState(getInitialTheme);
@@ -267,7 +271,7 @@ dispatch(profileUpdated(result.user));
 
             <div className="min-w-0">
               <h2 className="truncate text-lg font-bold text-slate-900 dark:text-white sm:text-xl">
-                MIS Database
+                {workspaceTitle}
               </h2>
               <p className="hidden text-xs text-slate-500 dark:text-slate-400 sm:block">
                 Operations workspace

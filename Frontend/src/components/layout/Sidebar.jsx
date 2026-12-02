@@ -117,6 +117,9 @@ const navigation = [
 export default function Sidebar({ user, isOpen, onClose, mini, onToggleMini }) {
   const location = useLocation();
   const [expandedMenus, setExpandedMenus] = useState({});
+  const workspaceTitle = location.pathname.startsWith("/productivity")
+    ? "Productivity"
+    : "MIS Database";
   const displayName = user?.name || user?.username || user?.email || "Workspace user";
   const initials = displayName
     .split(/\s+/)
@@ -173,7 +176,7 @@ export default function Sidebar({ user, isOpen, onClose, mini, onToggleMini }) {
                   />
                 </div>
                 <p className="mt-1 text-center text-xs font-extrabold tracking-wide text-orange-700 dark:text-orange-400">
-                  MIS Database
+                  {workspaceTitle}
                 </p>
               </div>
             )}
