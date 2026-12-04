@@ -6,9 +6,10 @@ import Company from './models/Company.js';
 
 const P = (view, edit) => ({ view, edit });
 const roles = [
-  { name: 'Admin',   permissions: { dashboard: P(true, false), prospect: P(true, true),  company: P(true, true),  cdqa: P(true, true),  cd: P(true, true),  abm: P(true, true),  productivity: { ...P(true, true), team: true }, user: P(true, true) } },
-  { name: 'Manager', permissions: { dashboard: P(true, false), prospect: P(true, true),  company: P(true, true),  cdqa: P(true, true),  cd: P(true, true),  abm: P(true, true),  productivity: { ...P(true, false), team: true }, user: P(false, false) } },
-  { name: 'User',    permissions: { dashboard: P(false, false), prospect: P(true, false), company: P(true, false), cdqa: P(true, false), cd: P(true, false), abm: P(true, false), productivity: { ...P(true, false), team: false }, user: P(false, false) } },
+  { name: 'Admin',   permissions: { dashboard: P(true, false), prospect: P(true, true),  company: P(true, true),  cdqa: P(true, true),  cd: P(true, true), qualityConsole: P(true, true), abm: P(true, true),  productivity: { ...P(true, true), team: true }, user: P(true, true) } },
+  { name: 'Manager', permissions: { dashboard: P(true, false), prospect: P(true, true),  company: P(true, true),  cdqa: P(true, true),  cd: P(true, true), qualityConsole: P(true, true), abm: P(true, true),  productivity: { ...P(true, false), team: true }, user: P(false, false) } },
+  { name: 'User',    permissions: { dashboard: P(false, false), prospect: P(true, false), company: P(true, false), cdqa: P(true, false), cd: P(true, false), qualityConsole: P(true, false), abm: P(true, false), productivity: { ...P(true, false), team: false }, user: P(false, false) } },
+  { name: 'Quality', permissions: { dashboard: P(false, false), prospect: P(false, false), company: P(false, false), cdqa: P(false, false), cd: P(false, false), qualityConsole: P(true, true), abm: P(false, false), productivity: { ...P(false, false), team: false }, user: P(false, false) } },
 ];
 
 export const seed = async () => {
@@ -39,6 +40,23 @@ export const seed = async () => {
       { name: r.name, 'permissions.abm': { $exists: false } },
       { $set: { 'permissions.abm': r.permissions.abm } },
     );
+    if (r.permissions.qualityConsole) {
+      await Role.updateOne(
+        { name: r.name, 'permissions.qualityConsole': { $exists: false } },
+        { $set: { 'permissions.qualityConsole': r.permissions.qualityConsole } },
+      );
+    }
+    if (r.name === 'User') {
+      await Role.updateOne(
+        { name: r.name, 'permissions.qualityConsole.view': false },
+        {
+          $set: {
+            'permissions.qualityConsole.view': true,
+            'permissions.qualityConsole.edit': false,
+          },
+        },
+      );
+    }
   }
   const admin = await Role.findOne({ name: 'Admin' });
   const email = process.env.ADMIN_EMAIL.toLowerCase();

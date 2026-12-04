@@ -26,6 +26,7 @@ import {
   recalculateMonthlyProductivityScores,
   updateMonthlyManagerPoints,
 } from "../services/productivityService";
+import { getQualityConsoleStatusSummaryApi } from "../services/qualityConsoleService";
 import { Users, TrendingUp, Target, Wallet } from "lucide-react";
 
 // ======================================================
@@ -116,6 +117,12 @@ function useCurrentIstShift() {
 
 const DESIGNATION_GROUPS = [
   {
+    id: "all",
+    label: "All employees",
+    shortLabel: "All employees",
+    designations: [],
+  },
+  {
     id: "research",
     label: "Research Analyst",
     shortLabel: "Research",
@@ -142,7 +149,33 @@ const DESIGNATION_GROUPS = [
     shortLabel: "SME",
     designations: ["Subject Matter Expert (SME)"],
   },
+  {
+    id: "other",
+    label: "Other",
+    shortLabel: "Other",
+    designations: [],
+  },
 ];
+
+const matchesDesignation = (designation, group) => {
+  const normalizedDesignation = String(designation || "").trim().toLowerCase();
+  if (group.id === "all") return true;
+
+  const specificGroups = DESIGNATION_GROUPS.filter(
+    (item) => item.id !== "all" && item.id !== "other",
+  );
+  if (group.id === "other") {
+    return !specificGroups.some((item) =>
+      item.designations.some(
+        (value) => value.toLowerCase() === normalizedDesignation,
+      ),
+    );
+  }
+
+  return group.designations.some(
+    (value) => value.toLowerCase() === normalizedDesignation,
+  );
+};
 
 // ======================================================
 // FORMATTERS
@@ -468,6 +501,8 @@ function EmployeePerformanceCard({
   setManagerPointDraft,
   saveManagerPoints,
   scoreActionLoading,
+  overallQualityPercentage,
+  showOverallQuality,
   isFlipped,
   setFlipped,
 }) {
@@ -563,17 +598,72 @@ function EmployeePerformanceCard({
               </div>
             </Link>
 
-            <div className="shrink-0 rounded-xl bg-indigo-50 px-3 py-2 text-right dark:bg-indigo-500/10">
-              <p className="text-[10px] font-bold uppercase tracking-wide text-indigo-600 dark:text-indigo-300">
-                Final points
-              </p>
-              <p className="mt-1 text-2xl font-bold text-indigo-700 dark:text-indigo-200">
-                {formatNumber(record.totalScore)}
-              </p>
-              <p className="text-[10px] text-slate-500">
-                {record.isFinalized ? "Archived" : "Live"}
-              </p>
-            </div>
+         
+<div
+  className={`group relative shrink-0 overflow-hidden rounded-xl border px-4 py-3 text-right shadow-md transition-all duration-500 hover:-translate-y-1 hover:shadow-xl ${
+    record.isFinalized
+      ? "border-emerald-300/60 bg-gradient-to-br from-emerald-50 via-teal-50 to-cyan-100 shadow-emerald-500/10 dark:border-emerald-500/30 dark:from-emerald-950/60 dark:via-teal-950/40 dark:to-cyan-950/50"
+      : "border-indigo-300/60 bg-gradient-to-br from-indigo-50 via-violet-50 to-blue-100 shadow-indigo-500/20 dark:border-indigo-500/30 dark:from-indigo-950/60 dark:via-violet-950/40 dark:to-blue-950/50"
+  }`}
+>
+  {/* Animated gradient background */}
+  <div
+    className={`absolute inset-0 animate-gradient-flow bg-[length:200%_200%] opacity-70 ${
+      record.isFinalized
+        ? "bg-gradient-to-r from-emerald-200/40 via-cyan-200/50 to-teal-200/40 dark:from-emerald-500/10 dark:via-cyan-500/20 dark:to-teal-500/10"
+        : "bg-gradient-to-r from-indigo-200/50 via-purple-200/50 to-blue-200/50 dark:from-indigo-500/15 dark:via-purple-500/20 dark:to-blue-500/15"
+    }`}
+  />
+
+  {/* Flashing light effect */}
+  <div className="pointer-events-none absolute -inset-y-10 -left-1/2 w-1/3 rotate-12 bg-white/50 blur-xl transition-all duration-1000 group-hover:left-[130%] dark:bg-white/10" />
+
+  {/* Animated glow */}
+  <div
+    className={`absolute inset-0 rounded-xl animate-pulse opacity-20 ${
+      record.isFinalized
+        ? "bg-emerald-400"
+        : "bg-indigo-400"
+    }`}
+  />
+
+  {/* Content */}
+  <div className="relative z-10">
+    <p
+      className={`text-[10px] font-extrabold uppercase tracking-[0.16em] ${
+        record.isFinalized
+          ? "text-emerald-700 dark:text-emerald-300"
+          : "text-indigo-700 dark:text-indigo-300"
+      }`}
+    >
+      ✦ Final Points
+    </p>
+
+    <p
+      className={`mt-1 text-3xl font-black tracking-tight tabular-nums ${
+        record.isFinalized
+          ? "text-emerald-700 dark:text-emerald-200"
+          : "text-indigo-700 dark:text-indigo-200"
+      }`}
+    >
+      {formatNumber(record.totalScore)}
+    </p>
+
+    <div className="mt-1 flex items-center justify-end gap-1.5">
+      <span
+        className={`h-1.5 w-1.5 rounded-full ${
+          record.isFinalized
+            ? "animate-pulse bg-emerald-500"
+            : "animate-ping bg-indigo-500"
+        }`}
+      />
+      <p className="text-[10px] font-bold text-slate-600 dark:text-slate-300">
+        {record.isFinalized ? "Archived" : "Live"}
+      </p>
+    </div>
+  </div>
+</div>
+
           </div>
 
           {/* DOJ and tenure */}
@@ -621,10 +711,17 @@ function EmployeePerformanceCard({
                     ? "N/A"
                     : `${formatNumber(productivityPercentage)}%`,
               },
-              {
-                label: "Quality",
-                value: `${formatNumber(record.qualityPercentage ?? 0)}%`,
-              },
+              ...(showOverallQuality
+                ? [
+                    {
+                      label: "Quality",
+                      value:
+                        overallQualityPercentage == null
+                          ? "N/A"
+                          : `${formatNumber(overallQualityPercentage)}%`,
+                    },
+                  ]
+                : []),
               {
                 label: "Attendance",
                 value:
@@ -646,6 +743,31 @@ function EmployeePerformanceCard({
               </div>
             ))}
           </div>
+
+          {!canViewTeam && (
+            <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-indigo-100 bg-indigo-50/70 px-4 py-3 dark:border-indigo-500/20 dark:bg-indigo-500/10">
+              <div>
+                <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Monthly incentive
+                </p>
+                <p className="mt-1 text-xl font-bold text-indigo-700 dark:text-indigo-300">
+                  {record.incentiveAmount == null
+                    ? "Pending"
+                    : formatCurrency(record.incentiveAmount)}
+                </p>
+              </div>
+              <span
+                className={`rounded-full px-3 py-1.5 text-xs font-bold ${
+                  incentiveEligible
+                    ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                    : "bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
+                }`}
+              >
+                {record.incentiveEligibilityStatus ||
+                  (incentiveEligible ? "Eligible" : "Not eligible")}
+              </span>
+            </div>
+          )}
 
           {/* Productivity progress */}
 
@@ -900,6 +1022,9 @@ export function ProductivityDashboard() {
   const [targetRows, setTargetRows] = useState([]);
   const [scoreReport, setScoreReport] = useState(null);
   const [scoreHistory, setScoreHistory] = useState([]);
+  const [qualitySummary, setQualitySummary] = useState([]);
+  const [qualitySummaryError, setQualitySummaryError] = useState("");
+  const [qualitySummaryLoading, setQualitySummaryLoading] = useState(true);
 
   const [scoreLoading, setScoreLoading] = useState(true);
   const [scoreError, setScoreError] = useState("");
@@ -916,6 +1041,40 @@ export function ProductivityDashboard() {
 
   const canViewTeam = can(user, "productivity", "team");
   const canEditTargets = can(user, "productivity", "edit");
+  const canViewQualityConsole = can(user, "qualityConsole", "view");
+
+  useEffect(() => {
+    if (!canViewQualityConsole) {
+      setQualitySummary([]);
+      setQualitySummaryLoading(false);
+      return undefined;
+    }
+
+    let active = true;
+    setQualitySummaryLoading(true);
+    setQualitySummaryError("");
+
+    getQualityConsoleStatusSummaryApi()
+      .then((result) => {
+        if (active) setQualitySummary(result);
+      })
+      .catch((error) => {
+        if (active) {
+          setQualitySummaryError(
+            error.response?.data?.message ||
+              error.message ||
+              "Could not load CDQA quality percentages.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setQualitySummaryLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [canViewQualityConsole]);
 
   const selectedEmployeeId =
     canViewTeam && selectedEmployeeIds.length === 1
@@ -1062,6 +1221,17 @@ export function ProductivityDashboard() {
     [targetRows]
   );
 
+  const overallQualityByEmployeeId = useMemo(
+    () =>
+      new Map(
+        qualitySummary.map((summary) => [
+          String(summary.employeeId),
+          summary.overallQualityPercentage,
+        ]),
+      ),
+    [qualitySummary],
+  );
+
   const activeDesignationGroup = DESIGNATION_GROUPS.find(
     (group) => group.id === selectedDesignationGroup
   );
@@ -1104,11 +1274,9 @@ export function ProductivityDashboard() {
       .trim()
       .toLowerCase();
 
-    return (
-      activeDesignationGroup?.designations.some(
-        (value) => value.toLowerCase() === designation
-      ) || false
-    );
+    return activeDesignationGroup
+      ? matchesDesignation(designation, activeDesignationGroup)
+      : true;
   };
 
   const rowsMatchingOrganizationFilters = useMemo(
@@ -1172,9 +1340,7 @@ export function ProductivityDashboard() {
               .trim()
               .toLowerCase();
 
-            return group.designations.some(
-              (value) => value.toLowerCase() === designation
-            );
+            return matchesDesignation(designation, group);
           }).length,
         ])
       ),
@@ -1495,7 +1661,7 @@ export function ProductivityDashboard() {
       {/* DESIGNATION TABS */}
 
       {canViewTeam && (
-        <section className="flex gap-2 overflow-x-auto pb-1">
+        <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
           {DESIGNATION_GROUPS.map((group) => {
             const active =
               selectedDesignationGroup === group.id;
@@ -1504,24 +1670,31 @@ export function ProductivityDashboard() {
               <button
                 key={group.id}
                 type="button"
+                aria-pressed={active}
                 onClick={() =>
                   setSelectedDesignationGroup(group.id)
                 }
-                className={`flex shrink-0 items-center gap-3 rounded-xl border px-4 py-3 text-sm font-semibold transition ${
+                className={`flex items-center justify-between gap-3 rounded-xl border p-4 text-left transition ${
                   active
                     ? "border-indigo-600 bg-indigo-600 text-white shadow-md shadow-indigo-600/20"
-                    : "border-slate-200 bg-white text-slate-600 hover:border-indigo-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+                    : "border-slate-200 bg-white text-slate-700 hover:border-indigo-300 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                 }`}
               >
-                <span>{group.shortLabel}</span>
-
-                <span
-                  className={`rounded-full px-2 py-0.5 text-xs ${
-                    active
-                      ? "bg-white/20 text-white"
-                      : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
-                  }`}
-                >
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-semibold">
+                    {group.shortLabel}
+                  </span>
+                  <span
+                    className={`mt-1 block text-[11px] ${
+                      active
+                        ? "text-indigo-100"
+                        : "text-slate-500 dark:text-slate-400"
+                    }`}
+                  >
+                    Employees
+                  </span>
+                </span>
+                <span className="shrink-0 text-2xl font-bold tabular-nums">
                   {designationGroupCounts.get(group.id) || 0}
                 </span>
               </button>
@@ -1593,6 +1766,15 @@ export function ProductivityDashboard() {
         </div>
       )}
 
+      {qualitySummaryError && (
+        <p
+          role="alert"
+          className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200"
+        >
+          Could not load CDQA quality percentages: {qualitySummaryError}
+        </p>
+      )}
+
       {/* PERFORMANCE / HISTORY TABS */}
 
       <section className="space-y-4">
@@ -1648,31 +1830,33 @@ export function ProductivityDashboard() {
                 </p>
               </div>
 
-              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setMonthlyView("cards")}
-                  className={`rounded-lg px-3 py-2 text-xs font-semibold ${
-                    monthlyView === "cards"
-                      ? "bg-white text-indigo-700 shadow dark:bg-slate-700 dark:text-indigo-300"
-                      : "text-slate-500"
-                  }`}
-                >
-                  ▦ Cards
-                </button>
+              {canViewTeam && (
+                <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setMonthlyView("cards")}
+                    className={`rounded-lg px-3 py-2 text-xs font-semibold ${
+                      monthlyView === "cards"
+                        ? "bg-white text-indigo-700 shadow dark:bg-slate-700 dark:text-indigo-300"
+                        : "text-slate-500"
+                    }`}
+                  >
+                    ▦ Cards
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => setMonthlyView("table")}
-                  className={`rounded-lg px-3 py-2 text-xs font-semibold ${
-                    monthlyView === "table"
-                      ? "bg-white text-indigo-700 shadow dark:bg-slate-700 dark:text-indigo-300"
-                      : "text-slate-500"
-                  }`}
-                >
-                  ☷ Table
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => setMonthlyView("table")}
+                    className={`rounded-lg px-3 py-2 text-xs font-semibold ${
+                      monthlyView === "table"
+                        ? "bg-white text-indigo-700 shadow dark:bg-slate-700 dark:text-indigo-300"
+                        : "text-slate-500"
+                    }`}
+                  >
+                    ☷ Table
+                  </button>
+                </div>
+              )}
 
               {canViewTeam &&
                 canFinalizeFilteredScores &&
@@ -1722,7 +1906,13 @@ export function ProductivityDashboard() {
                 </p>
               </div>
             ) : monthlyView === "cards" ? (
-              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3">
+              <div
+                className={
+                  canViewTeam
+                    ? "grid grid-cols-1 gap-5 sm:grid-cols-2 xl:grid-cols-3"
+                    : "mx-auto grid w-full max-w-3xl grid-cols-1 gap-5"
+                }
+              >
 
                 {filteredScoreRows.map((record) => (
                   <EmployeePerformanceCard
@@ -1745,6 +1935,10 @@ export function ProductivityDashboard() {
                     setManagerPointDraft={setManagerPointDraft}
                     saveManagerPoints={saveManagerPoints}
                     scoreActionLoading={scoreActionLoading}
+                    showOverallQuality={canViewQualityConsole}
+                    overallQualityPercentage={
+                      overallQualityByEmployeeId.get(String(record.employeeId))
+                    }
                     isFlipped={Boolean(
                       flippedScoreCards[record._id]
                     )}
@@ -1771,7 +1965,9 @@ export function ProductivityDashboard() {
                         "Net days",
                         "Converted productivity",
                         "Productivity %",
-                        "Quality %",
+                        ...(canViewQualityConsole
+                          ? ["Quality"]
+                          : []),
                         "Attendance %",
                         "Present",
                         "Absent",
@@ -1847,12 +2043,21 @@ export function ProductivityDashboard() {
                               : `${formatNumber(record.productivityPercentage)}%`}
                           </td>
 
-                          <td className="px-3 py-3">
-                            {formatNumber(
-                              record.qualityPercentage ?? 0
-                            )}
-                            %
-                          </td>
+                          {canViewQualityConsole && (
+                            <td className="px-3 py-3">
+                              {qualitySummaryLoading
+                                ? "Loading..."
+                                : overallQualityByEmployeeId.get(
+                                    String(record.employeeId),
+                                  ) == null
+                                  ? "N/A"
+                                  : `${formatNumber(
+                                      overallQualityByEmployeeId.get(
+                                        String(record.employeeId),
+                                      ),
+                                    )}%`}
+                            </td>
+                          )}
 
                           <td className="px-3 py-3">
                             {record.attendancePercentage == null

@@ -8,6 +8,7 @@ const roleSchema = new mongoose.Schema({
     company: perm,
     cdqa: perm,
     cd: perm,
+    qualityConsole: perm,
     abm: perm,
     productivity: {
       ...perm,

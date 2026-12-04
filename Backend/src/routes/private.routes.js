@@ -16,6 +16,7 @@ import { getUserActivities } from "../controllers/userActivity.controller.js";
 import { userActivityLogger } from "../middleware/userActivityLogger.js";
 import productivityRoutes from "./productivity.routes.js";
 import { uploadProfilePhoto } from "../middleware/profileUpload.js";
+import qualityConsoleRoutes from "./qualityConsole.routes.js";
 
 
 const r = Router();
@@ -23,6 +24,7 @@ r.use(authenticate);
 r.use(userActivityLogger);
 r.use(authenticate); // everything below needs a valid token
 r.use("/productivity", productivityRoutes);
+r.use("/quality-console", qualityConsoleRoutes);
 //User Activity routes  
 r.get(
   "/user-activities",

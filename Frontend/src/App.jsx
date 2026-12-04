@@ -25,6 +25,7 @@ import ProductivityAttendance from "./pages/ProductivityAttendance";
 import ProductivityTargets from "./pages/ProductivityTargets";
 import ProductivityReports from "./pages/ProductivityReports";
 import ProductivityApprovals from "./pages/ProductivityApprovals";
+import QualityConsolePage from "./pages/QualityConsolePage";
 
 const getLandingPath = (user) => {
   const isStandardUser = user?.role?.name?.toLowerCase() === "user";
@@ -33,13 +34,16 @@ const getLandingPath = (user) => {
     ["dashboard", "/dashboard"],
     ["prospect", "/prospects/viewall"],
     ["company", "/companies"],
+    ["qualityConsole", "/quality-console"],
     ["cdqa", "/cdqa"],
     ["cd", "/cd"],
     ["abm", "/abm"],
     ...(!isStandardUser ? [["productivity", "/productivity/dashboard"]] : []),
     ["user", "/users"],
   ];
-  return routes.find(([resource]) => can(user, resource, "view"))?.[1] || "/dashboard";
+  return routes.find(([resource, _path, action = "view"]) =>
+    can(user, resource, action),
+  )?.[1] || "/dashboard";
 };
 
 export default function App() {
@@ -158,6 +162,14 @@ export default function App() {
           element={
             <ProtectedRoute resource="cd">
               <Cd />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/quality-console"
+          element={
+            <ProtectedRoute resource="qualityConsole">
+              <QualityConsolePage />
             </ProtectedRoute>
           }
         />

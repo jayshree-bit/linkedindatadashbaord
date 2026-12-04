@@ -4,6 +4,7 @@ import { can } from '../features/authSlice';
 
 export default function ProtectedRoute({
   resource,
+  action = "view",
   children,
 }) {
   const { user, initialized } = useSelector((state) => state.auth);
@@ -24,7 +25,7 @@ export default function ProtectedRoute({
   }
 
   // Permission checks for other pages.
-  if (resource && !can(user, resource, 'view')) {
+  if (resource && !can(user, resource, action)) {
     return <p className="p-6 text-red-600">You do not have access to this page.</p>;
   }
 

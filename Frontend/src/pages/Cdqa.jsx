@@ -48,6 +48,13 @@ const CDQA_FIELDS = [
   ["raComment", "RA Comment"],
   ["addressLink", "Address Link"],
   ["callNotes", "Call Notes"],
+  ["status", "Status"],
+  ["primaryReason", "Primary Reason"],
+  ["qaComment", "QA Comment"],
+  ["ebbStatus", "EBB Status"],
+  ["auditorName", "Auditor Name"],
+  ["auditDate", "Audit Date"],
+  ["originalAuditedEmail", "Original Audited Email"],
   ["dispositions", "Dispositions"],
   ["note1", "Note 1"],
   ["note2", "Note 2"],
@@ -56,7 +63,7 @@ const CDQA_FIELDS = [
    ["uploadedByName", "Uploaded By Name"],
 ].map(([key, name]) => ({ key, name }));
 
-const dateFields = new Set(["date"]);
+const dateFields = new Set(["date", "auditDate"]);
 const MANAGER_ONLY_FIELDS = new Set(["employeeName", "uploadedByName"]);
 const formatUpdatedField = (field) =>
   field
@@ -431,9 +438,9 @@ function CdDataPage({ resource, title, allowBlankCallVerified = false }) {
   const canViewManagerOnlyFields = ["admin", "manager"].includes(
     user?.role?.name?.toLowerCase(),
   );
-  const visibleFields = canViewManagerOnlyFields
-    ? CDQA_FIELDS
-    : CDQA_FIELDS.filter(({ key }) => !MANAGER_ONLY_FIELDS.has(key));
+  const visibleFields = CDQA_FIELDS.filter(
+    ({ key }) => !MANAGER_ONLY_FIELDS.has(key) || canViewManagerOnlyFields,
+  );
   const uploadedByName =
     user?.name || user?.fullName || user?.employeeName || user?.username || user?.email || "";
   const [createOpen, setCreateOpen] = useState(false);

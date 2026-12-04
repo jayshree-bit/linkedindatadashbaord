@@ -6,6 +6,7 @@ import {
   Building2,
   ChevronDown,
   ClipboardList,
+  ClipboardCheck,
   FileBarChart,
   History,
   LayoutDashboard,
@@ -101,6 +102,12 @@ const navigation = [
       { name: "CDQA", path: "/cdqa", icon: ClipboardList, resource: "cdqa" },
       { name: "CD", path: "/cd", icon: FileBarChart, resource: "cd" },
       { name: "ABM", path: "/abm", icon: Target, resource: "abm" },
+      {
+        name: "Quality Console",
+        path: "/quality-console",
+        icon: ClipboardCheck,
+        resource: "qualityConsole",
+      },
     ],
   },
   {
@@ -123,6 +130,8 @@ export default function Sidebar({ user, isOpen, onClose }) {
 
   const workspaceTitle = location.pathname.startsWith("/productivity")
     ? "Productivity"
+    : location.pathname.startsWith("/quality-console")
+      ? "Quality Console"
     : "MIS Database";
   const displayName = user?.name || user?.username || user?.email || "Workspace user";
   const initials = displayName
@@ -218,7 +227,8 @@ export default function Sidebar({ user, isOpen, onClose }) {
               }))
               .filter(
                 (item) =>
-                  (!item.resource || can(user, item.resource, "view")) &&
+                  (!item.resource ||
+                    can(user, item.resource, item.action || "view")) &&
                   (!item.children || item.children.length > 0),
               );
 
