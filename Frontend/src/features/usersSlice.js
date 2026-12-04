@@ -48,6 +48,11 @@ export const editUser = thunk("edit", ({ id, body }) =>
   api.updateUserApi(id, body)
 );
 
+export const uploadUserProfilePhoto = thunk(
+  "uploadProfilePhoto",
+  ({ id, file }) => api.uploadUserProfilePhotoApi(id, file),
+);
+
 // Update the authenticated user's own profile.
 export const updateMyProfile = thunk(
   "updateMyProfile",
@@ -95,6 +100,7 @@ const slice = createSlice({
 
       .addCase(changeUserRole.fulfilled, replaceUser)
       .addCase(editUser.fulfilled, replaceUser)
+      .addCase(uploadUserProfilePhoto.fulfilled, replaceUser)
 
       .addCase(removeUser.fulfilled, (state, { payload }) => {
         state.list = state.list.filter((user) => user._id !== payload);

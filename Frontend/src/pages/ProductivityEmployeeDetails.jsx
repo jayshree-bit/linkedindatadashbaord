@@ -182,7 +182,7 @@ export default function ProductivityEmployeeDetails() {
           </p>
         </div>
         <Link
-          to={`/productivity/dashboard?month=${month}&year=${year}&employeeId=${employeeId}`}
+          to={`/productivity/dashboard`}
           className="rounded-lg border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
         >
           Back to dashboard

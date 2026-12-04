@@ -15,6 +15,7 @@ import * as abm from '../controllers/abm.controller.js';
 import { getUserActivities } from "../controllers/userActivity.controller.js";
 import { userActivityLogger } from "../middleware/userActivityLogger.js";
 import productivityRoutes from "./productivity.routes.js";
+import { uploadProfilePhoto } from "../middleware/profileUpload.js";
 
 
 const r = Router();
@@ -34,6 +35,12 @@ r.get("/users", authorize("user", "view"), users.getUsers);
 r.get("/roles", authorize("user", "view"), users.getRoles);
 r.post("/users", authorize("user", "edit"), users.addUser);
 r.put("/users/:id", authorize("user", "edit"), users.editUser);
+r.put(
+  "/users/:id/profile-photo",
+  authorize("user", "edit"),
+  uploadProfilePhoto,
+  users.updateUserProfilePhoto,
+);
 r.delete("/users/:id", authorize("user", "edit"), users.removeUser);
 r.put("/roles/:id", authorize("user", "edit"), users.editRole);
 r.put(

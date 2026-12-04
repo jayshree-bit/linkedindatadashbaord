@@ -460,7 +460,7 @@ function CdDataPage({ resource, title, allowBlankCallVerified = false }) {
         resource={resource}
         title={title}
         fields={visibleFields}
-        headerSubtitle="Create and import require edit permission. Only the uploader can edit a record, and only through the end of its upload month. Excel updates match by email address or LinkedIn profile link."
+        headerSubtitle="Create and import require edit permission. Excel updates match by email address or LinkedIn profile link."
         headerActions={canEditData ? (
           <>
             <button

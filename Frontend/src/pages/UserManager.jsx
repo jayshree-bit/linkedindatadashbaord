@@ -9,6 +9,7 @@ import {
   changePassword,
   removeUser,
   saveRolePermissions,
+  uploadUserProfilePhoto,
   clearError,
 } from "../features/usersSlice";
 import { can, fetchMe } from "../features/authSlice";
@@ -89,6 +90,117 @@ const formatDateOfJoining = (value) => {
         timeZone: "UTC",
       });
 };
+
+const profilePhotoOrigin = (
+  import.meta.env.VITE_API_URL || "http://192.168.1.142:5000/api"
+).replace(/\/api\/?$/i, "");
+
+const getProfilePhotoSrc = (photo) => {
+  if (!photo) return "";
+  return /^(https?:|blob:|data:)/i.test(photo)
+    ? photo
+    : `${profilePhotoOrigin}${photo}`;
+};
+
+const getInitials = (name) =>
+  String(name || "?")
+    .trim()
+    .split(/[\s._-]+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((part) => part[0].toUpperCase())
+    .join("") || "?";
+
+function UserAvatar({ name, photo, className }) {
+  const [imageFailed, setImageFailed] = useState(false);
+  const photoSrc = getProfilePhotoSrc(photo);
+
+  useEffect(() => {
+    setImageFailed(false);
+  }, [photoSrc]);
+
+  return (
+    <div
+      className={`relative flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-indigo-50 text-sm font-bold uppercase text-indigo-700 ring-1 ring-indigo-100 dark:bg-indigo-500/10 dark:text-indigo-300 dark:ring-indigo-500/20 ${className}`}
+      aria-label={`${name || "User"} profile photo`}
+    >
+      {getInitials(name)}
+      {photoSrc && !imageFailed && (
+        <img
+          src={photoSrc}
+          alt=""
+          className="absolute inset-0 h-full w-full object-cover"
+          onError={() => setImageFailed(true)}
+        />
+      )}
+    </div>
+  );
+}
+
+function ProfilePhotoField({ id, name, photo, file, onChange }) {
+  const [previewUrl, setPreviewUrl] = useState("");
+  const [validationError, setValidationError] = useState("");
+
+  useEffect(() => {
+    if (!file) {
+      setPreviewUrl("");
+      return undefined;
+    }
+
+    const objectUrl = URL.createObjectURL(file);
+    setPreviewUrl(objectUrl);
+    return () => URL.revokeObjectURL(objectUrl);
+  }, [file]);
+
+  return (
+    <div className="flex items-center gap-4 rounded-xl border border-slate-200 p-4 dark:border-slate-700">
+      <UserAvatar
+        name={name}
+        photo={previewUrl || photo}
+        className="h-16 w-16 text-lg"
+      />
+      <div className="min-w-0 flex-1">
+        <label htmlFor={id} className={labelClass}>
+          Profile photo
+        </label>
+        <input
+          id={id}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          onChange={(event) => {
+            const selectedFile = event.target.files?.[0] || null;
+            if (
+              selectedFile &&
+              !["image/jpeg", "image/png", "image/webp"].includes(
+                selectedFile.type,
+              )
+            ) {
+              setValidationError("Choose a JPG, PNG, or WebP image.");
+              onChange(null);
+              return;
+            }
+            if (selectedFile && selectedFile.size > 5 * 1024 * 1024) {
+              setValidationError("Profile photos must be 5 MB or smaller.");
+              onChange(null);
+              return;
+            }
+            setValidationError("");
+            onChange(selectedFile);
+          }}
+          className={`${inputClass} file:mr-3 file:rounded-md file:border-0 file:bg-indigo-50 file:px-3 file:py-1.5 file:text-xs file:font-semibold file:text-indigo-700 dark:file:bg-indigo-500/10 dark:file:text-indigo-300`}
+        />
+        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+          JPG, PNG, or WebP; maximum 5 MB.
+        </p>
+        {validationError && (
+          <p role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-300">
+            {validationError}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
 
 const labelClass =
   "mb-2 block text-sm font-semibold text-slate-700 dark:text-slate-200";
@@ -232,6 +344,7 @@ function EditUserModal({ user, roles, managers, onClose, onSaved }) {
     password: "",
   });
   const [saving, setSaving] = useState(false);
+  const [profilePhotoFile, setProfilePhotoFile] = useState(null);
 
   const submit = async (e) => {
     e.preventDefault();
@@ -239,6 +352,15 @@ function EditUserModal({ user, roles, managers, onClose, onSaved }) {
     const body = { ...form };
     if (!body.password) delete body.password; // blank = keep current password
     const res = await dispatch(editUser({ id: user._id, body }));
+    if (!res.error && profilePhotoFile) {
+      const photoResult = await dispatch(
+        uploadUserProfilePhoto({ id: user._id, file: profilePhotoFile }),
+      );
+      if (photoResult.error) {
+        setSaving(false);
+        return;
+      }
+    }
     setSaving(false);
     if (!res.error) {
       onSaved?.(user._id);
@@ -276,6 +398,13 @@ function EditUserModal({ user, roles, managers, onClose, onSaved }) {
               {error}
             </p>
           )}
+          <ProfilePhotoField
+            id="edit-profile-photo"
+            name={form.name || user.name || user.email}
+            photo={user.profilePhoto}
+            file={profilePhotoFile}
+            onChange={setProfilePhotoFile}
+          />
           <div>
             <label htmlFor="edit-name" className={labelClass}>
               Full name
@@ -580,6 +709,7 @@ export default function UserManager() {
   const [editing, setEditing] = useState(null);
   const [addUserOpen, setAddUserOpen] = useState(false);
   const [createdUser, setCreatedUser] = useState(null);
+  const [profilePhotoFile, setProfilePhotoFile] = useState(null);
   const [userListView, setUserListView] = useState("table");
 
   const [form, setForm] = useState({
@@ -650,8 +780,24 @@ export default function UserManager() {
       const result = await dispatch(addUser(form));
 
       if (!result.error) {
-        setCreatedUser(result.payload);
+        let newUser = result.payload;
+        if (profilePhotoFile) {
+          const photoResult = await dispatch(
+            uploadUserProfilePhoto({
+              id: result.payload._id,
+              file: profilePhotoFile,
+            }),
+          );
+          newUser = photoResult.error
+            ? {
+                ...result.payload,
+                profilePhotoUploadError: photoResult.payload,
+              }
+            : photoResult.payload;
+        }
+        setCreatedUser(newUser);
         setAddUserOpen(false);
+        setProfilePhotoFile(null);
         setForm((current) => ({
           ...current,
           email: "",
@@ -900,6 +1046,11 @@ export default function UserManager() {
           {createdUser ? (
             <div className="flex flex-wrap items-center gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
               <span>{createdUser.name || createdUser.email} was added.</span>
+              {createdUser.profilePhotoUploadError && (
+                <span role="alert">
+                  Profile photo upload failed: {createdUser.profilePhotoUploadError}. You can retry from Edit.
+                </span>
+              )}
               {canEditProductivity && (
                 <Link
                   to={`/productivity/targets?employeeId=${createdUser._id}`}
@@ -914,6 +1065,7 @@ export default function UserManager() {
             type="button"
             onClick={() => {
               dispatch(clearError());
+              setProfilePhotoFile(null);
               setAddUserOpen(true);
             }}
             className={buttonClass}
@@ -931,6 +1083,7 @@ export default function UserManager() {
           onMouseDown={(event) => {
             if (event.target === event.currentTarget && !submitting) {
               setAddUserOpen(false);
+              setProfilePhotoFile(null);
             }
           }}
         >
@@ -949,7 +1102,10 @@ export default function UserManager() {
             />
             <button
               type="button"
-              onClick={() => setAddUserOpen(false)}
+              onClick={() => {
+                setAddUserOpen(false);
+                setProfilePhotoFile(null);
+              }}
               disabled={submitting}
               aria-label="Close add user form"
               className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 disabled:opacity-50 dark:hover:bg-slate-800"
@@ -969,6 +1125,14 @@ export default function UserManager() {
               </p>
             )}
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="sm:col-span-2 lg:col-span-3">
+                <ProfilePhotoField
+                  id="new-profile-photo"
+                  name={form.name || form.email}
+                  file={profilePhotoFile}
+                  onChange={setProfilePhotoFile}
+                />
+              </div>
               <div>
                 <label htmlFor="new-email" className={labelClass}>
                   Email address <span className="text-red-500">*</span>
@@ -1307,11 +1471,11 @@ export default function UserManager() {
                   >
                     <td className="px-6 py-4">
                       <div className="flex items-center gap-3">
-                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-sm font-bold uppercase text-indigo-700 ring-1 ring-indigo-100 dark:bg-indigo-500/10 dark:text-indigo-300 dark:ring-indigo-500/20">
-                          {(user.name || user.username || user.email || "?")
-                            .trim()
-                            .charAt(0)}
-                        </div>
+                        <UserAvatar
+                          name={user.name || user.username || user.email}
+                          photo={user.profilePhoto}
+                          className="h-10 w-10"
+                        />
                         <div className="min-w-0">
                           <p className="truncate font-semibold text-slate-800 dark:text-slate-100">
                             {user.name || "—"}
@@ -1443,12 +1607,6 @@ export default function UserManager() {
             {filteredUsers.map((user) => {
               const isMe = String(user._id) === String(me?.id || me?._id || "");
               const displayName = user.name || user.username || user.email || "?";
-              const initials = displayName
-                .split(/[\s._-]+/)
-                .filter(Boolean)
-                .slice(0, 2)
-                .map((part) => part[0].toUpperCase())
-                .join("");
 
               return (
                 <article
@@ -1456,9 +1614,11 @@ export default function UserManager() {
                   className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900"
                 >
                   <div className="flex items-center gap-3">
-                    <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-orange-50 text-sm font-bold text-orange-700 dark:bg-orange-500/10 dark:text-orange-300">
-                      {initials}
-                    </div>
+                    <UserAvatar
+                      name={displayName}
+                      photo={user.profilePhoto}
+                      className="h-11 w-11"
+                    />
                     <div className="min-w-0 flex-1">
                       <p className="truncate font-semibold text-slate-900 dark:text-white">
                         {user.name || "Unnamed user"}{isMe ? " (You)" : ""}

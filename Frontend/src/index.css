@@ -490,3 +490,31 @@ html.dark .app-sidebar .bg-indigo-50 {
 }
 
 /* Prospects page: full-width table, not dashboard cards */
+
+.productivity-flip-container {
+  perspective: 1200px;
+  min-height: 100%;
+}
+
+.productivity-flip-inner {
+  position: relative;
+  display: grid;
+  transform-style: preserve-3d;
+  transition: transform 0.65s ease;
+}
+
+.productivity-flip-inner.flipperRotate {
+  transform: rotateY(180deg);
+}
+
+.productivity-flip-face {
+  grid-area: 1 / 1;
+  width: 100%;
+  min-width: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.productivity-flip-back {
+  transform: rotateY(180deg);
+}
