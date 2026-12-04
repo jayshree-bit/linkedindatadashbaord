@@ -13,7 +13,7 @@ import { useToast } from "../components/Feedbackprovider";
 const CDQA_FIELDS = [
   ["employeeCode", "Employee Code"],
   ["employeeName", "Employee Name"],
-  ["uploadedByName", "Uploaded By Name"],
+ 
   ["date", "Date"],
   ["campaign", "Campaign"],
   ["firstName", "First Name"],
@@ -53,9 +53,11 @@ const CDQA_FIELDS = [
   ["note2", "Note 2"],
   ["note3", "Note 3"],
   ["call_verified", "Call Verified"],
+   ["uploadedByName", "Uploaded By Name"],
 ].map(([key, name]) => ({ key, name }));
 
 const dateFields = new Set(["date"]);
+const MANAGER_ONLY_FIELDS = new Set(["employeeName", "uploadedByName"]);
 const formatUpdatedField = (field) =>
   field
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
@@ -426,6 +428,12 @@ function CdDataPage({ resource, title, allowBlankCallVerified = false }) {
   const toast = useToast();
   const { user } = useSelector((state) => state.auth);
   const canEditData = can(user, resource, "edit");
+  const canViewManagerOnlyFields = ["admin", "manager"].includes(
+    user?.role?.name?.toLowerCase(),
+  );
+  const visibleFields = canViewManagerOnlyFields
+    ? CDQA_FIELDS
+    : CDQA_FIELDS.filter(({ key }) => !MANAGER_ONLY_FIELDS.has(key));
   const uploadedByName =
     user?.name || user?.fullName || user?.employeeName || user?.username || user?.email || "";
   const [createOpen, setCreateOpen] = useState(false);
@@ -451,7 +459,7 @@ function CdDataPage({ resource, title, allowBlankCallVerified = false }) {
         key={gridKey}
         resource={resource}
         title={title}
-        fields={CDQA_FIELDS}
+        fields={visibleFields}
         headerSubtitle="Create and import require edit permission. Only the uploader can edit a record, and only through the end of its upload month. Excel updates match by email address or LinkedIn profile link."
         headerActions={canEditData ? (
           <>

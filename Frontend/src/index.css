@@ -70,6 +70,31 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
+.api-loader-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgb(15 23 42 / 18%);
+}
+
+.api-loader-spinner {
+  width: 3rem;
+  height: 3rem;
+  border: 4px solid rgb(239 91 36 / 24%);
+  border-top-color: #ef5b24;
+  border-radius: 50%;
+  animation: api-loader-spin 0.75s linear infinite;
+}
+
+@keyframes api-loader-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .monthly-score-cards {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -85,6 +110,45 @@ body {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0.75rem;
+}
+
+.productivity-flip-container {
+  perspective: 1200px;
+}
+
+.productivity-flip-inner {
+  display: grid;
+  position: relative;
+  transform-style: preserve-3d;
+  transition: transform 650ms cubic-bezier(0.2, 0.75, 0.25, 1);
+}
+
+.productivity-flip-inner.flipperRotate {
+  transform: rotateY(180deg);
+}
+
+.productivity-flip-face {
+  grid-area: 1 / 1;
+  min-width: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.productivity-flip-inner:not(.flipperRotate) .productivity-flip-back,
+.productivity-flip-inner.flipperRotate
+  .productivity-flip-face:not(.productivity-flip-back) {
+  position: absolute;
+  inset: 0;
+}
+
+.productivity-flip-back {
+  transform: rotateY(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .productivity-flip-inner {
+    transition-duration: 0.01ms;
+  }
 }
 
 @media (min-width: 48rem) {

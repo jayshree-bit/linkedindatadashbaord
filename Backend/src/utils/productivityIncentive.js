@@ -1,0 +1,106 @@
+const INCENTIVE_AMOUNTS_BY_DESIGNATION = new Map([
+  ["research analyst", 5000],
+  ["email marketing executive", 5000],
+  ["lead generation executive", 5000],
+  ["subject matter expert (sme)", 7000],
+]);
+const INCENTIVE_THRESHOLD = 79.99;
+
+const roundCurrency = (value) =>
+  Math.round((value + Number.EPSILON) * 100) / 100;
+
+const getUtcDateParts = (value) => {
+  const date = value instanceof Date ? value : new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  return {
+    year: date.getUTCFullYear(),
+    month: date.getUTCMonth() + 1,
+    day: date.getUTCDate(),
+  };
+};
+
+export const getCompletedMonths = (dateOfJoining, asOfDate) => {
+  const joining = getUtcDateParts(dateOfJoining);
+  const asOf = getUtcDateParts(asOfDate);
+  if (!joining || !asOf) return null;
+
+  const joinedAfterReference =
+    joining.year > asOf.year ||
+    (joining.year === asOf.year && joining.month > asOf.month) ||
+    (joining.year === asOf.year &&
+      joining.month === asOf.month &&
+      joining.day > asOf.day);
+  if (joinedAfterReference) return null;
+
+  let completedMonths =
+    (asOf.year - joining.year) * 12 + asOf.month - joining.month;
+  const lastDayOfReferenceMonth = new Date(
+    Date.UTC(asOf.year, asOf.month, 0),
+  ).getUTCDate();
+  const anniversaryDay = Math.min(joining.day, lastDayOfReferenceMonth);
+  if (asOf.day < anniversaryDay) completedMonths -= 1;
+  return completedMonths;
+};
+
+export const calculateMonthlyIncentive = ({
+  designation,
+  dateOfJoining,
+  finalPoints,
+  month,
+  year,
+}) => {
+  const normalizedDesignation = String(designation || "").trim().toLowerCase();
+  const monthlyIncentive =
+    INCENTIVE_AMOUNTS_BY_DESIGNATION.get(normalizedDesignation) || 0;
+  const isEligibleDesignation = monthlyIncentive > 0;
+  const incentiveThreshold = INCENTIVE_THRESHOLD;
+  const incentiveMonth = `${year}-${String(month).padStart(2, "0")}`;
+  const monthEnd = new Date(Date.UTC(year, month, 0));
+  const incentiveCompletedMonths = dateOfJoining
+    ? getCompletedMonths(dateOfJoining, monthEnd)
+    : null;
+  const finalPointValue =
+    finalPoints == null || finalPoints === "" ? null : Number(finalPoints);
+  const validFinalPoints =
+    finalPointValue != null && Number.isFinite(finalPointValue);
+
+  let incentiveEligibilityReason = "Eligible";
+  if (!isEligibleDesignation) {
+    incentiveEligibilityReason =
+      "This designation is not eligible for the monthly incentive.";
+  } else if (incentiveCompletedMonths == null) {
+    incentiveEligibilityReason =
+      "A valid Date of Joining is required for this incentive month.";
+  } else if (incentiveCompletedMonths < 6) {
+    incentiveEligibilityReason =
+      "Minimum 6 months of completed service required.";
+  } else if (!validFinalPoints) {
+    incentiveEligibilityReason = "Final Points are not available.";
+  } else if (finalPointValue < incentiveThreshold) {
+    incentiveEligibilityReason =
+      "Minimum 79.99 Final Points required.";
+  }
+
+  const incentiveEligible = incentiveEligibilityReason === "Eligible";
+  return {
+    monthlyIncentive,
+    incentiveEligible,
+    incentiveEligibilityStatus: incentiveEligible ? "Eligible" : "Not Eligible",
+    incentiveEligibilityReason,
+    incentiveThreshold,
+    finalPoints: validFinalPoints ? finalPointValue : null,
+    incentiveAmount: incentiveEligible
+      ? roundCurrency((finalPointValue / 100) * monthlyIncentive)
+      : 0,
+    incentiveMonth,
+    incentiveCompletedMonths,
+    incentiveTenureYears:
+      incentiveCompletedMonths == null
+        ? null
+        : Math.floor(incentiveCompletedMonths / 12),
+    incentiveTenureMonths:
+      incentiveCompletedMonths == null
+        ? null
+        : incentiveCompletedMonths % 12,
+  };
+};

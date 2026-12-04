@@ -10,4 +10,38 @@ export const getAttendanceStatus = (date, counts, currentShift) => {
 };
 
 export const getAttendanceBonus = (absentDays) =>
-  Number.isInteger(absentDays) && absentDays >= 0 && absentDays <= 2 ? 1 : 0;
+  Number.isFinite(Number(absentDays)) &&
+  Number(absentDays) >= 0 &&
+  Number(absentDays) <= 2
+    ? 1
+    : 0;
+
+export const attendanceStatusFromCode = (value) => {
+  const code = String(value ?? "")
+    .trim()
+    .replace(/\s+/g, " ")
+    .toUpperCase();
+  if (!code) return "Not Recorded";
+
+  const statuses = {
+    P: "Present",
+    A: "Absent",
+    W: "Week Off",
+    H: "Holiday",
+    HD: "Half Day",
+    "L (VL)": "Leave",
+    "L (BL)": "Leave",
+  };
+  const status = statuses[code];
+  if (!status) {
+    throw new Error(`Unsupported attendance code "${String(value).trim()}".`);
+  }
+  return status;
+};
+
+export const getAttendanceDayUnits = (status) => {
+  if (status === "Present") return { present: 1, absent: 0 };
+  if (status === "Absent") return { present: 0, absent: 1 };
+  if (status === "Half Day") return { present: 0.5, absent: 0.5 };
+  return { present: 0, absent: 0 };
+};

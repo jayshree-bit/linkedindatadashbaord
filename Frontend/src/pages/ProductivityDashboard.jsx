@@ -5,6 +5,7 @@ import {
   Bar,
   BarChart,
   CartesianGrid,
+  Legend,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -12,7 +13,6 @@ import {
 } from "recharts";
 import { can } from "../features/authSlice";
 import { DEPARTMENTS } from "../constants/departments";
-import { DESIGNATIONS } from "../constants/designations";
 import {
   archiveMonthlyProductivityScores,
   exportProductivityReport,
@@ -53,6 +53,29 @@ const getIstMonthYear = () => {
   const [year, month] = getIstShiftState().date.split("-").map(Number);
   return { year, month };
 };
+
+const DESIGNATION_GROUPS = [
+  {
+    id: "research",
+    label: "Research Analyst",
+    designations: ["Research Analyst", "Senior Research Analyst"],
+  },
+  {
+    id: "email-marketing",
+    label: "Email Marketing Executive",
+    designations: ["Email Marketing Executive"],
+  },
+  {
+    id: "lead-generation",
+    label: "Lead Generation Executive",
+    designations: ["Lead Generation Executive"],
+  },
+  {
+    id: "sme",
+    label: "Subject Matter Expert (SME)",
+    designations: ["Subject Matter Expert (SME)"],
+  },
+];
 
 const formatDateOfJoining = (value) => {
   if (!value) return "Not set";
@@ -101,6 +124,14 @@ const formatNumber = (value) => {
     ? "N/A"
     : number.toLocaleString(undefined, { maximumFractionDigits: 2 });
 };
+
+const formatCurrency = (value) =>
+  new Intl.NumberFormat("en-IN", {
+    style: "currency",
+    currency: "INR",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number(value) || 0);
 
 const getScoreNetDays = (record, fallback = null) => {
   const netDays = getFiniteNumber(record.netDays);
@@ -276,7 +307,8 @@ export function ProductivityDashboard() {
     return values.split(",").filter(Boolean);
   });
   const [selectedDepartments, setSelectedDepartments] = useState(["Operation"]);
-  const [selectedDesignations, setSelectedDesignations] = useState([]);
+  const [selectedDesignationGroup, setSelectedDesignationGroup] =
+    useState(DESIGNATION_GROUPS[0].id);
   const [employees, setEmployees] = useState([]);
   const [targetRows, setTargetRows] = useState([]);
   const [scoreReport, setScoreReport] = useState(null);
@@ -285,12 +317,17 @@ export function ProductivityDashboard() {
   const [scoreError, setScoreError] = useState("");
   const [scoreActionLoading, setScoreActionLoading] = useState(false);
   const [exportLoading, setExportLoading] = useState(false);
+  const [dashboardTab, setDashboardTab] = useState("performance");
+  const [monthlyView, setMonthlyView] = useState("cards");
+  const [flippedScoreCards, setFlippedScoreCards] = useState({});
   const [managerPointDraft, setManagerPointDraft] = useState({});
   const [scoreRefreshKey, setScoreRefreshKey] = useState(0);
   const canViewTeam = can(user, "productivity", "team");
   const canEditTargets = can(user, "productivity", "edit");
   const selectedEmployeeId =
-    selectedEmployeeIds.length === 1 ? selectedEmployeeIds[0] : "";
+    canViewTeam && selectedEmployeeIds.length === 1
+      ? selectedEmployeeIds[0]
+      : "";
 
   useEffect(() => {
     if (!followsCurrentShift) return;
@@ -361,6 +398,7 @@ export function ProductivityDashboard() {
     month,
     year,
     selectedEmployeeId,
+    canViewTeam,
     currentShift.date,
     currentShift.active,
     scoreRefreshKey,
@@ -386,34 +424,84 @@ export function ProductivityDashboard() {
     targetRows.map((target) => [String(target.employeeId), target]),
   );
   const matchesOrganizationFilters = (record) => {
+    if (
+      !canViewTeam &&
+      String(record.employeeId) !== String(user?._id || user?.id)
+    ) {
+      return false;
+    }
     const employee = employeesById.get(String(record.employeeId)) ||
       (String(record.employeeId) === String(user?._id || user?.id) ? user : null);
     const department = record.department || employee?.department || "";
-    const designation = record.designation || employee?.designation || "";
     return (
-      (!selectedEmployeeIds.length ||
+      (!canViewTeam ||
+        !selectedEmployeeIds.length ||
         selectedEmployeeIds.includes(String(record.employeeId))) &&
-      (!selectedDepartments.length ||
-        selectedDepartments.includes(department)) &&
-      (!selectedDesignations.length ||
-        selectedDesignations.includes(designation))
+      (!canViewTeam ||
+        !selectedDepartments.length ||
+        selectedDepartments.includes(department))
     );
   };
-  const filteredScoreRows = scoreRows.filter(matchesOrganizationFilters);
+  const rowsMatchingOrganizationFilters = scoreRows.filter(
+    matchesOrganizationFilters,
+  );
+  const activeDesignationGroup = DESIGNATION_GROUPS.find(
+    (group) => group.id === selectedDesignationGroup,
+  );
+  const matchesDesignationGroup = (record) => {
+    const employee = employeesById.get(String(record.employeeId));
+    const designation = String(
+      record.designation || employee?.designation || "",
+    )
+      .trim()
+      .toLowerCase();
+    return (
+      activeDesignationGroup?.designations.some(
+        (value) => value.toLowerCase() === designation,
+      ) || false
+    );
+  };
+  const filteredScoreRows = canViewTeam
+    ? rowsMatchingOrganizationFilters.filter(matchesDesignationGroup)
+    : rowsMatchingOrganizationFilters;
   const filteredScoreHistory = scoreHistory.filter(
     (record) =>
-      matchesOrganizationFilters(record),
+      matchesOrganizationFilters(record) &&
+      (!canViewTeam || matchesDesignationGroup(record)),
   );
+  const designationGroupCounts = new Map(
+    DESIGNATION_GROUPS.map((group) => [
+      group.id,
+      rowsMatchingOrganizationFilters.filter((record) => {
+        const employee = employeesById.get(String(record.employeeId));
+        const designation = String(
+          record.designation || employee?.designation || "",
+        )
+          .trim()
+          .toLowerCase();
+        return group.designations.some(
+          (value) => value.toLowerCase() === designation,
+        );
+      }).length,
+    ]),
+  );
+  const employeesWithoutTargets = filteredScoreRows
+    .filter(
+      (record) =>
+        !targetsByEmployeeId.has(String(record.employeeId)),
+    )
+    .sort((left, right) =>
+      String(left.employeeName || "").localeCompare(
+        String(right.employeeName || ""),
+      ),
+    );
   const isSelectedMonthComplete = (() => {
     const [currentYear, currentMonth] = currentShift.date.split("-").map(Number);
     return year * 12 + month < currentYear * 12 + currentMonth;
   })();
   const canFinalizeFilteredScores =
-    (!selectedEmployeeIds.length &&
-      !selectedDepartments.length &&
-      !selectedDesignations.length) ||
-    (selectedEmployeeIds.length === 1 &&
-      filteredScoreRows.some((row) => !row.isFinalized));
+    selectedEmployeeIds.length === 1 &&
+    filteredScoreRows.some((row) => !row.isFinalized);
   const archiveScores = async () => {
     if (!isSelectedMonthComplete) return;
     const message = selectedEmployeeId
@@ -470,11 +558,11 @@ export function ProductivityDashboard() {
         ...(canViewTeam && selectedEmployeeIds.length
           ? { employeeIds: selectedEmployeeIds.join(",") }
           : {}),
-        ...(selectedDepartments.length
+        ...(canViewTeam && selectedDepartments.length
           ? { departments: selectedDepartments.join(",") }
           : {}),
-        ...(selectedDesignations.length
-          ? { designations: selectedDesignations.join(",") }
+        ...(activeDesignationGroup
+          ? { designations: activeDesignationGroup.designations.join(",") }
           : {}),
       });
       const url = URL.createObjectURL(blob);
@@ -500,14 +588,10 @@ export function ProductivityDashboard() {
     value: department,
     label: department,
   }));
-  const designationOptions = DESIGNATIONS.map((designation) => ({
-    value: designation,
-    label: designation,
-  }));
-
   return (
-    <main className="space-y-6 p-4 sm:p-6">
-      <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
+
+    <main className="space-y-4 p-3 sm:p-5">
+      <header className="flex flex-col justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm sm:flex-row sm:items-center dark:border-slate-700 dark:bg-slate-900">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-indigo-600">Productivity</p>
           <h1 className="mt-1 text-2xl font-bold text-slate-900 dark:text-white">Employee Productivity Dashboard</h1>
@@ -537,7 +621,7 @@ export function ProductivityDashboard() {
         </div>
       </header>
 
-      <section className={`${cardClass} flex flex-wrap items-end gap-3`}>
+      <section className={`${cardClass} sticky top-2 z-20 flex flex-wrap items-end gap-3 !p-3 shadow-md`}>
         <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
           Month
           <select className={selectClass} value={month} onChange={(event) => chooseMonth(event.target.value)}>
@@ -560,41 +644,69 @@ export function ProductivityDashboard() {
             onChange={setSelectedEmployeeIds}
           />
         )}
-        <MultiSelectDropdown
-          label="Department"
-          options={departmentOptions}
-          values={selectedDepartments}
-          onChange={setSelectedDepartments}
-        />
-        <MultiSelectDropdown
-          label="Designation"
-          options={designationOptions}
-          values={selectedDesignations}
-          onChange={setSelectedDesignations}
-        />
+        {canViewTeam && (
+          <MultiSelectDropdown
+            label="Department"
+            options={departmentOptions}
+            values={selectedDepartments}
+            onChange={setSelectedDepartments}
+          />
+        )}
       </section>
 
+      {canViewTeam && (
+        <div
+          role="tablist"
+          aria-label="Productivity designation"
+          className="flex flex-wrap gap-2"
+        >
+          {DESIGNATION_GROUPS.map((group) => {
+            const isActive = selectedDesignationGroup === group.id;
+            return (
+              <button
+                key={group.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setSelectedDesignationGroup(group.id)}
+                className={`rounded-lg border px-4 py-2 text-sm font-semibold transition ${
+                  isActive
+                    ? "border-indigo-600 bg-indigo-600 text-white shadow-sm"
+                    : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+                }`}
+              >
+                {group.label}
+                <span
+                  className={`ml-2 rounded-full px-2 py-0.5 text-xs ${
+                    isActive
+                      ? "bg-white/20 text-white"
+                      : "bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300"
+                  }`}
+                >
+                  {designationGroupCounts.get(group.id) || 0}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       <section className="space-y-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="text-xl font-bold text-slate-900 dark:text-white">
-              Monthly performance
-            </h2>
+            <h2 className="text-xl font-bold text-slate-900 dark:text-white">Productivity overview</h2>
             <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              Backend-calculated scores for {new Date(Date.UTC(year, month - 1, 1)).toLocaleString("en", { month: "long", timeZone: "UTC" })} {year}.
-              CDQA counts follow the existing IST shift-date and duplicate handling.
+              {new Date(Date.UTC(year, month - 1, 1)).toLocaleString("en", { month: "long", timeZone: "UTC" })} {year} · {canViewTeam ? `${filteredScoreRows.length} employees` : "Your monthly productivity"}
             </p>
           </div>
-          {canViewTeam && canFinalizeFilteredScores && isSelectedMonthComplete && scoreRows.some((row) => !row.isFinalized) && (
-            <button
-              type="button"
-              onClick={archiveScores}
-              disabled={scoreActionLoading || scoreLoading}
-              className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {scoreActionLoading ? "Saving..." : "Finalize monthly scores"}
+          <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 dark:border-slate-700 dark:bg-slate-900">
+            <button type="button" onClick={() => setDashboardTab("performance")} className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${dashboardTab === "performance" ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+              Monthly performance
             </button>
-          )}
+            <button type="button" onClick={() => setDashboardTab("history")} className={`rounded-lg px-4 py-2 text-sm font-semibold transition ${dashboardTab === "history" ? "bg-indigo-600 text-white shadow-sm" : "text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800"}`}>
+              Score history
+            </button>
+          </div>
         </div>
 
         {scoreError && (
@@ -602,196 +714,287 @@ export function ProductivityDashboard() {
             {scoreError}
           </div>
         )}
-        {scoreLoading ? (
-          <p className="text-sm text-slate-500 dark:text-slate-400">Loading monthly scores...</p>
-        ) : filteredScoreRows.length ? (
-          <div className="monthly-score-cards">
-            {filteredScoreRows.map((record) => {
-              const employee = employeesById.get(String(record.employeeId)) ||
-                (String(record.employeeId) === String(user?._id || user?.id) ? user : null);
-              const configuredTarget = targetsByEmployeeId.get(
-                String(record.employeeId),
-              );
-              const monthlyTarget =
-                getFiniteNumber(record.monthlyTarget) ??
-                (!record.isFinalized
-                  ? getFiniteNumber(configuredTarget?.monthlyTarget)
-                  : null);
-              const netDays = getScoreNetDays(
-                record,
-                !record.isFinalized
-                  ? getFiniteNumber(configuredTarget?.netDays)
-                  : null,
-              );
-              const dailyTarget = getScoreDailyTarget(
-                record,
-                monthlyTarget,
-                netDays,
-              );
-              const department = record.department || employee?.department;
-              const designation = record.designation || employee?.designation;
-              return (
-              <article key={record._id} className={`${cardClass} space-y-5`}>
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-bold uppercase tracking-[0.14em] text-indigo-600">
-                      {record.month}/{record.year} performance
-                    </p>
-                    <h3 className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
-                      {record.employeeName}
-                    </h3>
-                    <Link
-                      to={`/productivity/employee/${record.employeeId}?month=${month}&year=${year}`}
-                      className="mt-1 text-left text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-300"
-                    >
-                      View daily productivity
-                    </Link>
-                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                      ID: {record.employeeCode || "Not set"} · {department || "Department not set"} · {designation || "Designation not set"}
-                    </p>
-                    <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                      DOJ: {formatDateOfJoining(record.dateOfJoining)} · Tenure: {record.tenureYears == null ? "Not available" : `${record.tenureYears} years ${record.tenureMonths} months`}
-                    </p>
-                  </div>
-                  <div className="shrink-0 rounded-xl bg-indigo-50 px-4 py-3 text-right dark:bg-indigo-500/10">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600 dark:text-indigo-300">
-                      Total score
-                    </p>
-                    <p className="mt-1 text-3xl font-bold text-indigo-700 dark:text-indigo-200">
-                      {formatNumber(record.totalScore)}
-                    </p>
-                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                      {record.isFinalized ? "Archived" : "Live"}
-                    </p>
-                  </div>
-                </div>
 
-                <div className="monthly-score-metrics">
-                  {[
-                    ["Monthly target", formatNumber(monthlyTarget)],
-                    ["Net working days", formatNumber(netDays)],
-                    ["CDQA count (overall converted)", formatNumber(record.convertedProductivity ?? record.cdqaCount)],
-                    ["Productivity", record.productivityPercentage == null ? "N/A" : `${formatNumber(record.productivityPercentage)}%`],
-                    ["Quality percentage", `${formatNumber(record.qualityPercentage ?? 0)}%`],
-                    ["Attendance", record.attendancePercentage == null ? "N/A" : `${formatNumber(record.attendancePercentage)}%`],
-                    ["Manager points", formatNumber(record.managerPoints)],
-                    ["Working days", formatNumber(record.totalWorkingDays)],
-                    ["Present days", formatNumber(record.presentDays)],
-                    ["Absent days", formatNumber(record.absentDays)],
-                    ["PL / UPL / Late", "Not tracked"],
-                  ].map(([label, value]) => (
-                    <div key={label} className="rounded-lg bg-slate-50 px-3 py-2.5 dark:bg-slate-800/70">
-                      <p className="text-xs text-slate-500 dark:text-slate-400">{label}</p>
-                      <p className="mt-1 font-semibold text-slate-900 dark:text-white">{value}</p>
+        {dashboardTab === "performance" ? (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-3 py-2 dark:border-slate-700 dark:bg-slate-900">
+              <div>
+                <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">Employee monthly scores</p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">Card and table views display the same records.</p>
+              </div>
+              <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-1 dark:bg-slate-800">
+                <button type="button" onClick={() => setMonthlyView("cards")} className={`rounded-md px-3 py-1.5 text-xs font-semibold ${monthlyView === "cards" ? "bg-white text-indigo-700 shadow-sm dark:bg-slate-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-300"}`}>Card view</button>
+                <button type="button" onClick={() => setMonthlyView("table")} className={`rounded-md px-3 py-1.5 text-xs font-semibold ${monthlyView === "table" ? "bg-white text-indigo-700 shadow-sm dark:bg-slate-700 dark:text-indigo-300" : "text-slate-600 dark:text-slate-300"}`}>Table view</button>
+              </div>
+              {canViewTeam && canFinalizeFilteredScores && isSelectedMonthComplete && scoreRows.some((row) => !row.isFinalized) && (
+                <button type="button" onClick={archiveScores} disabled={scoreActionLoading || scoreLoading} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60">
+                  {scoreActionLoading ? "Saving..." : "Finalize monthly scores"}
+                </button>
+              )}
+            </div>
+
+            {scoreLoading ? (
+              <div className={`${cardClass} py-10 text-center text-sm text-slate-500 dark:text-slate-400`}>Loading monthly scores...</div>
+            ) : !filteredScoreRows.length ? (
+              <div className={`${cardClass} py-10 text-center text-sm text-slate-500 dark:text-slate-400`}>No monthly score records match the selected filters and period.</div>
+            ) : monthlyView === "cards" ? (
+              <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+               {filteredScoreRows
+              .filter((record) => {
+                const configuredTarget = targetsByEmployeeId.get(String(record.employeeId));
+                const monthlyTarget =
+                  getFiniteNumber(record.monthlyTarget) ??
+                  (!record.isFinalized
+                    ? getFiniteNumber(configuredTarget?.monthlyTarget)
+                    : null);
+
+                return monthlyTarget !== null && monthlyTarget > 0;
+              })
+              .map((record) => {
+
+                  const employee = employeesById.get(String(record.employeeId)) || (String(record.employeeId) === String(user?._id || user?.id) ? user : null);
+                  const configuredTarget = targetsByEmployeeId.get(String(record.employeeId));
+                  const monthlyTarget = getFiniteNumber(record.monthlyTarget) ?? (!record.isFinalized ? getFiniteNumber(configuredTarget?.monthlyTarget) : null);
+                  const netDays = getScoreNetDays(record, !record.isFinalized ? getFiniteNumber(configuredTarget?.netDays) : null);
+                  const department = record.department || employee?.department;
+                  const designation = record.designation || employee?.designation;
+                  const isFlipped = Boolean(flippedScoreCards[record._id]);
+                  const completedMonths = getFiniteNumber(
+                    record.incentiveCompletedMonths,
+                  );
+                  const completedTenure =
+                    completedMonths == null
+                      ? "Not available"
+                      : `${Math.floor(completedMonths / 12)} years ${completedMonths % 12} months`;
+                  const incentiveEligible = record.incentiveEligible === true;
+                  return (
+                    <div key={record._id} className="productivity-flip-container">
+                      <div
+                        className={`productivity-flip-inner ${
+                          isFlipped ? "flipperRotate" : ""
+                        }`}
+                      >
+                    <article className="productivity-flip-face rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-indigo-200 dark:border-slate-700 dark:bg-slate-900 dark:hover:border-indigo-500/50">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <h3 className="truncate text-base font-bold text-slate-900 dark:text-white">{record.employeeName}</h3>
+                          <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">{record.employeeCode || "No ID"} · {department || "Department not set"} · {designation || "Designation not set"}</p>
+                          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">DOJ: {formatDateOfJoining(record.dateOfJoining)} · Tenure: {record.tenureYears == null ? "Not available" : `${record.tenureYears}y ${record.tenureMonths}m`}</p>
+                          <Link to={`/productivity/employee/${record.employeeId}?month=${month}&year=${year}`} className="mt-1 inline-block text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-300">View daily productivity →</Link>
+                        </div>
+                        <div className="shrink-0 rounded-lg bg-indigo-50 px-3 py-2 text-right dark:bg-indigo-500/10">
+                          <p className="text-[10px] font-bold uppercase tracking-wide text-indigo-600 dark:text-indigo-300">Final points</p>
+                          <p className="text-2xl font-bold text-indigo-700 dark:text-indigo-200">{formatNumber(record.totalScore)}</p>
+                          <p className="text-[10px] text-slate-500 dark:text-slate-400">{record.isFinalized ? "Archived" : "Live"}</p>
+                        </div>
+                      </div>
+
+                      <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                        {[
+                          ["Monthly target", formatNumber(monthlyTarget)],
+                          ["Net working days", formatNumber(netDays)],
+                          ["Overall CDQA", formatNumber(record.convertedProductivity ?? record.cdqaCount)],
+                          ["Productivity percentage", record.productivityPercentage == null ? "N/A" : `${formatNumber(record.productivityPercentage)}%`],
+                          ["Quality percentage", `${formatNumber(record.qualityPercentage ?? 0)}%`],
+                          ["Attendance percentage", record.attendancePercentage == null ? "N/A" : `${formatNumber(record.attendancePercentage)}%`],
+                          ["Present / Absent", `${formatNumber(record.presentDays)} / ${formatNumber(record.absentDays)}`],
+                          ["Attendance points", formatNumber(record.attendancePoints)],
+                          ["Manager points", formatNumber(record.managerPoints)],
+                          ["Final points", formatNumber(record.totalScore)],
+                        ].map(([label, value]) => (
+                          <div key={label} className="rounded-lg bg-slate-50 px-3 py-2 dark:bg-slate-800/70">
+                            <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">{label}</p>
+                            <p className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white">{value}</p>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                        <div>
+                          <div className="mb-1 flex justify-between text-xs"><span className="text-slate-500 dark:text-slate-400">Productivity progress</span><span className="font-semibold text-slate-700 dark:text-slate-200">{record.productivityPercentage == null ? "No target" : `${formatNumber(record.productivityPercentage)}%`}</span></div>
+                          <ProgressBar percentage={record.productivityPercentage} />
+                        </div>
+                        <div>
+                          <div className="mb-1 flex justify-between text-xs"><span className="text-slate-500 dark:text-slate-400">Attendance progress</span><span className="font-semibold text-slate-700 dark:text-slate-200">{record.attendancePercentage == null ? "N/A" : `${formatNumber(record.attendancePercentage)}%`}</span></div>
+                          <ProgressBar percentage={record.attendancePercentage} />
+                        </div>
+                      </div>
+
+                      {canViewTeam && record.isFinalized && (
+                        <div className="mt-4 flex flex-wrap items-end gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+                          <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">Manager points<input className={`${selectClass} w-32`} type="number" min="0" step="0.01" value={managerPointDraft[record._id] ?? record.managerPoints ?? 0} onChange={(event) => setManagerPointDraft((current) => ({ ...current, [record._id]: event.target.value }))} /></label>
+                          <button type="button" onClick={() => saveManagerPoints(record)} disabled={scoreActionLoading} className="rounded-lg border border-indigo-200 px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-50 disabled:opacity-60 dark:border-indigo-500/30 dark:text-indigo-300">Save manager points</button>
+                        </div>
+                      )}
+                      <div className="mt-4 border-t border-slate-100 pt-3 dark:border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFlippedScoreCards((current) => ({
+                              ...current,
+                              [record._id]: true,
+                            }))
+                          }
+                          aria-label={`View monthly incentive details for ${record.employeeName}`}
+                          className="text-sm font-semibold text-indigo-600 hover:underline dark:text-indigo-300"
+                        >
+                          View monthly incentive →
+                        </button>
+                      </div>
+                    </article>
+                    <article className="productivity-flip-face productivity-flip-back rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                            Monthly Incentive Details
+                          </h3>
+                          <p className="mt-1 truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
+                            {record.employeeName}
+                          </p>
+                          <p className="mt-0.5 truncate text-xs text-slate-500 dark:text-slate-400">
+                            {record.employeeCode || "No ID"} · {designation || "Designation not set"}
+                          </p>
+                        </div>
+                        <span
+                          className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                            incentiveEligible
+                              ? "bg-green-100 text-green-700 dark:bg-green-500/15 dark:text-green-300"
+                              : "bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
+                          }`}
+                        >
+                          {record.incentiveEligibilityStatus ||
+                            (incentiveEligible ? "Eligible" : "Not Eligible")}
+                        </span>
+                      </div>
+                      <div className="mt-4 grid grid-cols-2 gap-2">
+                        {[
+                          ["Employee ID", record.employeeCode || "No ID"],
+                          ["Designation", designation || "Not set"],
+                          ["Date of Joining", formatDateOfJoining(record.dateOfJoining)],
+                          ["Completed tenure", completedTenure],
+                          ["Monthly incentive amount", formatCurrency(record.monthlyIncentive)],
+                          [
+                            `Final points${record.isFinalized ? " at archive" : ""}`,
+                            formatNumber(record.finalPoints ?? record.totalScore),
+                          ],
+                          [
+                            "Minimum required points",
+                            formatNumber(record.incentiveThreshold ?? 79.99),
+                          ],
+                        ].map(([label, value]) => (
+                          <div
+                            key={label}
+                            className="rounded-lg bg-slate-50 px-3 py-2 dark:bg-slate-800/70"
+                          >
+                            <p className="text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                              {label}
+                            </p>
+                            <p className="mt-0.5 break-words text-sm font-bold text-slate-900 dark:text-white">
+                              {value}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                      {!incentiveEligible && (
+                        <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 dark:bg-amber-500/10 dark:text-amber-200">
+                          {record.incentiveEligibilityReason ||
+                            "This employee does not qualify for the monthly incentive."}
+                        </p>
+                      )}
+                      <div className="mt-4 rounded-xl bg-indigo-600 p-4 text-center text-white">
+                        <p className="text-xs font-semibold uppercase tracking-wide text-indigo-100">
+                          Calculated incentive
+                        </p>
+                        <p className="mt-1 text-3xl font-bold">
+                          {formatCurrency(record.incentiveAmount)}
+                        </p>
+                        <p className="mt-1 text-xs text-indigo-100">
+                          Incentive month{" "}
+                          {record.incentiveMonth ||
+                            `${year}-${String(month).padStart(2, "0")}`}
+                          {record.isFinalized && record.incentiveArchivedAt
+                            ? ` · Archived ${new Date(
+                                record.incentiveArchivedAt,
+                              ).toLocaleDateString()}`
+                            : ""}
+                        </p>
+                      </div>
+                      <div className="mt-4 border-t border-slate-100 pt-3 dark:border-slate-800">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFlippedScoreCards((current) => ({
+                              ...current,
+                              [record._id]: false,
+                            }))
+                          }
+                          aria-label={`Return to productivity details for ${record.employeeName}`}
+                          className="text-sm font-semibold text-indigo-600 hover:underline dark:text-indigo-300"
+                        >
+                          ← Back to productivity
+                        </button>
+                      </div>
+                    </article>
+                      </div>
                     </div>
-                  ))}
-                </div>
-
-                <div className="grid gap-4 sm:grid-cols-2">
-                  <div>
-                    <div className="mb-1 flex justify-between text-xs text-slate-500 dark:text-slate-400">
-                      <span>Productivity progress</span>
-                      <span>{record.productivityPercentage == null ? "No target" : `${formatNumber(record.productivityPercentage)}%`}</span>
-                    </div>
-                    <ProgressBar percentage={record.productivityPercentage} />
-                  </div>
-                  <div>
-                    <div className="mb-1 flex justify-between text-xs text-slate-500 dark:text-slate-400">
-                      <span>Attendance progress</span>
-                      <span>{record.attendancePercentage == null ? "N/A" : `${formatNumber(record.attendancePercentage)}%`}</span>
-                    </div>
-                    <ProgressBar percentage={record.attendancePercentage} />
-                  </div>
-                </div>
-
-                {canViewTeam && record.isFinalized && (
-                  <div className="flex flex-wrap items-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
-                    <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                      Manager points
-                      <input
-                        className={selectClass}
-                        type="number"
-                        min="0"
-                        step="0.01"
-                        value={managerPointDraft[record._id] ?? record.managerPoints ?? 0}
-                        onChange={(event) =>
-                          setManagerPointDraft((current) => ({
-                            ...current,
-                            [record._id]: event.target.value,
-                          }))
-                        }
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      onClick={() => saveManagerPoints(record)}
-                      disabled={scoreActionLoading}
-                      className="rounded-lg border border-indigo-200 px-4 py-2 text-sm font-semibold text-indigo-700 hover:bg-indigo-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-indigo-500/30 dark:text-indigo-300 dark:hover:bg-indigo-500/10"
-                    >
-                      Save manager points
-                    </button>
-                  </div>
-                )}
-              </article>
-              );
-            })}
-          </div>
-        ) : (
-          <div className={`${cardClass} text-sm text-slate-500 dark:text-slate-400`}>
-            No monthly score records match the selected filters and period.
-          </div>
-        )}
-        <p className="text-xs text-slate-500 dark:text-slate-400">
-          PL, UPL, and late counts are not tracked by the current attendance system. Approve month-end attendance before finalizing scores; attendance points use the existing approval rule.
-        </p>
-      </section>
-
-      <section className={`${cardClass} overflow-x-auto`}>
-        <div className="flex flex-wrap items-start justify-between gap-2">
-          <div>
-            <h2 className="text-lg font-bold text-slate-900 dark:text-white">Monthly score history</h2>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Finalized snapshots for {year}; later imports and target edits do not change archived values.
-            </p>
-          </div>
-        </div>
-        <table className="mt-4 min-w-full text-left text-sm">
-          <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-            <tr>
-              {["Month", "Employee", "CDQA count", "Monthly target", "Daily target", "Net working days", "Productivity %", "Productivity points", "Quality points", "Quality %", "Attendance", "Manager", "Total score"].map((heading) => (
-                <th key={heading} className="px-4 py-3">{heading}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-            {filteredScoreHistory.map((record) => (
-              <tr key={record._id}>
-                <td className="px-4 py-3 font-medium">
-                  {new Date(Date.UTC(record.year, record.month - 1, 1)).toLocaleString("en", { month: "short", timeZone: "UTC" })} {record.year}
-                </td>
-                <td className="px-4 py-3">{record.employeeName}</td>
-                <td className="px-4 py-3">{formatNumber(record.cdqaCount)}</td>
-                <td className="px-4 py-3">{formatNumber(record.monthlyTarget)}</td>
-                <td className="px-4 py-3">{formatNumber(getScoreDailyTarget(record))}</td>
-                <td className="px-4 py-3">{formatNumber(getScoreNetDays(record))}</td>
-                <td className="px-4 py-3">{record.productivityPercentage == null ? "N/A" : `${formatNumber(record.productivityPercentage)}%`}</td>
-                <td className="px-4 py-3">{formatNumber(record.productivityPoints)}</td>
-                <td className="px-4 py-3">{formatNumber(record.qualityPoints)}</td>
-                <td className="px-4 py-3">{formatNumber(record.qualityPercentage ?? 0)}%</td>
-                <td className="px-4 py-3">{record.attendancePercentage == null ? "N/A" : `${formatNumber(record.attendancePercentage)}%`}</td>
-                <td className="px-4 py-3">{formatNumber(record.managerPoints)}</td>
-                <td className="px-4 py-3 font-bold">{formatNumber(record.totalScore)}</td>
-              </tr>
-            ))}
-            {!filteredScoreHistory.length && (
-              <tr>
-                <td colSpan={13} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">
-                  No finalized scores for this year.
-                </td>
-              </tr>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className={`${cardClass} overflow-x-auto !p-0`}>
+                <table className="min-w-[1250px] w-full text-left text-xs">
+                  <thead className="sticky top-0 bg-slate-100 text-[10px] uppercase tracking-wide text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                    <tr>{["Employee", "Total score", "Monthly target", "Net days", "Converted productivity", "Productivity progress", "Quality %", "Attendance progress", "Present", "Absent", "Manager points", "Status", "Action"].map((heading) => <th key={heading} className="px-3 py-3">{heading}</th>)}</tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {filteredScoreRows.map((record) => {
+                      const configuredTarget = targetsByEmployeeId.get(String(record.employeeId));
+                      const monthlyTarget = getFiniteNumber(record.monthlyTarget) ?? (!record.isFinalized ? getFiniteNumber(configuredTarget?.monthlyTarget) : null);
+                      const netDays = getScoreNetDays(record, !record.isFinalized ? getFiniteNumber(configuredTarget?.netDays) : null);
+                      return (
+                        <tr key={record._id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                          <td className="px-3 py-3"><p className="font-semibold text-slate-900 dark:text-white">{record.employeeName}</p><p className="text-[10px] text-slate-500">{record.employeeCode || "No ID"}</p></td>
+                          <td className="px-3 py-3 font-bold text-indigo-700 dark:text-indigo-300">{formatNumber(record.totalScore)}</td>
+                          <td className="px-3 py-3">{formatNumber(monthlyTarget)}</td>
+                          <td className="px-3 py-3">{formatNumber(netDays)}</td>
+                          <td className="px-3 py-3">{formatNumber(record.convertedProductivity ?? record.cdqaCount)}</td>
+                          <td className="min-w-40 px-3 py-3"><div className="mb-1 flex justify-between"><span>{record.productivityPercentage == null ? "N/A" : `${formatNumber(record.productivityPercentage)}%`}</span></div><ProgressBar percentage={record.productivityPercentage} /></td>
+                          <td className="px-3 py-3">{formatNumber(record.qualityPercentage ?? 0)}%</td>
+                          <td className="min-w-40 px-3 py-3"><div className="mb-1">{record.attendancePercentage == null ? "N/A" : `${formatNumber(record.attendancePercentage)}%`}</div><ProgressBar percentage={record.attendancePercentage} /></td>
+                          <td className="px-3 py-3">{formatNumber(record.presentDays)}</td>
+                          <td className="px-3 py-3">{formatNumber(record.absentDays)}</td>
+                          <td className="px-3 py-3">{canViewTeam && record.isFinalized ? <input className={`${selectClass} w-24 !px-2 !py-1`} type="number" min="0" step="0.01" value={managerPointDraft[record._id] ?? record.managerPoints ?? 0} onChange={(event) => setManagerPointDraft((current) => ({ ...current, [record._id]: event.target.value }))} /> : formatNumber(record.managerPoints)}</td>
+                          <td className="px-3 py-3"><span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${record.isFinalized ? "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300" : "bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300"}`}>{record.isFinalized ? "Archived" : "Live"}</span></td>
+                          <td className="px-3 py-3"><div className="flex items-center gap-2"><Link to={`/productivity/employee/${record.employeeId}?month=${month}&year=${year}`} className="whitespace-nowrap font-semibold text-indigo-600 hover:underline dark:text-indigo-300">Details</Link>{canViewTeam && record.isFinalized && <button type="button" onClick={() => saveManagerPoints(record)} disabled={scoreActionLoading} className="whitespace-nowrap rounded-md border border-indigo-200 px-2 py-1 font-semibold text-indigo-700 disabled:opacity-50 dark:border-indigo-500/30 dark:text-indigo-300">Save points</button>}</div></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             )}
-          </tbody>
-        </table>
+            <p className="text-xs text-slate-500 dark:text-slate-400">PL, UPL, and late counts are not tracked by the current attendance system. Approve month-end attendance before finalizing scores; attendance points use the existing approval rule.</p>
+          </>
+        ) : (
+          <section className={`${cardClass} overflow-x-auto !p-0`}>
+            <div className="border-b border-slate-100 p-4 dark:border-slate-800">
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">Monthly score history</h2>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">Finalized snapshots for {year}; later imports and target edits do not change archived values.</p>
+            </div>
+            <table className="min-w-[1250px] w-full text-left text-xs">
+              <thead className="bg-slate-100 text-[10px] uppercase tracking-wide text-slate-600 dark:bg-slate-800 dark:text-slate-300"><tr>{["Month", "Employee", "CDQA count", "Monthly target", "Daily target", "Net working days", "Productivity %", "Productivity points", "Quality points", "Quality %", "Attendance", "Manager", "Total score", "Incentive final points", "Monthly incentive", "Eligibility", "Calculated incentive"].map((heading) => <th key={heading} className="px-3 py-3">{heading}</th>)}</tr></thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {filteredScoreHistory.map((record) => (
+                  <tr key={record._id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                    <td className="px-3 py-3 font-medium">{new Date(Date.UTC(record.year, record.month - 1, 1)).toLocaleString("en", { month: "short", timeZone: "UTC" })} {record.year}</td>
+                    <td className="px-3 py-3">{record.employeeName}</td><td className="px-3 py-3">{formatNumber(record.cdqaCount)}</td><td className="px-3 py-3">{formatNumber(record.monthlyTarget)}</td><td className="px-3 py-3">{formatNumber(getScoreDailyTarget(record))}</td><td className="px-3 py-3">{formatNumber(getScoreNetDays(record))}</td><td className="px-3 py-3">{record.productivityPercentage == null ? "N/A" : `${formatNumber(record.productivityPercentage)}%`}</td><td className="px-3 py-3">{formatNumber(record.productivityPoints)}</td><td className="px-3 py-3">{formatNumber(record.qualityPoints)}</td><td className="px-3 py-3">{formatNumber(record.qualityPercentage ?? 0)}%</td><td className="px-3 py-3">{record.attendancePercentage == null ? "N/A" : `${formatNumber(record.attendancePercentage)}%`}</td><td className="px-3 py-3">{formatNumber(record.managerPoints)}</td><td className="px-3 py-3 font-bold">{formatNumber(record.totalScore)}</td><td className="px-3 py-3">{formatNumber(record.finalPoints)}</td><td className="px-3 py-3">{formatCurrency(record.monthlyIncentive)}</td><td className="px-3 py-3">{record.incentiveEligibilityStatus || "Not Eligible"}</td><td className="px-3 py-3 font-semibold">{formatCurrency(record.incentiveAmount)}</td>
+                  </tr>
+                ))}
+                {!filteredScoreHistory.length && <tr><td colSpan={17} className="px-4 py-8 text-center text-slate-500 dark:text-slate-400">No finalized scores for this year.</td></tr>}
+              </tbody>
+            </table>
+          </section>
+        )}
       </section>
 
     </main>

@@ -2,9 +2,11 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { can } from "../features/authSlice";
+import { useConfirm, useToast } from "../components/Feedbackprovider";
 import {
   getProductivityEmployees,
   getProductivityTargets,
+  deleteProductivityTarget,
   saveProductivityTarget,
   saveProductivityTargetForAll,
 } from "../services/productivityService";
@@ -25,14 +27,21 @@ const cardClass = "rounded-2xl border border-slate-200 bg-white p-5 shadow-sm da
 
 export default function ProductivityTargets() {
   const { user } = useSelector((state) => state.auth);
+  const confirm = useConfirm();
+  const toast = useToast();
   const canEdit = can(user, "productivity", "edit");
   const [searchParams] = useSearchParams();
   const initialDate = useMemo(defaults, []);
-  const [month, setMonth] = useState(initialDate.month);
-  const [year, setYear] = useState(initialDate.year);
+  const [month, setMonth] = useState(
+    Number(searchParams.get("month")) || initialDate.month,
+  );
+  const [year, setYear] = useState(
+    Number(searchParams.get("year")) || initialDate.year,
+  );
   const [employeeId, setEmployeeId] = useState(searchParams.get("employeeId") || "");
   const [applyToAll, setApplyToAll] = useState(false);
   const [employees, setEmployees] = useState([]);
+  const [employeesLoading, setEmployeesLoading] = useState(true);
   const [targets, setTargets] = useState([]);
   const [form, setForm] = useState({
     monthlyTarget: "",
@@ -42,12 +51,13 @@ export default function ProductivityTargets() {
   const [editingId, setEditingId] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState("");
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
 
   useEffect(() => {
     if (!canEdit) return undefined;
     let active = true;
+    setEmployeesLoading(true);
     getProductivityEmployees()
       .then((result) => {
         if (!active) return;
@@ -57,6 +67,9 @@ export default function ProductivityTargets() {
       })
       .catch((requestError) => {
         if (active) setError(requestError.response?.data?.message || requestError.message);
+      })
+      .finally(() => {
+        if (active) setEmployeesLoading(false);
       });
     return () => {
       active = false;
@@ -86,6 +99,16 @@ export default function ProductivityTargets() {
   }, [month, year, employeeId, applyToAll]);
 
   const selectedTarget = targets.find((target) => target.employeeId === employeeId);
+  const configuredEmployeeIds = new Set(
+    targets.map((target) => String(target.employeeId)),
+  );
+  const employeesWithoutTargets = employees.filter(
+    (employee) =>
+      (!employeeId ||
+        applyToAll ||
+        String(employee._id) === String(employeeId)) &&
+      !configuredEmployeeIds.has(String(employee._id)),
+  );
   const netDays = Number(form.workingDaysExceptPaidLeaves) - Number(form.companyHolidays || 0);
   const dailyTarget = netDays > 0 ? Number(form.monthlyTarget || 0) / netDays : 0;
 
@@ -116,7 +139,18 @@ export default function ProductivityTargets() {
       companyHolidays: String(target.companyHolidays),
     });
     setError("");
-    setNotice("");
+  };
+
+  const startNewTarget = (employee) => {
+    setApplyToAll(false);
+    setEmployeeId(String(employee._id));
+    setEditingId("");
+    setForm({
+      monthlyTarget: "",
+      workingDaysExceptPaidLeaves: "",
+      companyHolidays: "0",
+    });
+    setError("");
   };
 
   const submit = async (event) => {
@@ -124,7 +158,6 @@ export default function ProductivityTargets() {
     if (!canEdit || (!applyToAll && !employeeId)) return;
     setSaving(true);
     setError("");
-    setNotice("");
     try {
       const targetInput = {
           employeeId,
@@ -135,17 +168,24 @@ export default function ProductivityTargets() {
           companyHolidays: Number(form.companyHolidays),
         };
       if (applyToAll) {
-        const confirmed = window.confirm(
-          `Apply this target to all ${employees.length} users for ${month}/${year}? Existing targets will be updated and their previous values retained in history.`,
-        );
+          const confirmed = await confirm({
+            title: "Apply this target to all users?",
+            message: `Apply the target to all ${employees.length} users for ${month}/${year}? Existing targets will be updated and their previous values retained in history.`,
+            confirmLabel: "Apply to all",
+            variant: "primary",
+          });
         if (!confirmed) return;
         const result = await saveProductivityTargetForAll({
           ...targetInput,
           employeeId: undefined,
         });
-        setNotice(result.message);
+          toast.success(result.message);
         if (result.failures?.length) {
-          setError(result.failures.map((failure) => `${failure.employeeName}: ${failure.message}`).join("; "));
+            toast.warning(
+              result.failures
+                .map((failure) => `${failure.employeeName}: ${failure.message}`)
+                .join("; "),
+            );
         }
         const refreshed = await getProductivityTargets({ month, year });
         setTargets(refreshed);
@@ -160,12 +200,37 @@ export default function ProductivityTargets() {
           ...current.filter((target) => String(target._id) !== String(saved._id)),
         ]);
         setEditingId(saved._id);
-        setNotice("Monthly target saved.");
+        toast.success("Monthly target saved.");
       }
     } catch (requestError) {
-      setError(requestError.response?.data?.message || requestError.message);
+      toast.error(requestError.response?.data?.message || requestError.message);
     } finally {
       setSaving(false);
+    }
+  };
+
+  const removeTarget = async (target) => {
+    const targetId = String(target._id);
+    setDeletingId(targetId);
+    setError("");
+    try {
+      await deleteProductivityTarget(targetId);
+      setTargets((current) =>
+        current.filter((item) => String(item._id) !== targetId),
+      );
+      if (editingId === targetId) {
+        setEditingId("");
+        setForm({
+          monthlyTarget: "",
+          workingDaysExceptPaidLeaves: "",
+          companyHolidays: "0",
+        });
+      }
+      toast.success(`Monthly target removed for ${target.employeeName}.`);
+    } catch (requestError) {
+      toast.error(requestError.response?.data?.message || requestError.message);
+    } finally {
+      setDeletingId("");
     }
   };
 
@@ -217,7 +282,6 @@ export default function ProductivityTargets() {
       </section>
 
       {error && <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">{error}</div>}
-      {notice && <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700">{notice}</div>}
       <p className="text-xs text-slate-500 dark:text-slate-400">
         Net Days are calculated separately for each employee and selected month.
         After month-end, a manager can approve +1 point for 2 or fewer weekday
@@ -245,12 +309,56 @@ export default function ProductivityTargets() {
                 Applies to {employees.length} users for this month and year. Existing values are saved in target history.
               </p>
             )}
-            <button disabled={saving || (!applyToAll && !employeeId) || netDays <= 0} className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">
+            <button disabled={saving || Boolean(deletingId) || (!applyToAll && !employeeId) || netDays <= 0} className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">
               {saving ? "Saving..." : applyToAll ? "Apply to all users" : editingId || selectedTarget ? "Update target" : "Save target"}
             </button>
           </div>
         </form>
       )}
+
+      {canEdit &&
+        !loading &&
+        !employeesLoading &&
+        employeesWithoutTargets.length > 0 && (
+          <section className="rounded-2xl border border-amber-200 bg-amber-50 p-5 dark:border-amber-900/60 dark:bg-amber-950/20">
+            <h2 className="text-lg font-bold text-amber-900 dark:text-amber-200">
+              Employees without a monthly target
+            </h2>
+            <p className="mt-1 text-sm text-amber-800 dark:text-amber-300">
+              {employeesWithoutTargets.length} employee(s) have no target for{" "}
+              {new Date(Date.UTC(year, month - 1, 1)).toLocaleString("en", {
+                month: "long",
+                timeZone: "UTC",
+              })}{" "}
+              {year}.
+            </p>
+            <ul className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {employeesWithoutTargets.map((employee) => (
+                <li
+                  key={employee._id}
+                  className="flex items-center justify-between gap-3 rounded-lg border border-amber-200/80 bg-white px-3 py-2 dark:border-amber-900/50 dark:bg-slate-900"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                      {employee.name || employee.username || employee.email}
+                    </p>
+                    <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+                      {employee.employeeCode || "No employee code"}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    className="shrink-0 text-xs font-semibold text-indigo-600 hover:underline disabled:opacity-50 dark:text-indigo-300"
+                    onClick={() => startNewTarget(employee)}
+                    disabled={saving || Boolean(deletingId)}
+                  >
+                    Set target
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
 
       <section className={`${cardClass} overflow-x-auto p-0`}>
         <h2 className="px-5 pt-5 text-lg font-bold text-slate-900 dark:text-white">Targets for {month}/{year}</h2>
@@ -270,7 +378,28 @@ export default function ProductivityTargets() {
                   <td className="px-4 py-3">{target.netDays}</td>
                   <td className="px-4 py-3">{Number(target.dailyTarget).toFixed(2)}</td>
                   <td className="px-4 py-3">{new Date(target.updatedAt).toLocaleDateString()}</td>
-                  {canEdit && <td className="px-4 py-3"><button className="font-semibold text-indigo-600 hover:underline" onClick={() => startEdit(target)}>Edit | history {target.changeHistory?.length || 0}</button></td>}
+                  {canEdit && (
+                    <td className="px-4 py-3">
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          className="whitespace-nowrap font-semibold text-indigo-600 hover:underline"
+                          onClick={() => startEdit(target)}
+                          disabled={Boolean(deletingId)}
+                        >
+                          Edit | history {target.changeHistory?.length || 0}
+                        </button>
+                        <button
+                          type="button"
+                          className="whitespace-nowrap font-semibold text-red-600 hover:underline disabled:opacity-50"
+                          onClick={() => removeTarget(target)}
+                          disabled={saving || Boolean(deletingId)}
+                        >
+                          {deletingId === String(target._id) ? "Removing..." : "Remove"}
+                        </button>
+                      </div>
+                    </td>
+                  )}
                 </tr>
               ))}
               {!targets.length && <tr><td className="px-4 py-8 text-center text-slate-500" colSpan={canEdit ? 9 : 8}>No monthly target configured for this selection.</td></tr>}

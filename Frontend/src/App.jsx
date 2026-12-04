@@ -2,6 +2,8 @@ import { useEffect } from "react";
 import { Routes, Route, Navigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 
+import ApiLoader from "./components/ApiLoader";
+import PageErrorBoundary from "./components/PageErrorBoundary";
 import { can, fetchMe } from "./features/authSlice";
 import ProtectedRoute from "./components/ProtectedRoute";
 import Layout from "./components/layout/Layout";
@@ -50,14 +52,19 @@ export default function App() {
 
   if (!initialized) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
-        Checking your session...
-      </div>
+      <>
+        <ApiLoader />
+        <div className="flex min-h-screen items-center justify-center">
+          Checking your session...
+        </div>
+      </>
     );
   }
 
   return (
-    <Routes>
+    <>
+      <ApiLoader />
+      <Routes>
       {/* Login */}
       <Route
         path="/login"
@@ -89,7 +96,9 @@ export default function App() {
           path="/prospects/viewall"
           element={
             <ProtectedRoute resource="prospect">
-              <Prospects />
+              <PageErrorBoundary>
+                <Prospects />
+              </PageErrorBoundary>
             </ProtectedRoute>
           }
         />
@@ -228,6 +237,7 @@ export default function App() {
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
+      </Routes>
+    </>
   );
 }

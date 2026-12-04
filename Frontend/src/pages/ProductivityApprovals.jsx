@@ -63,8 +63,10 @@ export default function ProductivityApprovals() {
   const [loadingEmployees, setLoadingEmployees] = useState(true);
   const [loadingReport, setLoadingReport] = useState(false);
   const [approving, setApproving] = useState(false);
+  const [managerPoints, setManagerPoints] = useState("0");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [detailTab, setDetailTab] = useState("daily");
 
   useEffect(() => {
     if (!canReview) {
@@ -105,7 +107,12 @@ export default function ProductivityApprovals() {
     setError("");
     getProductivityOverview({ month, year, employeeId, includeEdits: true })
       .then((result) => {
-        if (active) setReport(result);
+        if (active) {
+          setReport(result);
+          const selected =
+            result.selectedEmployee || result.employeeReports?.[0];
+          setManagerPoints(String(selected?.managerPoints ?? 0));
+        }
       })
       .catch((requestError) => {
         if (active) {
@@ -121,6 +128,14 @@ export default function ProductivityApprovals() {
   }, [canReview, employeeId, month, year]);
 
   const employeeReport = report?.selectedEmployee || report?.employeeReports?.[0];
+  const monthlyTarget =
+    employeeReport?.monthlyTarget == null
+      ? null
+      : Number(employeeReport.monthlyTarget);
+  const targetAchieved =
+    monthlyTarget != null && monthlyTarget > 0
+      ? Number(employeeReport.convertedProductivity || 0) >= monthlyTarget
+      : null;
   const monthIsComplete =
     year < currentYearNumber ||
     (year === currentYearNumber && month < currentMonthNumber);
@@ -136,15 +151,26 @@ export default function ProductivityApprovals() {
 
   const approve = async () => {
     if (!employeeReport || !monthIsComplete || approving) return;
+    const points = Number(managerPoints);
+    if (!managerPoints.trim() || !Number.isFinite(points) || points < 0) {
+      setError("Manager points must be a non-negative number.");
+      return;
+    }
     setApproving(true);
     setError("");
     setNotice("");
     try {
-      await approveProductivityMonth({ employeeId, month, year });
+      await approveProductivityMonth({
+        employeeId,
+        month,
+        year,
+        managerPoints: points,
+      });
+      const attendanceNotice = employeeReport.attendancePointEligible
+        ? "One attendance point was added."
+        : "No attendance point was added because absences exceeded two weekdays.";
       setNotice(
-        employeeReport.attendancePointEligible
-          ? "Month approved. One attendance point was added to monthly productivity."
-          : "Month approved. No attendance point was added because absences exceeded two weekdays.",
+        `Month approved. ${attendanceNotice} ${formatNumber(points)} manager point(s) saved.`,
       );
       const refreshed = await getProductivityOverview({
         month,
@@ -153,6 +179,12 @@ export default function ProductivityApprovals() {
         includeEdits: true,
       });
       setReport(refreshed);
+      setManagerPoints(
+        String(
+          (refreshed.selectedEmployee || refreshed.employeeReports?.[0])
+            ?.managerPoints ?? points,
+        ),
+      );
     } catch (requestError) {
       setError(requestError.response?.data?.message || requestError.message);
     } finally {
@@ -171,19 +203,17 @@ export default function ProductivityApprovals() {
   }
 
   return (
-    <main className="space-y-6 p-4 sm:p-6">
+    <main className="space-y-4 p-3 sm:p-4">
       <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <p className="text-xs font-bold uppercase tracking-[0.16em] text-indigo-600">
             Productivity
           </p>
-          <h1 className="mt-1 text-2xl font-bold text-slate-900 dark:text-white">
+          <h1 className="mt-1 text-xl font-bold text-slate-900 dark:text-white">
             Month-end productivity approval
           </h1>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Review daily uploads and conversion totals. Managers see employees
-            assigned to them; admins can review all employees. Approval adds one
-            point only when weekday absences are two or fewer.
+          <p className="mt-1 max-w-3xl text-xs text-slate-500 dark:text-slate-400">
+            Review monthly uploads, conversions, attendance and manager points. Approval adds an attendance point only when weekday absences are two or fewer.
           </p>
         </div>
         <Link
@@ -194,7 +224,7 @@ export default function ProductivityApprovals() {
         </Link>
       </header>
 
-      <section className="flex flex-wrap items-end gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+      <section className="sticky top-0 z-20 flex flex-wrap items-end gap-2 rounded-xl border border-slate-200 bg-white/95 p-3 shadow-sm backdrop-blur dark:border-slate-700 dark:bg-slate-900/95">
         <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
           Month
           <select
@@ -264,7 +294,7 @@ export default function ProductivityApprovals() {
         </p>
       ) : employeeReport ? (
         <>
-          <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+          <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white p-3 shadow-sm dark:border-slate-700 dark:bg-slate-900">
             <div>
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">
                 {employeeReport.employeeName} — {monthLabel}
@@ -279,46 +309,81 @@ export default function ProductivityApprovals() {
               </p>
             </div>
             {monthIsComplete && employeeReport.approvalStatus !== "Approved" ? (
-              <button
-                type="button"
-                onClick={approve}
-                disabled={approving}
-                className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
-              >
-                {approving
-                  ? "Approving..."
-                  : employeeReport.attendancePointEligible
-                    ? "Approve month (+1 point)"
-                    : "Approve month (0 points)"}
-              </button>
+              <div className="flex flex-wrap items-end gap-3">
+                <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Manual manager points
+                  <input
+                    className={inputClass}
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={managerPoints}
+                    onChange={(event) => setManagerPoints(event.target.value)}
+                    disabled={approving}
+                  />
+                  <span className="font-normal">
+                    Added separately from the attendance point.
+                  </span>
+                </label>
+                <button
+                  type="button"
+                  onClick={approve}
+                  disabled={approving}
+                  className="rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-emerald-700 disabled:opacity-60"
+                >
+                  {approving
+                    ? "Approving..."
+                    : employeeReport.attendancePointEligible
+                      ? "Approve month (+1 attendance point)"
+                      : "Approve month (0 attendance points)"}
+                </button>
+              </div>
             ) : (
               <p className="text-sm font-semibold text-slate-500">
                 {employeeReport.approvalStatus === "Approved"
-                  ? `Approved · ${employeeReport.attendanceBonus} point(s)`
+                  ? `Approved · ${employeeReport.attendanceBonus} attendance point(s) · ${formatNumber(employeeReport.managerPoints ?? 0)} manager point(s)`
                   : "Approval is available after the month ends."}
               </p>
             )}
           </section>
 
-          <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <section className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
             {[
               ["Net Days", formatNumber(employeeReport.netDays)],
+              ["Monthly target", formatNumber(monthlyTarget)],
+              [
+                "Target status",
+                targetAchieved == null ? (
+                  "No target"
+                ) : (
+                  <span
+                    className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold ${
+                      targetAchieved
+                        ? "bg-green-100 text-green-700 dark:bg-green-500/15 dark:text-green-300"
+                        : "bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
+                    }`}
+                  >
+                    {targetAchieved ? "Achieved" : "Not achieved"}
+                  </span>
+                ),
+              ],
               ["CDQA uploads / converted", `${employeeReport.cdqa} / ${formatNumber(employeeReport.cdqaConverted)}`],
               ["CD uploads / converted", `${employeeReport.cd} / ${formatNumber(employeeReport.cdConverted)}`],
               ["ABM uploads / converted", `${employeeReport.abm} / ${formatNumber(employeeReport.abmConverted)}`],
               ["Converted productivity", formatNumber(employeeReport.convertedProductivity)],
               ["Weekday absences", employeeReport.attendanceAbsenceDays],
               ["Attendance point", employeeReport.attendanceBonus],
+              ["Manager points", formatNumber(employeeReport.managerPoints ?? 0)],
               ["Total productivity", formatNumber(employeeReport.actual)],
             ].map(([label, value]) => (
               <article
                 key={label}
-                className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900"
+                className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm dark:border-slate-700 dark:bg-slate-900"
               >
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
                   {label}
                 </p>
-                <p className="mt-2 text-lg font-bold text-slate-900 dark:text-white">
+                <p className="mt-1 text-base font-bold text-slate-900 dark:text-white">
                   {value}
                 </p>
               </article>
@@ -331,51 +396,176 @@ export default function ProductivityApprovals() {
             </p>
           )}
 
-          <section className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
-            <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-700">
-              <h2 className="font-semibold text-slate-900 dark:text-white">
-                Daily upload and conversion details
-              </h2>
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">Monthly details</h2>
+              <div className="inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1 dark:border-slate-700 dark:bg-slate-800">
+                <button type="button" onClick={() => setDetailTab("daily")} className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${detailTab === "daily" ? "bg-white text-indigo-700 shadow-sm dark:bg-slate-700 dark:text-indigo-300" : "text-slate-500 dark:text-slate-400"}`}>
+                  Daily productivity ({employeeReport.dailyRows.length})
+                </button>
+                <button type="button" onClick={() => setDetailTab("edits")} className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${detailTab === "edits" ? "bg-white text-indigo-700 shadow-sm dark:bg-slate-700 dark:text-indigo-300" : "text-slate-500 dark:text-slate-400"}`}>
+                  Record updates ({report?.recordEdits?.length || 0})
+                </button>
+              </div>
             </div>
-            <table className="min-w-full text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-800">
-                <tr>
-                  {[
-                    "Shift date",
-                    "Attendance",
-                    "CDQA uploads",
-                    "CDQA converted",
-                    "CD uploads",
-                    "CD converted",
-                    "ABM uploads",
-                    "ABM converted",
-                    "Converted total",
-                  ].map((heading) => (
-                    <th key={heading} className="whitespace-nowrap px-4 py-3">
-                      {heading}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {employeeReport.dailyRows.map((row) => (
-                  <tr key={row.date} className="text-slate-700 dark:text-slate-200">
-                    <td className="whitespace-nowrap px-4 py-3">{formatDate(row.date)}</td>
-                    <td className="px-4 py-3">{row.attendanceStatus}</td>
-                    <td className="px-4 py-3">{row.cdqa}</td>
-                    <td className="px-4 py-3">{formatNumber(row.cdqaConverted)}</td>
-                    <td className="px-4 py-3">{row.cd}</td>
-                    <td className="px-4 py-3">{formatNumber(row.cdConverted)}</td>
-                    <td className="px-4 py-3">{row.abm}</td>
-                    <td className="px-4 py-3">{formatNumber(row.abmConverted)}</td>
-                    <td className="px-4 py-3 font-semibold">{formatNumber(row.actual)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </section>
+            {detailTab === "daily" ? (
+         
+<section className="max-h-[min(62vh,560px)] overflow-auto rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
+  <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-700">
+    <h2 className="font-semibold text-slate-900 dark:text-white">
+      Daily upload and conversion details
+    </h2>
+  </div>
 
-          <section className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
+  <table className="min-w-full text-left text-sm">
+    <thead className="sticky top-0 z-10 bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-800">
+      <tr>
+        {[
+          "Shift date",
+          "Attendance",
+          "CDQA uploads",
+          "CDQA converted",
+          "CD uploads",
+          "CD converted",
+          "ABM uploads",
+          "ABM converted",
+          "Converted total",
+          "Daily target status",
+        ].map((heading) => (
+          <th key={heading} className="whitespace-nowrap px-4 py-3">
+            {heading}
+          </th>
+        ))}
+      </tr>
+    </thead>
+
+    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+  {(() => {
+    const rows = employeeReport.dailyRows;
+    const result = [];
+    let i = 0;
+
+    while (i < rows.length) {
+      const row = rows[i];
+
+      const isWeekendOff =
+        row.attendanceStatus === "Off" &&
+        [0, 6].includes(
+          new Date(`${row.date}T00:00:00.000Z`).getUTCDay()
+        );
+
+      // Combine consecutive Saturday and Sunday Off records.
+      if (
+        isWeekendOff &&
+        i + 1 < rows.length &&
+        rows[i + 1].attendanceStatus === "Off" &&
+        [0, 6].includes(
+          new Date(`${rows[i + 1].date}T00:00:00.000Z`).getUTCDay()
+        )
+      ) {
+        const nextRow = rows[i + 1];
+
+        result.push(
+          <tr
+            key={`weekend-${row.date}`}
+            className="bg-orange-100 font-medium text-orange-800 dark:bg-orange-500/15 dark:text-orange-300"
+          >
+            <td className="whitespace-nowrap px-4 py-3">
+              {formatDate(row.date)} - {formatDate(nextRow.date)}
+            </td>
+            <td className="px-4 py-3">
+              <span className="rounded-full bg-orange-200 px-3 py-1 text-xs font-semibold text-orange-800 dark:bg-orange-500/20 dark:text-orange-300">
+                Off
+              </span>
+            </td>
+            <td className="px-4 py-3">0</td>
+            <td className="px-4 py-3">0</td>
+            <td className="px-4 py-3">0</td>
+            <td className="px-4 py-3">0</td>
+            <td className="px-4 py-3">0</td>
+            <td className="px-4 py-3">0</td>
+            <td className="px-4 py-3 font-bold">0</td>
+            <td className="px-4 py-3">
+              <span className="rounded-full bg-orange-200 px-3 py-1 text-xs font-semibold text-orange-800 dark:bg-orange-500/20 dark:text-orange-300">
+                Upcoming
+              </span>
+            </td>
+          </tr>
+        );
+
+        i += 2;
+        continue;
+      }
+
+      // Normal daily row.
+      const targetStatus =
+        row.status === "Missed" ? "Not achieved" : row.status;
+
+      const targetStatusClass =
+        row.status === "Achieved"
+          ? "bg-green-100 text-green-700 dark:bg-green-500/15 dark:text-green-300"
+          : row.status === "Missed"
+            ? "bg-amber-100 text-amber-700 dark:bg-amber-500/15 dark:text-amber-300"
+            : row.status === "In progress"
+              ? "bg-blue-100 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300"
+              : "bg-slate-100 text-slate-700 dark:bg-slate-700 dark:text-slate-300";
+
+      result.push(
+        <tr
+          key={row.date}
+          className="text-slate-700 dark:text-slate-200"
+        >
+          <td className="whitespace-nowrap px-4 py-3 font-medium">
+            {formatDate(row.date)}
+          </td>
+
+          <td className="px-4 py-3">
+            {row.attendanceStatus}
+          </td>
+
+          <td className="px-4 py-3">{row.cdqa}</td>
+
+          <td className="px-4 py-3">
+            {formatNumber(row.cdqaConverted)}
+          </td>
+
+          <td className="px-4 py-3">{row.cd}</td>
+
+          <td className="px-4 py-3">
+            {formatNumber(row.cdConverted)}
+          </td>
+
+          <td className="px-4 py-3">{row.abm}</td>
+
+          <td className="px-4 py-3">
+            {formatNumber(row.abmConverted)}
+          </td>
+
+          <td className="px-4 py-3 font-semibold">
+            {formatNumber(row.actual)}
+          </td>
+
+          <td className="px-4 py-3">
+            <span
+              className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold ${targetStatusClass}`}
+            >
+              {targetStatus}
+            </span>
+          </td>
+        </tr>
+      );
+
+      i++;
+    }
+
+    return result;
+  })()}
+</tbody>
+  </table>
+</section>
+
+            ) : (
+<section className="max-h-[min(62vh,560px)] overflow-auto rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
             <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-700">
               <h2 className="font-semibold text-slate-900 dark:text-white">
                 Record updates this month
@@ -386,7 +576,7 @@ export default function ProductivityApprovals() {
             </div>
             {report?.recordEdits?.length ? (
               <table className="min-w-full text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-800">
+                <thead className="sticky top-0 z-10 bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-800">
                   <tr>
                     {["Type", "Record", "Changed fields", "Updated by", "Updated at"].map(
                       (heading) => (
@@ -422,6 +612,8 @@ export default function ProductivityApprovals() {
               <p className="px-4 py-6 text-sm text-slate-500 dark:text-slate-400">
                 No records were updated during this month.
               </p>
+            )}
+          </section>
             )}
           </section>
         </>

@@ -297,11 +297,17 @@ export const updateLinkedinProfilesApi = (resource, records) =>
 // Poll the job status.
 export const getLinkedinUpdateStatusApi = (jobId) =>
   api
-    .get(`/private/update-linkedin/${encodeURIComponent(jobId)}`)
+    .get(`/private/update-linkedin/${encodeURIComponent(jobId)}`, {
+      skipGlobalLoader: true,
+    })
     .then((r) => r.data);
 
 export const getLinkedinAutoUpdateStatusApi = () =>
-  api.get("/private/prospect/linkedin-auto-update/status").then((r) => r.data);
+  api
+    .get("/private/prospect/linkedin-auto-update/status", {
+      skipGlobalLoader: true,
+    })
+    .then((r) => r.data);
 
 export const getLinkedinLogsApi = (params) =>
   api.get("/private/prospect/linkedin-logs", { params }).then((r) => r.data);

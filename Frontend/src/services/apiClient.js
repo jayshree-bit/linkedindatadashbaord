@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { beginApiRequest, endApiRequest } from './apiLoading';
 
 // Production: VITE_API_URL=/api (Netlify proxies it to Render, cookie stays first-party)
 // Local dev: falls back to the local backend
@@ -10,10 +11,28 @@ const apiClient = axios.create({
   withCredentials: true,
 });
 
+apiClient.interceptors.request.use((config) => {
+  if (!config.skipGlobalLoader) {
+    config.apiLoaderTracked = true;
+    beginApiRequest();
+  }
+  return config;
+});
 
 apiClient.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    if (response.config.apiLoaderTracked) {
+      response.config.apiLoaderTracked = false;
+      endApiRequest();
+    }
+    return response;
+  },
   (error) => {
+    if (error.config?.apiLoaderTracked) {
+      error.config.apiLoaderTracked = false;
+      endApiRequest();
+    }
+
     const url = error.config?.url || '';
 
     if (

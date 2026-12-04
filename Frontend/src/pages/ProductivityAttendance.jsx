@@ -5,7 +5,21 @@ import { can } from "../features/authSlice";
 import {
   exportProductivityAttendance,
   getProductivityOverview,
+  uploadProductivityAttendance,
 } from "../services/productivityService";
+
+import {
+  CalendarDays,
+  Info,
+  AlertCircle,
+  CheckCircle2,
+  ChevronDown,
+  FileSpreadsheet,
+  Upload,
+  Loader2,
+} from "lucide-react";
+
+/* ---------- constants & helpers ---------- */
 
 const currentDateParts = new Intl.DateTimeFormat("en", {
   timeZone: "Asia/Kolkata",
@@ -18,8 +32,12 @@ const currentYear = Number(
 const currentMonth = Number(
   currentDateParts.find((part) => part.type === "month")?.value,
 );
+
 const inputClass =
-  "rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-white";
+  "h-9 rounded-lg border border-slate-200 bg-white px-2.5 text-sm dark:border-slate-700 dark:bg-slate-800 dark:text-white";
+const cardClass =
+  "rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900";
+
 const formatNumber = (value) =>
   value == null ? "N/A" : Number(value).toLocaleString();
 const formatDate = (date) =>
@@ -30,23 +48,246 @@ const formatDate = (date) =>
     day: "numeric",
     timeZone: "UTC",
   });
+
 const statusClass = {
   Present: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300",
   Absent: "bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300",
   Off: "bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300",
+  "Week Off": "bg-slate-100 text-slate-600 dark:bg-slate-700 dark:text-slate-300",
+  Leave: "bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-300",
+  Holiday: "bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-300",
+  "Half Day": "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300",
+  "Not Recorded": "bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300",
   Upcoming: "bg-amber-100 text-amber-800 dark:bg-amber-900/40 dark:text-amber-300",
 };
+
+const markers = {
+  Present: "✓",
+  "Half Day": "½",
+  Absent: "×",
+  Off: "○",
+  "Week Off": "W",
+  Leave: "L",
+  Holiday: "H",
+  "Not Recorded": "—",
+  Upcoming: "–",
+};
+
+const markerColor = (status) =>
+  ["Present", "Half Day"].includes(status)
+    ? "text-emerald-600"
+    : status === "Absent"
+      ? "text-red-600"
+      : status === "Upcoming"
+        ? "text-amber-600"
+        : "text-slate-400";
 
 const countStatuses = (employees) =>
   employees.reduce(
     (totals, employee) => {
       employee.dailyRows?.forEach((row) => {
-        if (row.attendanceStatus in totals) totals[row.attendanceStatus] += 1;
+        const status = row.attendanceStatus;
+        if (status === "Half Day") {
+          totals.Present += 0.5;
+          totals.Absent += 0.5;
+          totals["Half Day"] += 1;
+        } else if (status in totals) {
+          totals[status] += 1;
+        }
+        if (["Week Off", "Leave", "Holiday"].includes(status)) {
+          totals.Off += 1;
+        }
       });
       return totals;
     },
-    { Present: 0, Absent: 0, Off: 0, Upcoming: 0 },
+    {
+      Present: 0,
+      Absent: 0,
+      Off: 0,
+      Upcoming: 0,
+      "Week Off": 0,
+      Leave: 0,
+      Holiday: 0,
+      "Half Day": 0,
+      "Not Recorded": 0,
+    },
   );
+
+/* ---------- small shared components ---------- */
+
+function Legend() {
+  return (
+    <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-slate-200 px-4 py-2 text-xs dark:border-slate-700">
+      <span className="text-emerald-600">✓ Present</span>
+      <span className="text-red-600">× Absent</span>
+      <span className="text-amber-600">½ Half day</span>
+      <span className="text-slate-500">W Week off · L Leave · H Holiday</span>
+      <span className="text-slate-500">— Not recorded</span>
+      <span className="text-amber-600">– Upcoming</span>
+    </div>
+  );
+}
+
+function StatChip({ label, value, tone = "slate" }) {
+  const tones = {
+    slate: "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-200",
+    green: "bg-emerald-100 text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300",
+    red: "bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300",
+  };
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${tones[tone]}`}
+    >
+      <span className="font-medium opacity-80">{label}</span>
+      {value}
+    </span>
+  );
+}
+
+/* One compact matrix used for both team view and "my attendance" view.
+   Single sticky header row + scrolls inside its own box (no page growth). */
+function AttendanceMatrix({
+  employees,
+  year,
+  month,
+  onSelect,
+  title,
+  subtitle,
+  emptyText,
+  maxHeight = "max-h-[60vh]",
+}) {
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const monthLabel = new Date(Date.UTC(year, month - 1, 1)).toLocaleString("en", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
+  return (
+    <section className={`${cardClass} overflow-hidden`}>
+      <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-slate-200 px-4 py-2.5 dark:border-slate-700">
+        <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+          {title} · {monthLabel}
+        </h2>
+        {subtitle && (
+          <p className="text-xs text-slate-500 dark:text-slate-400">{subtitle}</p>
+        )}
+      </div>
+
+      <div className={`${maxHeight} overflow-auto`}>
+        <table className="min-w-max border-separate border-spacing-0 text-center text-xs">
+          <thead className="text-slate-600 dark:text-slate-300">
+            <tr>
+              <th className="sticky left-0 top-0 z-30 min-w-48 border-b border-r border-slate-200 bg-slate-50 px-3 py-2 text-left dark:border-slate-700 dark:bg-slate-800">
+                Employee
+              </th>
+              {Array.from({ length: daysInMonth }, (_, index) => {
+                const date = new Date(Date.UTC(year, month - 1, index + 1));
+                const weekend = [0, 6].includes(date.getUTCDay());
+                return (
+                  <th
+                    key={index + 1}
+                    className={`sticky top-0 z-20 min-w-8 border-b border-slate-200 px-1 py-1.5 dark:border-slate-700 ${
+                      weekend
+                        ? "bg-slate-100 dark:bg-slate-700"
+                        : "bg-slate-50 dark:bg-slate-800"
+                    }`}
+                  >
+                    <span className="block font-semibold">{index + 1}</span>
+                    <span className="text-[9px] font-normal">
+                      {date.toLocaleDateString("en", {
+                        weekday: "narrow",
+                        timeZone: "UTC",
+                      })}
+                    </span>
+                  </th>
+                );
+              })}
+              <th className="sticky top-0 z-20 min-w-20 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-2 py-2 dark:border-slate-700 dark:bg-slate-800">
+                Present / Net
+              </th>
+              <th className="sticky top-0 z-20 min-w-12 border-b border-slate-200 bg-slate-50 px-2 py-2 dark:border-slate-700 dark:bg-slate-800">
+                Point
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {employees.map((employee) => {
+              const presentDays = countStatuses([employee]).Present;
+              return (
+                <tr key={employee.employeeId}>
+                  <th className="sticky left-0 z-10 border-b border-r border-slate-100 bg-white px-3 py-1.5 text-left dark:border-slate-800 dark:bg-slate-900">
+                    {onSelect ? (
+                      <button
+                        type="button"
+                        className="text-left hover:text-indigo-600"
+                        onClick={() => onSelect(employee.employeeId)}
+                      >
+                        <span className="block text-[13px] font-semibold leading-4 text-slate-900 dark:text-white">
+                          {employee.employeeName}
+                        </span>
+                        <span className="block text-[10px] font-normal text-slate-500">
+                          {employee.department || "No department"} ·{" "}
+                          {employee.designation || "No designation"}
+                        </span>
+                      </button>
+                    ) : (
+                      <>
+                        <span className="block text-[13px] font-semibold leading-4 text-slate-900 dark:text-white">
+                          {employee.employeeName}
+                        </span>
+                        <span className="block text-[10px] font-normal text-slate-500">
+                          {employee.department || "No department"} ·{" "}
+                          {employee.designation || "No designation"}
+                        </span>
+                      </>
+                    )}
+                  </th>
+                  {employee.dailyRows.map((row) => {
+                    const weekday = new Date(`${row.date}T00:00:00.000Z`).getUTCDay();
+                    return (
+                      <td
+                        key={row.date}
+                        title={`${formatDate(row.date)}: ${row.attendanceStatus}`}
+                        aria-label={`${employee.employeeName}, ${formatDate(row.date)}: ${row.attendanceStatus}`}
+                        className={`border-b border-slate-100 px-1 py-1.5 font-bold dark:border-slate-800 ${
+                          weekday === 0 || weekday === 6
+                            ? "bg-slate-50 dark:bg-slate-800/60"
+                            : ""
+                        } ${markerColor(row.attendanceStatus)}`}
+                      >
+                        {markers[row.attendanceStatus]}
+                      </td>
+                    );
+                  })}
+                  <td className="whitespace-nowrap border-b border-slate-100 px-2 py-1.5 font-semibold text-slate-700 dark:border-slate-800 dark:text-slate-200">
+                    {presentDays} / {formatNumber(employee.netDays)}
+                  </td>
+                  <td className="border-b border-slate-100 px-2 py-1.5 font-semibold text-slate-700 dark:border-slate-800 dark:text-slate-200">
+                    {employee.attendanceBonus}
+                  </td>
+                </tr>
+              );
+            })}
+            {!employees.length && (
+              <tr>
+                <td
+                  colSpan={daysInMonth + 3}
+                  className="px-4 py-8 text-center text-slate-500"
+                >
+                  {emptyText}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <Legend />
+    </section>
+  );
+}
+
+/* ---------- page ---------- */
 
 export default function ProductivityAttendance() {
   const { user } = useSelector((state) => state.auth);
@@ -54,6 +295,7 @@ export default function ProductivityAttendance() {
   const canViewTeam =
     ["Admin", "Manager"].includes(user?.role?.name) &&
     can(user, "productivity", "team");
+
   const [month, setMonth] = useState(
     Number(searchParams.get("month")) || currentMonth,
   );
@@ -70,7 +312,19 @@ export default function ProductivityAttendance() {
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [attendanceFile, setAttendanceFile] = useState(null);
+  const [uploadingAttendance, setUploadingAttendance] = useState(false);
+  const [attendanceUploadNotice, setAttendanceUploadNotice] = useState("");
+  const [attendanceRefreshKey, setAttendanceRefreshKey] = useState(0);
   const [error, setError] = useState("");
+
+  // new UI state (keeps the page short)
+  const [showInfo, setShowInfo] = useState(false);
+  const [uploadOpen, setUploadOpen] = useState(false);
+  const [detailView, setDetailView] = useState("calendar");
+
+  const selectedMonthIsComplete =
+    year * 12 + month < currentYear * 12 + currentMonth;
 
   useEffect(() => {
     let active = true;
@@ -91,27 +345,30 @@ export default function ProductivityAttendance() {
     return () => {
       active = false;
     };
-  }, [month, year]);
+  }, [attendanceRefreshKey, month, year]);
 
   const employees = report?.employeeReports || [];
   const selectedEmployee =
     employees.find((employee) => employee.employeeId === employeeId) ||
     (!canViewTeam ? employees[0] : null);
   const showTeamCalendar = canViewTeam && !selectedEmployee;
+
   const departments = useMemo(
-    () => [...new Set(employees.map((employee) => employee.department).filter(Boolean))].sort(),
+    () => [...new Set(employees.map((e) => e.department).filter(Boolean))].sort(),
     [employees],
   );
   const designations = useMemo(
-    () => [...new Set(employees.map((employee) => employee.designation).filter(Boolean))].sort(),
+    () => [...new Set(employees.map((e) => e.designation).filter(Boolean))].sort(),
     [employees],
   );
   const teamEmployees = useMemo(() => {
     const search = employeeSearch.trim().toLowerCase();
     return employees.filter((employee) => {
-      const matchesSearch = !search ||
-        [employee.employeeName, employee.employeeCode]
-          .some((value) => String(value || "").toLowerCase().includes(search));
+      const matchesSearch =
+        !search ||
+        [employee.employeeName, employee.employeeCode].some((value) =>
+          String(value || "").toLowerCase().includes(search),
+        );
       const matchesDepartment =
         !departmentFilter || employee.department === departmentFilter;
       const matchesDesignation =
@@ -119,15 +376,19 @@ export default function ProductivityAttendance() {
       const matchesAttendance =
         !attendanceFilter ||
         employee.dailyRows.some((row) => row.attendanceStatus === attendanceFilter);
-      return matchesSearch && matchesDepartment && matchesDesignation && matchesAttendance;
+      return (
+        matchesSearch && matchesDepartment && matchesDesignation && matchesAttendance
+      );
     });
   }, [attendanceFilter, departmentFilter, designationFilter, employeeSearch, employees]);
+
   const visibleEmployees = showTeamCalendar
     ? teamEmployees
     : selectedEmployee
       ? [selectedEmployee]
       : employees;
   const statusTotals = useMemo(() => countStatuses(visibleEmployees), [visibleEmployees]);
+
   const calendarCells = useMemo(() => {
     const firstDay = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
     const mondayFirstOffset = (firstDay + 6) % 7;
@@ -159,30 +420,87 @@ export default function ProductivityAttendance() {
     }
   };
 
+  const uploadAttendance = async () => {
+    if (
+      !canViewTeam ||
+      !attendanceFile ||
+      !selectedMonthIsComplete ||
+      uploadingAttendance
+    ) {
+      return;
+    }
+    const monthName = new Date(Date.UTC(year, month - 1, 1)).toLocaleString("en", {
+      month: "long",
+      year: "numeric",
+      timeZone: "UTC",
+    });
+    if (
+      !window.confirm(
+        `Replace imported attendance for ${monthName} for employees in your assigned scope?`,
+      )
+    ) {
+      return;
+    }
+
+    setUploadingAttendance(true);
+    setError("");
+    setAttendanceUploadNotice("");
+    try {
+      const result = await uploadProductivityAttendance(attendanceFile, {
+        month,
+        year,
+      });
+      setAttendanceUploadNotice(
+        `Attendance uploaded for ${result.employeeCount} employee(s). Existing approvals and finalized score attendance totals were refreshed.` +
+          (result.ignoredEmployeeCount
+            ? ` ${result.ignoredEmployeeCount} row(s) outside your assigned scope were ignored.`
+            : ""),
+      );
+      setAttendanceFile(null);
+      setAttendanceRefreshKey((current) => current + 1);
+    } catch (requestError) {
+      setError(requestError.response?.data?.message || requestError.message);
+    } finally {
+      setUploadingAttendance(false);
+    }
+  };
+
+  const monthLabelLong = new Date(Date.UTC(year, month - 1, 1)).toLocaleString("en", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+
   return (
-    <main className="space-y-6 p-4 sm:p-6">
-      <header className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
-        <div>
-          <p className="text-xs font-bold uppercase tracking-[0.16em] text-indigo-600">
-            Productivity
-          </p>
-          <h1 className="mt-1 text-2xl font-bold text-slate-900 dark:text-white">
-            Attendance
-          </h1>
-          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Weekdays with CDQA, CD, or ABM uploads are Present; weekdays without
-            uploads are Absent. Saturdays and Sundays are Off. After month-end,
-            a manager can approve +1 productivity point when absences are 2 or fewer.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-end gap-3">
-          <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
-            Month
+    <main className="space-y-3 p-3 sm:p-5">
+      {/* ================= HEADER (one row) ================= */}
+      <header className={`${cardClass} p-3 sm:p-4`}>
+        <div className="flex flex-col justify-between gap-3 lg:flex-row lg:items-center">
+          <div>
+            <h1 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
+              Attendance
+            </h1>
+            <button
+              type="button"
+              onClick={() => setShowInfo((value) => !value)}
+              className="mt-0.5 inline-flex items-center gap-1 text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+              aria-expanded={showInfo}
+            >
+              <Info size={13} />
+              How attendance is calculated
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
             <select
               aria-label="Attendance month"
-              className={inputClass}
+              className={`${inputClass} min-w-[130px]`}
               value={month}
-              onChange={(event) => setMonth(Number(event.target.value))}
+              onChange={(event) => {
+                setMonth(Number(event.target.value));
+                setAttendanceFile(null);
+                setAttendanceUploadNotice("");
+              }}
             >
               {Array.from({ length: 12 }, (_, index) => (
                 <option key={index + 1} value={index + 1}>
@@ -193,501 +511,379 @@ export default function ProductivityAttendance() {
                 </option>
               ))}
             </select>
-          </label>
-          <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
-            Year
+
             <input
               aria-label="Attendance year"
-              className={inputClass}
+              className={`${inputClass} w-24`}
               type="number"
               min="2000"
               max="2100"
               value={year}
-              onChange={(event) => setYear(Number(event.target.value))}
+              onChange={(event) => {
+                setYear(Number(event.target.value));
+                setAttendanceFile(null);
+                setAttendanceUploadNotice("");
+              }}
             />
-          </label>
-          {canViewTeam && selectedEmployee && (
+
+            {canViewTeam && selectedEmployee && (
+              <button
+                type="button"
+                className="h-9 rounded-lg border border-indigo-200 px-3 text-sm font-semibold text-indigo-600 transition hover:bg-indigo-50 dark:border-indigo-500/30 dark:hover:bg-indigo-500/10"
+                onClick={() => setEmployeeId("")}
+              >
+                Team Calendar
+              </button>
+            )}
+
             <button
               type="button"
-              className="pb-2 text-sm font-semibold text-indigo-600 hover:underline"
-              onClick={() => setEmployeeId("")}
+              className="flex h-9 items-center justify-center rounded-lg bg-indigo-600 px-3 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
+              onClick={download}
+              disabled={exporting || loading}
             >
-              Team calendar
+              {exporting ? "Exporting..." : "Export"}
             </button>
-          )}
-          <button
-            type="button"
-            className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
-            onClick={download}
-            disabled={exporting || loading}
-          >
-            {exporting ? "Exporting..." : "Export attendance"}
-          </button>
-          <Link
-            className="pb-2 text-sm font-semibold text-indigo-600 hover:underline"
-            to="/productivity/dashboard"
-          >
-            Dashboard
-          </Link>
+
+            <Link
+              className="flex h-9 items-center justify-center rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+              to="/productivity/dashboard"
+            >
+              Dashboard
+            </Link>
+          </div>
         </div>
+
+        {showInfo && (
+          <p className="mt-3 rounded-lg bg-slate-50 p-3 text-xs leading-5 text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+            Imported month-end attendance takes precedence over upload activity.
+            Without an import, weekdays with CDQA, CD, or ABM uploads are
+            Present and weekdays without uploads are Absent. Half days count as
+            0.5 present and 0.5 absent. After month-end, an eligible manager
+            approval adds +1 productivity point when absences are 2 or fewer.
+          </p>
+        )}
       </header>
 
-      <p className="text-xs text-slate-500 dark:text-slate-400">
-        Net Days is taken from each employee’s monthly target. Weekday status is
-        based on upload activity; dates beyond the active shift are marked Upcoming.
-      </p>
-
-      {canViewTeam && !selectedEmployee && (
-        <section className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900 sm:grid-cols-2 xl:grid-cols-4">
-          <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
-            Employee
-            <input
-              aria-label="Search employees"
-              className={inputClass}
-              placeholder="Name or employee code"
-              value={employeeSearch}
-              onChange={(event) => setEmployeeSearch(event.target.value)}
+      {/* ================= UPLOAD (collapsed by default) ================= */}
+      {canViewTeam && (
+        <section className={`${cardClass} overflow-hidden`}>
+          <button
+            type="button"
+            onClick={() => setUploadOpen((value) => !value)}
+            aria-expanded={uploadOpen}
+            className="flex w-full items-center justify-between gap-3 px-4 py-2.5 text-left"
+          >
+            <span className="flex items-center gap-2.5">
+              <span className="rounded-lg bg-indigo-50 p-1.5 text-indigo-600 dark:bg-indigo-500/10 dark:text-indigo-400">
+                <CalendarDays size={17} />
+              </span>
+              <span>
+                <span className="block text-sm font-semibold text-slate-900 dark:text-white">
+                  Month-end attendance upload
+                </span>
+                <span className="block text-xs text-slate-500 dark:text-slate-400">
+                  {attendanceFile
+                    ? `Selected: ${attendanceFile.name}`
+                    : selectedMonthIsComplete
+                      ? `Import CSV for ${monthLabelLong}`
+                      : "Available after the selected month ends"}
+                </span>
+              </span>
+            </span>
+            <ChevronDown
+              size={18}
+              className={`shrink-0 text-slate-500 transition-transform ${
+                uploadOpen ? "rotate-180" : ""
+              }`}
             />
-          </label>
-          <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
-            Department
-            <select
-              className={inputClass}
-              value={departmentFilter}
-              onChange={(event) => setDepartmentFilter(event.target.value)}
+          </button>
+
+          {attendanceUploadNotice && (
+            <div
+              role="status"
+              className="mx-4 mb-3 flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/20 dark:text-emerald-300"
             >
-              <option value="">All departments</option>
-              {departments.map((department) => (
-                <option key={department} value={department}>{department}</option>
-              ))}
-            </select>
-          </label>
-          <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
-            Designation
-            <select
-              className={inputClass}
-              value={designationFilter}
-              onChange={(event) => setDesignationFilter(event.target.value)}
-            >
-              <option value="">All designations</option>
-              {designations.map((designation) => (
-                <option key={designation} value={designation}>{designation}</option>
-              ))}
-            </select>
-          </label>
-          <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
-            Attendance status
-            <select
-              className={inputClass}
-              value={attendanceFilter}
-              onChange={(event) => setAttendanceFilter(event.target.value)}
-            >
-              <option value="">All statuses</option>
-              {["Present", "Absent", "Off", "Upcoming"].map((status) => (
-                <option key={status} value={status}>{status}</option>
-              ))}
-            </select>
-          </label>
+              <CheckCircle2 size={15} className="shrink-0" />
+              {attendanceUploadNotice}
+            </div>
+          )}
+
+          {uploadOpen && (
+            <div className="space-y-3 border-t border-slate-100 p-4 dark:border-slate-700">
+              <p className="text-xs leading-5 text-slate-600 dark:text-slate-400">
+                Upload a CSV with an <strong>Emp Code</strong> column and one
+                column per day. Blank cells are treated as Not Recorded.
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  ["P", "Present", "bg-emerald-100 text-emerald-700"],
+                  ["A", "Absent", "bg-red-100 text-red-700"],
+                  ["W", "Week off", "bg-slate-200 text-slate-700"],
+                  ["L", "Leave (VL/BL)", "bg-orange-100 text-orange-700"],
+                  ["H", "Holiday", "bg-blue-100 text-blue-700"],
+                  ["HD", "Half day", "bg-amber-100 text-amber-700"],
+                ].map(([code, label, style]) => (
+                  <span
+                    key={code}
+                    className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium ${style}`}
+                  >
+                    <strong>{code}</strong>
+                    {label}
+                  </span>
+                ))}
+              </div>
+
+              {!selectedMonthIsComplete && (
+                <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800 dark:border-amber-900 dark:bg-amber-950/20 dark:text-amber-300">
+                  <AlertCircle size={15} className="shrink-0" />
+                  Attendance can be uploaded after the selected month ends.
+                </div>
+              )}
+
+              <div className="flex flex-col gap-3 rounded-xl border-2 border-dashed border-slate-200 bg-slate-50/70 p-3 dark:border-slate-700 dark:bg-slate-800/40 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="rounded-lg bg-white p-2 text-indigo-600 shadow-sm dark:bg-slate-800">
+                    <FileSpreadsheet size={20} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-semibold text-slate-800 dark:text-white">
+                      {attendanceFile
+                        ? attendanceFile.name
+                        : "Choose your attendance CSV file"}
+                    </p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {attendanceFile ? "Ready to upload" : "CSV format only"}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <label
+                    className={`inline-flex h-9 cursor-pointer items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700 ${
+                      !selectedMonthIsComplete || uploadingAttendance
+                        ? "cursor-not-allowed opacity-50"
+                        : ""
+                    }`}
+                  >
+                    <Upload size={15} />
+                    Choose File
+                    <input
+                      type="file"
+                      accept=".csv,text/csv"
+                      className="hidden"
+                      disabled={!selectedMonthIsComplete || uploadingAttendance}
+                      onChange={(event) => {
+                        setAttendanceFile(event.target.files?.[0] || null);
+                        setAttendanceUploadNotice("");
+                        event.target.value = "";
+                      }}
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                    onClick={uploadAttendance}
+                    disabled={
+                      !attendanceFile || uploadingAttendance || !selectedMonthIsComplete
+                    }
+                  >
+                    {uploadingAttendance ? (
+                      <>
+                        <Loader2 size={15} className="animate-spin" />
+                        Uploading...
+                      </>
+                    ) : (
+                      <>
+                        <Upload size={15} />
+                        Upload and Replace
+                      </>
+                    )}
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* ================= TOOLBAR: filters + stats in one row ================= */}
+      {!loading && (
+        <section className={`${cardClass} flex flex-wrap items-center gap-2 p-2.5`}>
+          {showTeamCalendar && (
+            <>
+              <input
+                aria-label="Search employees"
+                className={`${inputClass} w-44`}
+                placeholder="Name or code"
+                value={employeeSearch}
+                onChange={(event) => setEmployeeSearch(event.target.value)}
+              />
+              <select
+                aria-label="Department"
+                className={inputClass}
+                value={departmentFilter}
+                onChange={(event) => setDepartmentFilter(event.target.value)}
+              >
+                <option value="">All departments</option>
+                {departments.map((department) => (
+                  <option key={department} value={department}>
+                    {department}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Designation"
+                className={inputClass}
+                value={designationFilter}
+                onChange={(event) => setDesignationFilter(event.target.value)}
+              >
+                <option value="">All designations</option>
+                {designations.map((designation) => (
+                  <option key={designation} value={designation}>
+                    {designation}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Attendance status"
+                className={inputClass}
+                value={attendanceFilter}
+                onChange={(event) => setAttendanceFilter(event.target.value)}
+              >
+                <option value="">All statuses</option>
+                {[
+                  "Present",
+                  "Half Day",
+                  "Absent",
+                  "Week Off",
+                  "Leave",
+                  "Holiday",
+                  "Off",
+                  "Upcoming",
+                  "Not Recorded",
+                ].map((status) => (
+                  <option key={status} value={status}>
+                    {status}
+                  </option>
+                ))}
+              </select>
+            </>
+          )}
+
+          {selectedEmployee && (
+            <span className="px-1 text-sm font-semibold text-slate-900 dark:text-white">
+              {selectedEmployee.employeeName}
+              <span className="ml-2 text-xs font-normal text-slate-500">
+                {selectedEmployee.department || "No department"} ·{" "}
+                {selectedEmployee.designation || "No designation"}
+              </span>
+            </span>
+          )}
+
+          <div className="ml-auto flex flex-wrap gap-1.5">
+            <StatChip
+              label="Net days"
+              value={
+                selectedEmployee ? formatNumber(selectedEmployee.netDays) : "per employee"
+              }
+            />
+            <StatChip label="Present" value={formatNumber(statusTotals.Present)} tone="green" />
+            <StatChip label="Absent" value={formatNumber(statusTotals.Absent)} tone="red" />
+            <StatChip label="Off" value={formatNumber(statusTotals.Off)} />
+            {selectedEmployee && (
+              <StatChip
+                label="Point"
+                value={selectedEmployee.attendanceBonus}
+              />
+            )}
+          </div>
         </section>
       )}
 
       {error && (
         <div
           role="alert"
-          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700"
+          className="rounded-xl border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
         >
           {error}
         </div>
       )}
+
+      {/* ================= CONTENT ================= */}
       {loading ? (
         <p className="text-sm text-slate-500">Loading attendance...</p>
-      ) : !canViewTeam && selectedEmployee ? (
-        <section className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
-          <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-700">
-            <h2 className="font-semibold text-slate-900 dark:text-white">
-              My attendance calendar
-            </h2>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              {selectedEmployee.employeeName} · {selectedEmployee.department || "No department"} ·{" "}
-              {selectedEmployee.designation || "No designation"}
+      ) : !canViewTeam ? (
+        /* Employee: own attendance row */
+        <AttendanceMatrix
+          employees={selectedEmployee ? [selectedEmployee] : []}
+          year={year}
+          month={month}
+          title="My attendance"
+          subtitle="After month-end, manager approval adds +1 point for 2 or fewer absences"
+          emptyText="No attendance data for this month."
+          maxHeight="max-h-none"
+        />
+      ) : showTeamCalendar ? (
+        /* Manager/Admin: team matrix */
+        <AttendanceMatrix
+          employees={visibleEmployees}
+          year={year}
+          month={month}
+          onSelect={setEmployeeId}
+          title="Team attendance"
+          subtitle={`${visibleEmployees.length} employees · select a name to open their calendar`}
+          emptyText="No employees match the selected filters."
+        />
+      ) : (
+        /* Manager/Admin: one employee, tabbed detail */
+        <section className={`${cardClass} overflow-hidden`}>
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 px-4 pt-2 dark:border-slate-700">
+            <div className="flex gap-1" role="tablist">
+              {[
+                ["calendar", "Calendar"],
+                ["table", "Date-wise"],
+              ].map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={detailView === key}
+                  onClick={() => setDetailView(key)}
+                  className={`border-b-2 px-3 py-2 text-sm font-semibold transition ${
+                    detailView === key
+                      ? "border-indigo-600 text-indigo-600"
+                      : "border-transparent text-slate-500 hover:text-slate-700 dark:hover:text-slate-300"
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="pb-2 text-xs text-slate-500 dark:text-slate-400">
+              {monthLabelLong} · Absent weekdays:{" "}
+              {selectedEmployee.attendanceAbsenceDays}
             </p>
           </div>
-          <table className="min-w-max text-center text-sm">
-            <thead className="text-slate-600 dark:text-slate-300">
-              <tr className="border-b border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800">
-                <th
-                  rowSpan={2}
-                  className="sticky left-0 z-20 min-w-56 border-r border-slate-200 bg-slate-50 px-4 py-3 text-left dark:border-slate-700 dark:bg-slate-800"
-                >
-                  Employee
-                </th>
-                <th
-                  colSpan={new Date(Date.UTC(year, month, 0)).getUTCDate() + 2}
-                  className="px-3 py-3 font-semibold"
-                >
-                  {new Date(Date.UTC(year, month - 1, 1)).toLocaleString("en", {
-                    month: "long",
-                    year: "numeric",
-                    timeZone: "UTC",
-                  })}
-                </th>
-              </tr>
-              <tr className="border-b border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800">
-                {selectedEmployee.dailyRows.map((row) => {
-                  const date = new Date(`${row.date}T00:00:00.000Z`);
-                  return (
-                    <th
-                      key={row.date}
-                      className={`min-w-10 px-2 py-2 ${
-                        [0, 6].includes(date.getUTCDay())
-                          ? "bg-slate-100 dark:bg-slate-700"
-                          : ""
-                      }`}
-                    >
-                      <span className="block font-semibold">
-                        {Number(row.date.slice(-2))}
-                      </span>
-                      <span className="text-[10px] font-normal">
-                        {date.toLocaleDateString("en", {
-                          weekday: "short",
-                          timeZone: "UTC",
-                        })}
-                      </span>
-                    </th>
-                  );
-                })}
-                <th className="min-w-24 px-3 py-2">Present / Net days</th>
-                <th className="min-w-16 px-3 py-2">Point</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <th className="sticky left-0 z-10 border-r border-slate-200 bg-white px-4 py-3 text-left dark:border-slate-700 dark:bg-slate-900">
-                  <span className="block font-semibold text-slate-900 dark:text-white">
-                    {selectedEmployee.employeeName}
-                  </span>
-                  <span className="block text-xs font-normal text-slate-500">
-                    {selectedEmployee.department || "No department"} ·{" "}
-                    {selectedEmployee.designation || "No designation"}
-                  </span>
-                </th>
-                {selectedEmployee.dailyRows.map((row) => {
-                  const weekday = new Date(
-                    `${row.date}T00:00:00.000Z`,
-                  ).getUTCDay();
-                  const markers = {
-                    Present: "✓",
-                    Absent: "×",
-                    Off: "○",
-                    Upcoming: "–",
-                  };
-                  return (
-                    <td
-                      key={row.date}
-                      title={`${formatDate(row.date)}: ${row.attendanceStatus}`}
-                      aria-label={`${formatDate(row.date)}: ${row.attendanceStatus}`}
-                      className={`px-2 py-3 font-bold ${
-                        weekday === 0 || weekday === 6
-                          ? "bg-slate-50 text-slate-400 dark:bg-slate-800"
-                          : ""
-                      } ${
-                        row.attendanceStatus === "Present"
-                          ? "text-emerald-600"
-                          : row.attendanceStatus === "Absent"
-                            ? "text-red-600"
-                            : row.attendanceStatus === "Upcoming"
-                              ? "text-amber-600"
-                              : "text-slate-400"
-                      }`}
-                    >
-                      {markers[row.attendanceStatus]}
-                    </td>
-                  );
-                })}
-                <td className="whitespace-nowrap px-3 py-3 font-semibold text-slate-700 dark:text-slate-200">
-                  {selectedEmployee.dailyRows.filter(
-                    (row) => row.attendanceStatus === "Present",
-                  ).length}{" "}
-                  / {formatNumber(selectedEmployee.netDays)}
-                </td>
-                <td className="px-3 py-3 font-semibold text-slate-700 dark:text-slate-200">
-                  {selectedEmployee.attendanceBonus}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-          <div className="flex flex-wrap gap-4 border-t border-slate-200 px-4 py-3 text-xs dark:border-slate-700">
-            <span className="text-emerald-600">✓ Present</span>
-            <span className="text-red-600">× Absent</span>
-            <span className="text-slate-500">○ Off</span>
-            <span className="text-amber-600">– Upcoming</span>
-            <span className="text-slate-600 dark:text-slate-300">
-              After month-end, manager approval adds +1 point for 2 or fewer absences
-            </span>
-          </div>
-        </section>
-      ) : (
-        <>
-          <section className="grid gap-3 sm:grid-cols-3">
-            {[
-              {
-                label: "Net Days this month",
-                value: selectedEmployee
-                  ? formatNumber(selectedEmployee.netDays)
-                  : "Per employee",
-              },
-              { label: "Present", value: formatNumber(statusTotals.Present) },
-              { label: "Absent", value: formatNumber(statusTotals.Absent) },
-            ].map((card) => (
-              <article
-                key={card.label}
-                className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-700 dark:bg-slate-900"
-              >
-                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                  {card.label}
-                </p>
-                <p className="mt-2 text-2xl font-bold text-slate-900 dark:text-white">
-                  {card.value}
-                </p>
-              </article>
-            ))}
-          </section>
 
-          {showTeamCalendar ? (
-            <section className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
-              <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-700">
-                <h2 className="font-semibold text-slate-900 dark:text-white">
-                  Team attendance calendar
-                </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  {visibleEmployees.length} employees · Select an employee to open their month calendar.
-                </p>
-              </div>
-              <table className="min-w-max text-center text-sm">
-                <thead className="text-slate-600 dark:text-slate-300">
-                  <tr className="border-b border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800">
-                    <th
-                      rowSpan={2}
-                      className="sticky left-0 z-20 min-w-64 border-r border-slate-200 bg-slate-50 px-4 py-3 text-left dark:border-slate-700 dark:bg-slate-800"
-                    >
-                      Employee
-                    </th>
-                    <th
-                      colSpan={new Date(Date.UTC(year, month, 0)).getUTCDate() + 2}
-                      className="px-3 py-3 font-semibold"
-                    >
-                      {new Date(Date.UTC(year, month - 1, 1)).toLocaleString("en", {
-                        month: "long",
-                        year: "numeric",
-                        timeZone: "UTC",
-                      })}
-                    </th>
-                  </tr>
-                  <tr className="border-b border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800">
-                    {Array.from(
-                      { length: new Date(Date.UTC(year, month, 0)).getUTCDate() },
-                      (_, index) => {
-                        const date = new Date(Date.UTC(year, month - 1, index + 1));
-                        const weekday = date.toLocaleDateString("en", {
-                          weekday: "short",
-                          timeZone: "UTC",
-                        });
-                        return (
-                          <th
-                            key={index + 1}
-                            className={`min-w-10 px-2 py-2 ${
-                              [0, 6].includes(date.getUTCDay())
-                                ? "bg-slate-100 dark:bg-slate-700"
-                                : ""
-                            }`}
-                          >
-                            <span className="block font-semibold">{index + 1}</span>
-                            <span className="text-[10px] font-normal">{weekday}</span>
-                          </th>
-                        );
-                      },
-                    )}
-                    <th className="min-w-24 px-3 py-2">Present / Net days</th>
-                    <th className="min-w-16 px-3 py-2">Point</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {visibleEmployees.map((employee) => {
-                    const presentDays = employee.dailyRows.filter(
-                      (row) => row.attendanceStatus === "Present",
-                    ).length;
-                    return (
-                      <tr key={employee.employeeId}>
-                        <th className="sticky left-0 z-10 border-r border-slate-200 bg-white px-4 py-3 text-left dark:border-slate-700 dark:bg-slate-900">
-                          <button
-                            type="button"
-                            className="text-left hover:text-indigo-600"
-                            onClick={() => setEmployeeId(employee.employeeId)}
-                          >
-                            <span className="block font-semibold text-slate-900 dark:text-white">
-                              {employee.employeeName}
-                            </span>
-                            <span className="block text-xs font-normal text-slate-500">
-                              {employee.department || "No department"} · {employee.designation || "No designation"}
-                            </span>
-                          </button>
-                        </th>
-                        {employee.dailyRows.map((row) => {
-                          const weekday = new Date(`${row.date}T00:00:00.000Z`).getUTCDay();
-                          const marker = {
-                            Present: "✓",
-                            Absent: "×",
-                            Off: "○",
-                            Upcoming: "–",
-                          }[row.attendanceStatus];
-                          return (
-                            <td
-                              key={row.date}
-                              title={`${formatDate(row.date)}: ${row.attendanceStatus}`}
-                              aria-label={`${employee.employeeName}, ${formatDate(row.date)}: ${row.attendanceStatus}`}
-                              className={`px-2 py-3 font-bold ${
-                                weekday === 0 || weekday === 6
-                                  ? "bg-slate-50 text-slate-400 dark:bg-slate-800"
-                                  : ""
-                              } ${
-                                row.attendanceStatus === "Present"
-                                  ? "text-emerald-600"
-                                  : row.attendanceStatus === "Absent"
-                                    ? "text-red-600"
-                                    : row.attendanceStatus === "Upcoming"
-                                      ? "text-amber-600"
-                                      : "text-slate-400"
-                              }`}
-                            >
-                              {marker}
-                            </td>
-                          );
-                        })}
-                        <td className="whitespace-nowrap px-3 py-3 font-semibold text-slate-700 dark:text-slate-200">
-                          {presentDays} / {formatNumber(employee.netDays)}
-                        </td>
-                        <td className="px-3 py-3 font-semibold text-slate-700 dark:text-slate-200">
-                          {employee.attendanceBonus}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {!visibleEmployees.length && (
-                    <tr>
-                      <td
-                        colSpan={new Date(Date.UTC(year, month, 0)).getUTCDate() + 3}
-                        className="px-4 py-8 text-center text-slate-500"
-                      >
-                        No employees match the selected filters.
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-              <div className="flex flex-wrap gap-4 border-t border-slate-200 px-4 py-3 text-xs dark:border-slate-700">
-                <span className="text-emerald-600">✓ Present</span>
-                <span className="text-red-600">× Absent</span>
-                <span className="text-slate-500">○ Off</span>
-                <span className="text-amber-600">– Upcoming</span>
-              </div>
-            </section>
-          ) : (
-          <section className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
-            <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-700">
-              <h2 className="font-semibold text-slate-900 dark:text-white">
-                Monthly employee summary
-              </h2>
-            </div>
-            <table className="min-w-full text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-800">
-                <tr>
-                  {[
-                    "Employee",
-                    "Department",
-                    "Designation",
-                    "Net Days",
-                    "Present",
-                    "Absent",
-                    "Off",
-                    "Attendance point",
-                  ].map((heading) => (
-                    <th key={heading} className="whitespace-nowrap px-4 py-3">
-                      {heading}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {visibleEmployees.map((employee) => {
-                  const counts = countStatuses([employee]);
-                  return (
-                    <tr
-                      key={employee.employeeId}
-                      className="text-slate-700 dark:text-slate-200"
-                    >
-                      <td className="whitespace-nowrap px-4 py-3 font-medium">
-                        {employee.employeeName}
-                        {employee.employeeCode ? ` (${employee.employeeCode})` : ""}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3">
-                        {employee.department || "—"}
-                      </td>
-                      <td className="whitespace-nowrap px-4 py-3">
-                        {employee.designation || "—"}
-                      </td>
-                      <td className="px-4 py-3">{formatNumber(employee.netDays)}</td>
-                      <td className="px-4 py-3">{counts.Present}</td>
-                      <td className="px-4 py-3">{counts.Absent}</td>
-                      <td className="px-4 py-3">{counts.Off}</td>
-                      <td className="px-4 py-3">{employee.attendanceBonus}</td>
-                    </tr>
-                  );
-                })}
-                {!visibleEmployees.length && (
-                  <tr>
-                    <td
-                      className="px-4 py-6 text-center text-slate-500"
-                      colSpan={8}
-                    >
-                      No attendance data for this month.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </section>
-          )}
-
-          {canViewTeam && selectedEmployee && (
-            <>
-            <section className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
-              <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-700">
-                <h2 className="font-semibold text-slate-900 dark:text-white">
-                  {new Date(Date.UTC(year, month - 1, 1)).toLocaleString("en", {
-                    month: "long",
-                    year: "numeric",
-                    timeZone: "UTC",
-                  })}{" "}
-                  attendance calendar — {selectedEmployee.employeeName}
-                </h2>
-                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  Net Days: {formatNumber(selectedEmployee.netDays)} · Absent weekdays:{" "}
-                  {selectedEmployee.attendanceAbsenceDays} · Attendance point:{" "}
-                  {selectedEmployee.attendanceBonus}
-                </p>
-              </div>
-              <div className="min-w-[700px] p-4">
-                <div className="grid grid-cols-7 gap-2 text-center text-xs font-semibold text-slate-500">
+          {detailView === "calendar" ? (
+            <div className="overflow-x-auto p-3">
+              <div className="min-w-[560px]">
+                <div className="grid grid-cols-7 gap-1.5 text-center text-xs font-semibold text-slate-500">
                   {["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((day) => (
-                    <div key={day} className="py-2">{day}</div>
+                    <div key={day} className="py-1">
+                      {day}
+                    </div>
                   ))}
                 </div>
-                <div className="grid grid-cols-7 gap-2">
+                <div className="grid grid-cols-7 gap-1.5">
                   {calendarCells.map((row, index) =>
                     row ? (
                       <article
                         key={row.date}
-                        className="min-h-24 rounded-lg border border-slate-200 bg-white p-2 dark:border-slate-700 dark:bg-slate-950"
+                        title={`${formatDate(row.date)} — CDQA ${row.cdqa} · CD ${row.cd} · ABM ${row.abm}`}
+                        className="min-h-[62px] rounded-lg border border-slate-200 bg-white p-1.5 dark:border-slate-700 dark:bg-slate-950"
                       >
                         <div className="flex items-start justify-between gap-1">
                           <span className="text-sm font-bold text-slate-900 dark:text-white">
@@ -701,7 +897,7 @@ export default function ProductivityAttendance() {
                             {row.attendanceStatus}
                           </span>
                         </div>
-                        <p className="mt-3 text-[10px] leading-4 text-slate-500 dark:text-slate-400">
+                        <p className="mt-1.5 hidden text-[10px] leading-3 text-slate-500 dark:text-slate-400 lg:block">
                           CDQA {row.cdqa} · CD {row.cd} · ABM {row.abm}
                         </p>
                       </article>
@@ -711,60 +907,61 @@ export default function ProductivityAttendance() {
                   )}
                 </div>
               </div>
-            </section>
-            <section className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm dark:border-slate-700 dark:bg-slate-900">
-              <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-700">
-                <h2 className="font-semibold text-slate-900 dark:text-white">
-                  Date-wise attendance — {selectedEmployee.employeeName}
-                </h2>
-              </div>
-              <table className="min-w-full text-left text-sm">
-                <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-800">
+            </div>
+          ) : (
+            <div className="max-h-[60vh] overflow-auto">
+              <table className="min-w-full border-separate border-spacing-0 text-left text-sm">
+                <thead className="text-xs uppercase text-slate-500">
                   <tr>
                     {["Shift date", "Day", "Attendance", "CDQA", "CD", "ABM"].map(
                       (heading) => (
-                        <th key={heading} className="whitespace-nowrap px-4 py-3">
+                        <th
+                          key={heading}
+                          className="sticky top-0 z-10 whitespace-nowrap border-b border-slate-200 bg-slate-50 px-4 py-2 dark:border-slate-700 dark:bg-slate-800"
+                        >
                           {heading}
                         </th>
                       ),
                     )}
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                <tbody>
                   {selectedEmployee.dailyRows.map((row) => (
-                    <tr
-                      key={row.date}
-                      className="text-slate-700 dark:text-slate-200"
-                    >
-                      <td className="whitespace-nowrap px-4 py-3">
+                    <tr key={row.date} className="text-slate-700 dark:text-slate-200">
+                      <td className="whitespace-nowrap border-b border-slate-100 px-4 py-1.5 dark:border-slate-800">
                         {formatDate(row.date)}
                       </td>
-                      <td className="px-4 py-3">
-                        {new Date(`${row.date}T00:00:00.000Z`).toLocaleDateString(
-                          "en",
-                          { weekday: "long", timeZone: "UTC" },
-                        )}
+                      <td className="border-b border-slate-100 px-4 py-1.5 dark:border-slate-800">
+                        {new Date(`${row.date}T00:00:00.000Z`).toLocaleDateString("en", {
+                          weekday: "long",
+                          timeZone: "UTC",
+                        })}
                       </td>
-                      <td className="px-4 py-3">
+                      <td className="border-b border-slate-100 px-4 py-1.5 dark:border-slate-800">
                         <span
-                          className={`rounded-full px-2.5 py-1 text-xs font-semibold ${
+                          className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
                             statusClass[row.attendanceStatus] || ""
                           }`}
                         >
                           {row.attendanceStatus}
                         </span>
                       </td>
-                      <td className="px-4 py-3">{row.cdqa}</td>
-                      <td className="px-4 py-3">{row.cd}</td>
-                      <td className="px-4 py-3">{row.abm}</td>
+                      <td className="border-b border-slate-100 px-4 py-1.5 dark:border-slate-800">
+                        {row.cdqa}
+                      </td>
+                      <td className="border-b border-slate-100 px-4 py-1.5 dark:border-slate-800">
+                        {row.cd}
+                      </td>
+                      <td className="border-b border-slate-100 px-4 py-1.5 dark:border-slate-800">
+                        {row.abm}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-            </section>
-            </>
+            </div>
           )}
-        </>
+        </section>
       )}
     </main>
   );

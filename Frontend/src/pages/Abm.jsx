@@ -11,15 +11,19 @@ import {
 } from "../services/dataService";
 
 const ABM_FIELDS = [
+   { key: "employeeCode", name: "Employee Code" },
+     { key: "employeeName", name: "Employee Name" },
+
   { key: "companyName", name: "Company Name" },
   { key: "domain", name: "Domain" },
   { key: "disposition", name: "Disposition" },
-  { key: "employeeCode", name: "Employee Code" },
-  { key: "employeeName", name: "Employee Name" },
+ 
   { key: "date", name: "Date" },
   { key: "uploadedByName", name: "Uploaded By Name" },
 ];
 const MAX_FILE_SIZE = 100 * 1024 * 1024;
+const MANAGER_ONLY_FIELDS = new Set(["employeeName", "uploadedByName"]);
+ 
 const inputClass =
   "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100";
 
@@ -325,6 +329,12 @@ function AbmImportModal({ onClose, onImported }) {
 export default function Abm() {
   const toast = useToast();
   const { user } = useSelector((state) => state.auth);
+ const canViewManagerOnlyFields = ["admin", "manager"].includes(
+    user?.role?.name?.toLowerCase(),
+  );
+  const visibleFields = canViewManagerOnlyFields
+    ? ABM_FIELDS
+    : ABM_FIELDS.filter(({ key }) => !MANAGER_ONLY_FIELDS.has(key));
   const canEditData = can(user, "abm", "edit");
   const uploadedByName =
     user?.name ||
@@ -355,7 +365,7 @@ export default function Abm() {
         key={gridKey}
         resource="abm"
         title="ABM"
-        fields={ABM_FIELDS}
+        fields={visibleFields}
         headerSubtitle="Create and import require edit permission. ABM imports skip matching company/domain and disposition. Existing records can be edited directly by the uploader through the end of the upload month."
         headerActions={canEditData ? (
           <>

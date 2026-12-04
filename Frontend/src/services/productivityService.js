@@ -16,6 +16,9 @@ export const saveProductivityTarget = (target, id) =>
     ? api.put(`${ROOT}/targets/${id}`, target).then((response) => response.data)
     : api.post(`${ROOT}/targets`, target).then((response) => response.data);
 
+export const deleteProductivityTarget = (id) =>
+  api.delete(`${ROOT}/targets/${id}`).then((response) => response.data);
+
 export const saveProductivityTargetForAll = (target) =>
   api.post(`${ROOT}/targets/bulk`, target).then((response) => response.data);
 
@@ -34,6 +37,14 @@ export const exportProductivityAttendance = (params) =>
   api
     .get(`${ROOT}/reports/attendance/export`, { params, responseType: "blob" })
     .then((response) => response.data);
+
+export const uploadProductivityAttendance = (file, { month, year }) => {
+  const formData = new FormData();
+  formData.append("file", file);
+  return api
+    .post(`${ROOT}/attendance/import`, formData, { params: { month, year } })
+    .then((response) => response.data);
+};
 
 export const approveProductivityMonth = (input) =>
   api.post(`${ROOT}/reviews/approve`, input).then((response) => response.data);

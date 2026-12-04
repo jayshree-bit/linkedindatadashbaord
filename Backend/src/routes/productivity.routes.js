@@ -1,8 +1,13 @@
 import { Router } from "express";
+import multer from "multer";
 import { authenticate, authorize } from "../middleware/auth.js";
 import * as productivity from "../controllers/productivity.controller.js";
 
 const router = Router();
+const attendanceUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 1 },
+});
 router.use(authenticate);
 router.get("/employees", authorize("productivity", "view"), productivity.employees);
 router.get("/overview", authorize("productivity", "view"), productivity.overview);
@@ -10,6 +15,7 @@ router.get("/targets", authorize("productivity", "view"), productivity.targets);
 router.post("/targets/bulk", authorize("productivity", "edit"), productivity.createTargetsForAll);
 router.post("/targets", authorize("productivity", "edit"), productivity.createTarget);
 router.put("/targets/:id", authorize("productivity", "edit"), productivity.updateTarget);
+router.delete("/targets/:id", authorize("productivity", "edit"), productivity.deleteTarget);
 router.post("/scores/recalculate", authorize("productivity", "view"), productivity.monthlyScores);
 router.get("/scores/history", authorize("productivity", "view"), productivity.monthlyScoreHistory);
 router.post("/scores/archive", authorize("productivity", "team"), productivity.archiveMonthlyScores);
@@ -18,6 +24,12 @@ router.get("/reports/monthly", authorize("productivity", "view"), productivity.m
 router.get("/reports/yearly", authorize("productivity", "view"), productivity.yearlyReports);
 router.post("/reviews/approve", authorize("productivity", "view"), productivity.approveMonthlyReview);
 router.get("/reports/attendance/export", authorize("productivity", "view"), productivity.exportAttendance);
+router.post(
+  "/attendance/import",
+  authorize("productivity", "team"),
+  attendanceUpload.single("file"),
+  productivity.importAttendance,
+);
 router.get("/export", authorize("productivity", "view"), productivity.exportReport);
 
 export default router;

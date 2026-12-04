@@ -2,12 +2,17 @@ import ExcelJS from "exceljs";
 import mongoose from "mongoose";
 import ProductivityMonthlyApproval from "../models/ProductivityMonthlyApproval.js";
 import ProductivityMonthlyScore from "../models/ProductivityMonthlyScore.js";
+import ProductivityAttendanceRecord from "../models/ProductivityAttendanceRecord.js";
 import * as productivity from "../services/productivity.service.js";
 import * as productivityScores from "../services/productivityScore.service.js";
 import { hasPermission } from "../utils/permissions.js";
-import { getAttendanceBonus } from "../utils/attendance.js";
+import {
+  getAttendanceBonus,
+  getAttendanceDayUnits,
+} from "../utils/attendance.js";
 import { getMonthLifecycle } from "../utils/productivityReview.js";
 import { getProductivityVisibleUsers } from "../utils/productivityAccess.js";
+import { parseAttendanceCsv } from "../utils/attendanceImport.js";
 
 const isAdmin = (user) =>
   String(user?.role?.name || "").toLowerCase() === "admin";
@@ -236,6 +241,30 @@ export const updateTarget = withErrorHandling(async (req, res) => {
   res.json(target);
 });
 
+export const deleteTarget = withErrorHandling(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    return res.status(400).json({ message: "Target ID is invalid." });
+  }
+  const current = await productivity.getTargetById(req.params.id);
+  if (!current) {
+    return res.status(404).json({ message: "Monthly target not found." });
+  }
+  const users = await visibleUsers(req);
+  if (!users.some((user) => String(user._id) === String(current.employeeId))) {
+    return res.status(403).json({
+      message: "You do not have access to remove this employee's target.",
+    });
+  }
+  const deleted = await productivity.deleteMonthlyTarget(
+    req.params.id,
+    current.employeeId,
+  );
+  if (!deleted) {
+    return res.status(404).json({ message: "Monthly target not found." });
+  }
+  res.json({ message: "Monthly target removed." });
+});
+
 export const monthlyReports = withErrorHandling(async (req, res) => {
   const { year } = readMonthYear(req);
   const users = await visibleUsers(req, req.query.employeeId);
@@ -429,6 +458,12 @@ export const approveMonthlyReview = withErrorHandling(async (req, res) => {
     error.status = 400;
     throw error;
   }
+  const managerPoints = Number(req.body?.managerPoints ?? 0);
+  if (!Number.isFinite(managerPoints) || managerPoints < 0) {
+    const error = new Error("Manager points must be a non-negative number.");
+    error.status = 400;
+    throw error;
+  }
 
   const now = productivity.getIstParts(new Date());
   const currentMonth = Number(now.month);
@@ -469,6 +504,7 @@ export const approveMonthlyReview = withErrorHandling(async (req, res) => {
     month,
     year,
     approvedBy: req.user._id,
+    managerPoints,
     absentDays: employeeReport.attendanceAbsenceDays,
     attendancePoint: getAttendanceBonus(employeeReport.attendanceAbsenceDays),
     convertedProductivity: employeeReport.convertedProductivity,
@@ -868,7 +904,9 @@ export const exportAttendance = withErrorHandling(async (req, res) => {
     "Net Days",
     "Present Days",
     "Absent Days",
+    "Half Days",
     "Off Days",
+    "Not Recorded Days",
     "Upcoming Days",
     "Attendance Point",
     "Monthly Productivity",
@@ -876,13 +914,22 @@ export const exportAttendance = withErrorHandling(async (req, res) => {
   report.employeeReports.forEach((employee) => {
     const counts = employee.dailyRows.reduce(
       (total, row) => {
-        if (row.attendanceStatus === "Present") total.present += 1;
-        if (row.attendanceStatus === "Absent") total.absent += 1;
-        if (row.attendanceStatus === "Off") total.off += 1;
+        const units = getAttendanceDayUnits(row.attendanceStatus);
+        total.present += units.present;
+        total.absent += units.absent;
+        if (row.attendanceStatus === "Half Day") total.half += 1;
+        if (
+          ["Off", "Week Off", "Leave", "Holiday"].includes(
+            row.attendanceStatus,
+          )
+        ) {
+          total.off += 1;
+        }
+        if (row.attendanceStatus === "Not Recorded") total.notRecorded += 1;
         if (row.attendanceStatus === "Upcoming") total.upcoming += 1;
         return total;
       },
-      { present: 0, absent: 0, off: 0, upcoming: 0 },
+      { present: 0, absent: 0, half: 0, off: 0, notRecorded: 0, upcoming: 0 },
     );
     summary.addRow([
       employee.employeeName,
@@ -894,7 +941,9 @@ export const exportAttendance = withErrorHandling(async (req, res) => {
       employee.netDays,
       counts.present,
       counts.absent,
+      counts.half,
       counts.off,
+      counts.notRecorded,
       counts.upcoming,
       employee.attendanceBonus,
       employee.actual,
@@ -953,4 +1002,135 @@ export const exportAttendance = withErrorHandling(async (req, res) => {
     `attachment; filename="Attendance_${year}_${String(month).padStart(2, "0")}.xlsx"`,
   );
   res.send(Buffer.from(buffer));
+});
+
+export const importAttendance = withErrorHandling(async (req, res) => {
+  if (!hasTeamAccess(req.user)) {
+    const error = new Error("Manager access is required to upload attendance.");
+    error.status = 403;
+    throw error;
+  }
+  if (
+    !req.file ||
+    !String(req.file.originalname).toLowerCase().endsWith(".csv")
+  ) {
+    const error = new Error("Choose an attendance CSV file.");
+    error.status = 400;
+    throw error;
+  }
+
+  const { month, year } = readMonthYear(req);
+  const currentParts = productivity.getIstParts(new Date());
+  const currentYear = Number(currentParts.year);
+  const currentMonth = Number(currentParts.month);
+  if (getMonthLifecycle(year, month, currentYear, currentMonth) !== "completed") {
+    const error = new Error(
+      "Attendance can be uploaded only after the month has ended.",
+    );
+    error.status = 400;
+    throw error;
+  }
+
+  const users = await visibleUsers(req);
+  let parsedAttendance;
+  try {
+    parsedAttendance = await parseAttendanceCsv(req.file.buffer, {
+      users,
+      month,
+      year,
+    });
+  } catch (error) {
+    if (!error.status) error.status = 400;
+    throw error;
+  }
+
+  const { records, employeeCount, ignoredEmployeeCount } = parsedAttendance;
+  const monthStart = `${year}-${String(month).padStart(2, "0")}-01`;
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const monthEnd = `${year}-${String(month).padStart(2, "0")}-${String(daysInMonth).padStart(2, "0")}`;
+  const importedEmployeeIds = new Set(
+    records.map((record) => String(record.employeeId)),
+  );
+  const existingEmployeeIds = await ProductivityAttendanceRecord.distinct(
+    "employeeId",
+    {
+      employeeId: { $in: users.map((user) => user._id) },
+      date: { $gte: monthStart, $lte: monthEnd },
+    },
+  );
+  const affectedEmployeeIds = [
+    ...new Set([
+      ...importedEmployeeIds,
+      ...existingEmployeeIds.map(String),
+    ]),
+  ];
+  await ProductivityAttendanceRecord.bulkWrite(
+    records.map((record) => ({
+      updateOne: {
+        filter: {
+          employeeId: record.employeeId,
+          date: record.date,
+        },
+        update: {
+          $set: {
+            status: record.status,
+            uploadedBy: req.user._id,
+          },
+        },
+        upsert: true,
+      },
+    })),
+  );
+
+  const omittedEmployeeIds = users
+    .filter((user) => !importedEmployeeIds.has(String(user._id)))
+    .map((user) => user._id);
+  if (omittedEmployeeIds.length) {
+    await ProductivityAttendanceRecord.deleteMany({
+      employeeId: { $in: omittedEmployeeIds },
+      date: { $gte: monthStart, $lte: monthEnd },
+    });
+  }
+
+  const affectedUsers = users.filter((user) =>
+    affectedEmployeeIds.includes(String(user._id)),
+  );
+  const attendanceReport = await productivity.getMonthlyOverview({
+    users: affectedUsers,
+    month,
+    year,
+  });
+  const reportByEmployeeId = new Map(
+    attendanceReport.employeeReports.map((report) => [
+      report.employeeId,
+      report,
+    ]),
+  );
+  const existingApprovals = await ProductivityMonthlyApproval.find({
+    employeeId: { $in: affectedEmployeeIds },
+    month,
+    year,
+  });
+  for (const approval of existingApprovals) {
+    const report = reportByEmployeeId.get(String(approval.employeeId));
+    if (!report) continue;
+    approval.absentDays = report.attendanceAbsenceDays;
+    approval.attendancePoint = getAttendanceBonus(
+      report.attendanceAbsenceDays,
+    );
+    await approval.save();
+  }
+  await productivityScores.refreshMonthlyAttendanceSnapshots({
+    users: affectedUsers,
+    month,
+    year,
+  });
+
+  res.json({
+    month,
+    year,
+    employeeCount,
+    importedDayCount: records.length,
+    ignoredEmployeeCount,
+  });
 });

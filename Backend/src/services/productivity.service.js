@@ -1,6 +1,7 @@
 import User from "../models/User.js";
 import ProductivityTarget from "../models/ProductivityTarget.js";
 import ProductivityMonthlyApproval from "../models/ProductivityMonthlyApproval.js";
+import ProductivityAttendanceRecord from "../models/ProductivityAttendanceRecord.js";
 import Cdqa from "../models/Cdqa.js";
 import Cd from "../models/Cd.js";
 import Abm from "../models/Abm.js";
@@ -11,7 +12,10 @@ import {
   getIstParts,
   getShiftDate,
 } from "../utils/shiftDate.js";
-import { getAttendanceStatus } from "../utils/attendance.js";
+import {
+  getAttendanceDayUnits,
+  getAttendanceStatus,
+} from "../utils/attendance.js";
 import { getMonthLifecycle } from "../utils/productivityReview.js";
 import { getIstCalendarMonthRange } from "../utils/recordUpdates.js";
 
@@ -173,6 +177,7 @@ const buildEmployeeReport = (
   year,
   currentShift,
   approval,
+  importedAttendance,
 ) => {
   const numberOfDays = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const dailyTarget = target?.dailyTarget || 0;
@@ -203,7 +208,9 @@ const buildEmployeeReport = (
       abm: counts.abm,
       ...conversions,
       actual: productivity,
-      attendanceStatus: getAttendanceStatus(date, counts, currentShift),
+      attendanceStatus:
+        importedAttendance?.get(date) ||
+        getAttendanceStatus(date, counts, currentShift),
       dailyTarget,
       achievementPercentage: dailyTarget ? round((productivity / dailyTarget) * 100) : null,
       remainingTarget: dailyTarget ? round(dailyTarget - productivity) : null,
@@ -212,9 +219,13 @@ const buildEmployeeReport = (
     });
   }
 
-  const attendanceAbsenceDays = dailyRows.filter(
-    (row) => row.attendanceStatus === "Absent",
-  ).length;
+  const attendanceAbsenceDays = round(
+    dailyRows.reduce(
+      (total, row) =>
+        total + getAttendanceDayUnits(row.attendanceStatus).absent,
+      0,
+    ),
+  );
   const [currentYear, currentMonth] = currentShift.date.split("-").map(Number);
   const lifecycle = getMonthLifecycle(year, month, currentYear, currentMonth);
   const isCompletedMonth = lifecycle === "completed";
@@ -279,6 +290,7 @@ const buildEmployeeReport = (
     convertedProductivity,
     attendanceAbsenceDays,
     attendanceBonus,
+    managerPoints: approval?.managerPoints ?? null,
     attendancePointEligible,
     approvalStatus,
     approvedAbsentDays: approval?.absentDays ?? null,
@@ -349,6 +361,22 @@ export const getMonthlyOverview = async ({ users, month, year, employeeId }) => 
     month,
     year,
   }).lean();
+  const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const importedAttendance = await ProductivityAttendanceRecord.find({
+    employeeId: { $in: users.map((user) => user._id) },
+    date: {
+      $gte: dateKey(year, month, 1),
+      $lte: dateKey(year, month, daysInMonth),
+    },
+  }).lean();
+  const attendanceByEmployee = new Map();
+  for (const record of importedAttendance) {
+    const employeeKey = idOf(record.employeeId);
+    if (!attendanceByEmployee.has(employeeKey)) {
+      attendanceByEmployee.set(employeeKey, new Map());
+    }
+    attendanceByEmployee.get(employeeKey).set(record.date, record.status);
+  }
   const approvalMap = new Map(
     approvals.map((approval) => [
       `${idOf(approval.employeeId)}:${month}:${year}`,
@@ -365,6 +393,7 @@ export const getMonthlyOverview = async ({ users, month, year, employeeId }) => 
       year,
       currentShift,
       approvalMap.get(`${idOf(user._id)}:${month}:${year}`),
+      attendanceByEmployee.get(idOf(user._id)),
     ),
   );
   const selected = employeeId
@@ -451,14 +480,26 @@ export const getMonthlyRecordEdits = async ({ users, month, year }) => {
     .sort((left, right) => new Date(right.editedAt) - new Date(left.editedAt));
 };
 
-export const getMonthlyTargets = async ({ users, month, year }) =>
-  ProductivityTarget.find({
+export const getMonthlyTargets = async ({ users, month, year }) => {
+  const targets = await ProductivityTarget.find({
     employeeId: { $in: users.map((user) => user._id) },
     ...(month ? { month } : {}),
     ...(year ? { year } : {}),
   })
     .sort({ year: -1, month: -1, employeeName: 1 })
     .lean();
+  const usersById = new Map(
+    users.map((user) => [idOf(user._id), user]),
+  );
+  return targets.map((target) => {
+    const employee = usersById.get(idOf(target.employeeId));
+    return {
+      ...target,
+      employeeCode:
+        employee?.employeeCode ?? target.employeeCode ?? "",
+    };
+  });
+};
 
 export const getMonthlyReports = async ({ users, year }) => {
   const range = {
@@ -607,3 +648,5 @@ export const saveMonthlyTargetForAllUsers = async ({ input, actorId }) => {
 export const getTargetById = (id) => ProductivityTarget.findById(id);
 export const findMonthlyTarget = (employeeId, month, year) =>
   ProductivityTarget.findOne({ employeeId, month, year });
+export const deleteMonthlyTarget = (id, employeeId) =>
+  ProductivityTarget.findOneAndDelete({ _id: id, employeeId });
