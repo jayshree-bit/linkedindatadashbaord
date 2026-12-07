@@ -18,7 +18,7 @@ const server = createServer(app);
 
 // Exact origins, no trailing slash
 const allowedOrigins = [
-  process.env.CLIENT_URL || 'https://prospectdash.netlify.app',
+  process.env.CLIENT_URL || '',
   'http://localhost:5173', 'http://192.168.1.142:5173' // Vite dev, remove if unused
 ].map((url) => url.replace(/\/+$/, ''));
 
@@ -92,12 +92,30 @@ app.use((err, req, res, next) => {
 });
 
 
-await connectDB();
-await seed();
 
 const PORT = process.env.PORT || 5000;
 
-server.listen(PORT, '0.0.0.0', () => {
-  console.log(`API running on http://localhost:${PORT}`);
-  console.log(`Network API: http://192.168.1.142:${PORT}`);
-});
+async function startServer() {
+  try {
+    console.log("STEP 1: Connecting to MongoDB...");
+    await connectDB();
+
+    console.log("STEP 2: MongoDB connected successfully.");
+
+    console.log("STEP 3: Running seed...");
+    await seed();
+
+    console.log("STEP 4: Seed completed.");
+
+    server.listen(PORT, "0.0.0.0", () => {
+      console.log(`Backend running on port ${PORT}`);
+    });
+
+  } catch (error) {
+    console.error("BACKEND STARTUP ERROR:");
+    console.error(error.stack || error);
+    process.exit(1);
+  }
+}
+
+startServer();
