@@ -25,6 +25,7 @@ import ProductivityAttendance from "./pages/ProductivityAttendance";
 import ProductivityTargets from "./pages/ProductivityTargets";
 import ProductivityReports from "./pages/ProductivityReports";
 import ProductivityApprovals from "./pages/ProductivityApprovals";
+import ProductivityAdjustments from "./pages/ProductivityAdjustments";
 import QualityConsolePage from "./pages/QualityConsolePage";
 
 const getLandingPath = (user) => {
@@ -210,6 +211,14 @@ export default function App() {
           element={
             <ProtectedRoute resource="productivity">
               <ProductivityTargets />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/productivity/adjustments"
+          element={
+            <ProtectedRoute resource="productivity">
+              <ProductivityAdjustments />
             </ProtectedRoute>
           }
         />

@@ -78,6 +78,12 @@ const slice = createSlice({
     profileUpdated(state, action) {
   state.user = action.payload;
 },
+    sessionEnded(state) {
+      state.user = null;
+      state.error = null;
+      state.initialized = true;
+      state.loading = false;
+    },
   },
 
   extraReducers: (builder) => {
@@ -129,7 +135,7 @@ const slice = createSlice({
   },
 });
 
-export const { clearAuthError, profileUpdated } = slice.actions;
+export const { clearAuthError, profileUpdated, sessionEnded } = slice.actions;
 
 export const can = (user, resource, action) => {
   const override = user?.permissionOverrides?.[resource]?.[action];

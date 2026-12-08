@@ -20,6 +20,7 @@ const productivityMonthlyScoreSchema = new mongoose.Schema(
     dailyTarget: { type: Number, default: null, min: 0 },
     netDays: { type: Number, default: null, min: 0 },
     cdqaCount: { type: Number, required: true, min: 0 },
+    overallCDQA: { type: Number, default: null, min: 0 },
     convertedProductivity: { type: Number, default: null, min: 0 },
     productivityPercentage: { type: Number, default: null, min: 0 },
     productivityPoints: { type: Number, required: true, min: 0 },

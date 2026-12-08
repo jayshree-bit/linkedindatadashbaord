@@ -1,6 +1,7 @@
 import User from "../models/User.js";
 import ProductivityTarget from "../models/ProductivityTarget.js";
 import ProductivityMonthlyApproval from "../models/ProductivityMonthlyApproval.js";
+import ProductivityMonthlyAdjustment from "../models/ProductivityMonthlyAdjustment.js";
 import ProductivityAttendanceRecord from "../models/ProductivityAttendanceRecord.js";
 import Cdqa from "../models/Cdqa.js";
 import Cd from "../models/Cd.js";
@@ -169,6 +170,19 @@ export const getConversionBreakdown = ({ cdqa = 0, cd = 0, abm = 0 } = {}) => {
   };
 };
 
+export const getOverallCdqa = ({
+  cdqaConverted = 0,
+  cdConverted = 0,
+  abmConverted = 0,
+  adjustmentCount = 0,
+} = {}) =>
+  round(
+    (Number(cdqaConverted) || 0) +
+      (Number(cdConverted) || 0) +
+      (Number(abmConverted) || 0) +
+      (Number(adjustmentCount) || 0),
+  );
+
 const buildEmployeeReport = (
   user,
   target,
@@ -178,6 +192,7 @@ const buildEmployeeReport = (
   currentShift,
   approval,
   importedAttendance,
+  adjustmentCount = 0,
 ) => {
   const numberOfDays = new Date(Date.UTC(year, month, 0)).getUTCDate();
   const dailyTarget = target?.dailyTarget || 0;
@@ -287,6 +302,11 @@ const buildEmployeeReport = (
     cdqaConverted: monthlyConversions.cdqaConverted,
     cdConverted: monthlyConversions.cdConverted,
     abmConverted: monthlyConversions.abmConverted,
+    adjustmentCount,
+    overallCDQA: getOverallCdqa({
+      ...monthlyConversions,
+      adjustmentCount,
+    }),
     convertedProductivity,
     attendanceAbsenceDays,
     attendanceBonus,
@@ -315,6 +335,8 @@ const summarizeTeam = (employeeRows) => {
       result.cdqaConverted += employee.cdqaConverted;
       result.cdConverted += employee.cdConverted;
       result.abmConverted += employee.abmConverted;
+      result.adjustmentCount += employee.adjustmentCount;
+      result.overallCDQA += employee.overallCDQA;
       result.convertedProductivity += employee.convertedProductivity;
       result.attendanceAbsenceDays += employee.attendanceAbsenceDays;
       result.attendanceBonus += employee.attendanceBonus;
@@ -330,6 +352,8 @@ const summarizeTeam = (employeeRows) => {
       cdqaConverted: 0,
       cdConverted: 0,
       abmConverted: 0,
+      adjustmentCount: 0,
+      overallCDQA: 0,
       convertedProductivity: 0,
       attendanceAbsenceDays: 0,
       attendanceBonus: 0,
@@ -341,6 +365,7 @@ const summarizeTeam = (employeeRows) => {
   totals.cdqaConverted = round(totals.cdqaConverted);
   totals.cdConverted = round(totals.cdConverted);
   totals.abmConverted = round(totals.abmConverted);
+  totals.overallCDQA = round(totals.overallCDQA);
   totals.convertedProductivity = round(totals.convertedProductivity);
   totals.attendanceBonus = round(totals.attendanceBonus);
   totals.actual = round(totals.actual);
@@ -357,6 +382,11 @@ export const getMonthlyOverview = async ({ users, month, year, employeeId }) => 
   const counts = await collectUploads(users, range);
   const targets = await getTargetMap(users, month, year);
   const approvals = await ProductivityMonthlyApproval.find({
+    employeeId: { $in: users.map((user) => user._id) },
+    month,
+    year,
+  }).lean();
+  const adjustments = await ProductivityMonthlyAdjustment.find({
     employeeId: { $in: users.map((user) => user._id) },
     month,
     year,
@@ -383,6 +413,12 @@ export const getMonthlyOverview = async ({ users, month, year, employeeId }) => 
       approval,
     ]),
   );
+  const adjustmentMap = new Map(
+    adjustments.map((adjustment) => [
+      idOf(adjustment.employeeId),
+      adjustment.adjustmentCount,
+    ]),
+  );
   const currentShift = shiftDateNow();
   const employeeRows = users.map((user) =>
     buildEmployeeReport(
@@ -394,6 +430,7 @@ export const getMonthlyOverview = async ({ users, month, year, employeeId }) => 
       currentShift,
       approvalMap.get(`${idOf(user._id)}:${month}:${year}`),
       attendanceByEmployee.get(idOf(user._id)),
+      adjustmentMap.get(idOf(user._id)) || 0,
     ),
   );
   const selected = employeeId
@@ -515,6 +552,10 @@ export const getMonthlyReports = async ({ users, year }) => {
     employeeId: { $in: users.map((user) => user._id) },
     year,
   }).lean();
+  const adjustments = await ProductivityMonthlyAdjustment.find({
+    employeeId: { $in: users.map((user) => user._id) },
+    year,
+  }).lean();
   const approvalMap = new Map(
     approvals.map((approval) => [
       `${idOf(approval.employeeId)}:${approval.month}`,
@@ -523,6 +564,12 @@ export const getMonthlyReports = async ({ users, year }) => {
   );
   const targetMap = new Map(
     targets.map((target) => [`${idOf(target.employeeId)}:${target.month}`, target]),
+  );
+  const adjustmentMap = new Map(
+    adjustments.map((adjustment) => [
+      `${idOf(adjustment.employeeId)}:${adjustment.month}`,
+      adjustment.adjustmentCount,
+    ]),
   );
 
   return Array.from({ length: 12 }, (_, index) => {
@@ -541,6 +588,8 @@ export const getMonthlyReports = async ({ users, year }) => {
         year,
         shiftDateNow(),
         approvalMap.get(`${idOf(user._id)}:${month}`),
+        undefined,
+        adjustmentMap.get(`${idOf(user._id)}:${month}`) || 0,
       );
       const { dailyRows, ...summary } = report;
       return summary;

@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
+import { useAuth } from "../context/AuthContext";
 import {
   getProductivityOverview,
   getProductivityTargets,
   recalculateMonthlyProductivityScores,
+  saveMonthlyProductivityAdjustment,
 } from "../services/productivityService";
 
 const getCurrentIstPeriod = () => {
@@ -45,6 +47,7 @@ const selectClass =
 
 export default function ProductivityEmployeeDetails() {
   const { employeeId } = useParams();
+  const { user, can } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const defaults = useMemo(getCurrentIstPeriod, []);
   const initialYear = Number(searchParams.get("year")) || defaults.year;
@@ -58,6 +61,11 @@ export default function ProductivityEmployeeDetails() {
   const [configuredTarget, setConfiguredTarget] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [adjustmentInput, setAdjustmentInput] = useState("0");
+  const [adjustmentError, setAdjustmentError] = useState("");
+  const [savingAdjustment, setSavingAdjustment] = useState(false);
+  const canEditAdjustment =
+    can(user, "productivity", "edit") || can(user, "productivity", "team");
 
   useEffect(() => {
     let active = true;
@@ -81,6 +89,7 @@ export default function ProductivityEmployeeDetails() {
           report.employeeReports?.[0] ||
           null;
         setEmployeeReport(selected);
+        setAdjustmentInput(String(selected?.adjustmentCount || 0));
         setMonthlyScore(
           scoreReport.employeeRows?.find(
             (score) => String(score.employeeId) === employeeId,
@@ -157,6 +166,51 @@ export default function ProductivityEmployeeDetails() {
       overall: 0,
     },
   );
+  const adjustmentCount = Number(employeeReport?.adjustmentCount) || 0;
+  totals.adjustmentCount = adjustmentCount;
+  totals.overall += adjustmentCount;
+  const saveAdjustment = async (event) => {
+    event.preventDefault();
+    setAdjustmentError("");
+    const count = Number(adjustmentInput);
+    if (
+      adjustmentInput.trim() === "" ||
+      !Number.isSafeInteger(count) ||
+      count < 0
+    ) {
+      setAdjustmentError("Adjustment count must be a non-negative whole number.");
+      return;
+    }
+    setSavingAdjustment(true);
+    try {
+      const adjustment = await saveMonthlyProductivityAdjustment({
+        employeeId,
+        month,
+        year,
+        adjustmentCount: count,
+      });
+      const scoreReport = await recalculateMonthlyProductivityScores({
+        employeeId,
+        month,
+        year,
+      });
+      setMonthlyScore(
+        scoreReport.employeeRows?.find(
+          (score) => String(score.employeeId) === employeeId,
+        ) || null,
+      );
+      setEmployeeReport((current) =>
+        current ? { ...current, adjustmentCount: adjustment.adjustmentCount } : current,
+      );
+      setAdjustmentInput(String(adjustment.adjustmentCount));
+    } catch (requestError) {
+      setAdjustmentError(
+        requestError.response?.data?.message || requestError.message,
+      );
+    } finally {
+      setSavingAdjustment(false);
+    }
+  };
   const updatePeriod = (nextMonth, nextYear) => {
     setMonth(nextMonth);
     setYear(nextYear);
@@ -252,7 +306,14 @@ export default function ProductivityEmployeeDetails() {
               ["CDQA converted", totals.cdqaConverted],
               ["CD converted", totals.cdConverted],
               ["ABM converted", totals.abmConverted],
+              ["Adjustment count", totals.adjustmentCount],
               ["Overall CDQA", totals.overall],
+              [
+                "Productivity %",
+                monthlyScore?.productivityPercentage == null
+                  ? "N/A"
+                  : `${formatNumber(monthlyScore.productivityPercentage)}%`,
+              ],
               ["Monthly target", formatNumber(monthlyTarget)],
               ["Daily target", formatNumber(dailyTarget)],
               ["Net working days", formatNumber(netWorkingDays)],
@@ -269,19 +330,53 @@ export default function ProductivityEmployeeDetails() {
             ))}
           </section>
 
+          {canEditAdjustment && (
+            <form
+              onSubmit={saveAdjustment}
+              className={`${cardClass} flex flex-wrap items-end gap-3`}
+            >
+              <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                Monthly adjustment count
+                <input
+                  className={selectClass}
+                  type="number"
+                  min="0"
+                  step="1"
+                  value={adjustmentInput}
+                  onChange={(event) => setAdjustmentInput(event.target.value)}
+                />
+              </label>
+              <button
+                type="submit"
+                disabled={savingAdjustment}
+                className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {savingAdjustment ? "Saving..." : "Save adjustment"}
+              </button>
+              {adjustmentError && (
+                <p role="alert" className="w-full text-sm text-red-600 dark:text-red-300">
+                  {adjustmentError}
+                </p>
+              )}
+            </form>
+          )}
+
           <section className={`${cardClass} overflow-x-auto`}>
             <div className="mb-4">
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">
                 Daily counts and conversions
               </h2>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Overall CDQA = CDQA converted + CD converted + ABM converted.
+                Monthly Overall CDQA = CDQA converted + CD converted + ABM
+                converted + monthly adjustment count. Adjustments are not
+                assigned to a specific day. Productivity % = Overall CDQA ÷
+                monthly target × 100.
                 CD conversion uses count ÷ 2.5; ABM conversion uses count ÷ 10.
                 Daily target is monthly target ÷ net working days; finalized
                 months use the archived target.
               </p>
             </div>
-            <table className="min-w-[1000px] w-full text-left text-sm">
+            <table className="min-w-[1150px] w-full text-left text-sm">
               <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-800 dark:text-slate-400">
                 <tr>
                   {[
@@ -293,6 +388,7 @@ export default function ProductivityEmployeeDetails() {
                     "CD converted",
                     "ABM count",
                     "ABM converted",
+                    "Adjustment count",
                     "Overall CDQA",
                     "Target status",
                   ].map((heading) => (
@@ -326,6 +422,7 @@ export default function ProductivityEmployeeDetails() {
                       <td className="px-3 py-2.5">
                         {formatNumber(conversions.abm)}
                       </td>
+                      <td className="px-3 py-2.5">—</td>
                       <td className="px-3 py-2.5 font-bold">
                         {formatNumber(conversions.overall)}
                       </td>
@@ -358,6 +455,7 @@ export default function ProductivityEmployeeDetails() {
                   <td className="px-3 py-3">{formatNumber(totals.cdConverted)}</td>
                   <td className="px-3 py-3">{formatNumber(totals.abmCount)}</td>
                   <td className="px-3 py-3">{formatNumber(totals.abmConverted)}</td>
+                  <td className="px-3 py-3">{formatNumber(totals.adjustmentCount)}</td>
                   <td className="px-3 py-3">{formatNumber(totals.overall)}</td>
                   <td className="px-3 py-3">—</td>
                 </tr>

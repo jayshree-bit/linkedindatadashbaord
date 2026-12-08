@@ -42,8 +42,10 @@ const getScoreSnapshot = (user, report, month, year, existing = null) => {
       ? Number(report.managerPoints)
       : existing?.managerPoints ?? 0;
   const attendancePoints = Number(report.attendanceBonus) || 0;
+  const overallCDQA =
+    Number(report.overallCDQA ?? report.convertedProductivity) || 0;
   const score = calculateMonthlyScore({
-    cdqaCount: report.cdqa,
+    cdqaCount: overallCDQA,
     monthlyTarget: target,
     qualityPoints,
     attendancePoints,
@@ -80,7 +82,8 @@ const getScoreSnapshot = (user, report, month, year, existing = null) => {
       report.dailyTarget == null ? null : Number(report.dailyTarget),
     netDays: report.netDays == null ? null : Number(report.netDays),
     cdqaCount: Number(report.cdqa) || 0,
-    convertedProductivity: Number(report.convertedProductivity) || 0,
+    overallCDQA,
+    convertedProductivity: overallCDQA,
     ...score,
     qualityPercentage,
     qualityPoints,
@@ -112,7 +115,38 @@ const persistLiveScore = async ({ user, report, month, year }) => {
   const key = { employeeId: user._id, month, year };
   const existing = await ProductivityMonthlyScore.findOne(key);
   if (existing?.isFinalized) {
-    return (await ensureArchivedIncentive(existing)).toObject();
+    const overallCDQA =
+      Number(report.overallCDQA ?? report.convertedProductivity) || 0;
+    const score = calculateMonthlyScore({
+      cdqaCount: overallCDQA,
+      monthlyTarget:
+        existing.monthlyTarget == null ? null : Number(existing.monthlyTarget),
+      qualityPoints: existing.qualityPoints,
+      attendancePoints: existing.attendancePoints,
+      managerPoints: existing.managerPoints,
+    });
+    const totalScore = round(
+      score.productivityPoints +
+        Number(existing.qualityPoints || 0) +
+        Number(existing.attendancePoints || 0) +
+        Number(existing.managerPoints || 0),
+    );
+    Object.assign(existing, {
+      overallCDQA,
+      convertedProductivity: overallCDQA,
+      productivityPercentage: score.productivityPercentage,
+      productivityPoints: score.productivityPoints,
+      totalScore,
+      ...calculateMonthlyIncentive({
+        designation: existing.designation,
+        dateOfJoining: existing.dateOfJoining,
+        finalPoints: totalScore,
+        month,
+        year,
+      }),
+    });
+    await existing.save();
+    return existing.toObject();
   }
 
   const snapshot = getScoreSnapshot(user, report, month, year, existing);
@@ -305,7 +339,10 @@ export const updateMonthlyManagerPoints = async ({
   record.managerPointsUpdatedBy = actorId;
   record.managerPointsUpdatedAt = new Date();
   record.totalScore = calculateMonthlyScore({
-    cdqaCount: record.cdqaCount,
+    cdqaCount:
+      record.overallCDQA ??
+      record.convertedProductivity ??
+      record.cdqaCount,
     monthlyTarget: record.monthlyTarget,
     qualityPoints: record.qualityPoints,
     attendancePoints: record.attendancePoints,

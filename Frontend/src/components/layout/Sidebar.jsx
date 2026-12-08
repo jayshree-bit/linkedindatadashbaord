@@ -74,6 +74,12 @@ const navigation = [
           },
           { name: "Monthly Reports", path: "/productivity/reports/monthly" },
           { name: "Employee Reports", path: "/productivity/reports/employees" },
+          {
+            name: "Adjustment Counts",
+            path: "/productivity/adjustments",
+            resource: "productivity",
+            actions: ["edit", "team"],
+          },
         ],
       },
     ],
@@ -219,7 +225,11 @@ export default function Sidebar({ user, isOpen, onClose }) {
                 ...item,
                 children: item.children?.filter((child) =>
                   child.resource
-                    ? can(user, child.resource, child.action || "view")
+                    ? child.actions
+                      ? child.actions.some((action) =>
+                          can(user, child.resource, action),
+                        )
+                      : can(user, child.resource, child.action || "view")
                     : child.action
                       ? can(user, item.resource, child.action)
                       : true,

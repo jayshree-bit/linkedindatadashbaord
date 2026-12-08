@@ -62,6 +62,11 @@ test("applies designation-specific amounts and requires minimum final points", (
     designation: "Subject Matter Expert (SME)",
     finalPoints: 90,
   });
+  const highScoreSme = calculateMonthlyIncentive({
+    ...common,
+    designation: "Subject Matter Expert (SME)",
+    finalPoints: 200,
+  });
   const seniorResearch = calculateMonthlyIncentive({
     ...common,
     designation: "Senior Research Analyst",
@@ -76,11 +81,12 @@ test("applies designation-specific amounts and requires minimum final points", (
   assert.equal(sme.monthlyIncentive, 7000);
   assert.equal(sme.incentiveEligible, true);
   assert.equal(sme.incentiveAmount, 6300);
+  assert.equal(highScoreSme.incentiveAmount, 7000);
   assert.equal(seniorResearch.incentiveEligible, false);
   assert.equal(seniorResearch.incentiveAmount, 0);
 });
 
-test("reports invalid or future joining dates and does not cap qualifying incentives", () => {
+test("reports invalid or future joining dates and caps qualifying incentives", () => {
   const common = {
     designation: "Research Analyst",
     finalPoints: 120,
@@ -103,7 +109,7 @@ test("reports invalid or future joining dates and does not cap qualifying incent
   assert.equal(missingDate.incentiveEligible, false);
   assert.equal(missingDate.incentiveCompletedMonths, null);
   assert.equal(futureDate.incentiveEligible, false);
-  assert.equal(highScore.incentiveAmount, 6000);
+  assert.equal(highScore.incentiveAmount, 5000);
 });
 
 test("counts completed calendar months and clamps month-end anniversaries", () => {

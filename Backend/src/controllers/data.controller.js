@@ -6,7 +6,7 @@ import User from '../models/User.js';
 import mongoose from 'mongoose';
 import { logUserActivity } from "../services/userActivity.service.js";
 import { emitImportCompleted } from '../utils/importNotifications.js';
-const PY_URL = process.env.PY_SCRAPER_URL || "http://192.168.1.142:8000";
+const PY_URL = process.env.PY_SCRAPER_URL || "http://192.168.1.142:9000";
 const DOMAIN_HISTORY_API_URL =
   process.env.DOMAIN_HISTORY_API_URL ||
   "http://192.168.1.142:7000/api/history";

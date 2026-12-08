@@ -598,7 +598,7 @@ function EmployeePerformanceCard({
               </div>
             </Link>
 
-         
+
 <div
   className={`group relative shrink-0 overflow-hidden rounded-xl border px-4 py-3 text-right shadow-md transition-all duration-500 hover:-translate-y-1 hover:shadow-xl ${
     record.isFinalized

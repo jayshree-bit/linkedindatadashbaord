@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
 import mongoose from "mongoose";
 import ProductivityMonthlyApproval from "../models/ProductivityMonthlyApproval.js";
+import ProductivityMonthlyAdjustment from "../models/ProductivityMonthlyAdjustment.js";
 import ProductivityMonthlyScore from "../models/ProductivityMonthlyScore.js";
 import ProductivityAttendanceRecord from "../models/ProductivityAttendanceRecord.js";
 import * as productivity from "../services/productivity.service.js";
@@ -395,6 +396,55 @@ export const updateMonthlyManagerPoints = withErrorHandling(async (req, res) => 
   res.json(updated);
 });
 
+export const updateMonthlyAdjustment = withErrorHandling(async (req, res) => {
+  if (!hasTeamAccess(req.user) && !hasPermission(req.user, "productivity", "edit")) {
+    const error = new Error("Productivity edit permission is required to update adjustment counts.");
+    error.status = 403;
+    throw error;
+  }
+  const employeeId = String(req.body?.employeeId || "");
+  const month = Number(req.body?.month);
+  const year = Number(req.body?.year);
+  const adjustmentValue = req.body?.adjustmentCount;
+  const adjustmentCount = Number(adjustmentValue);
+  if (!mongoose.isValidObjectId(employeeId)) {
+    const error = new Error("A valid employee is required.");
+    error.status = 400;
+    throw error;
+  }
+  if (!Number.isInteger(month) || month < 1 || month > 12) {
+    const error = new Error("Month must be a number from 1 to 12.");
+    error.status = 400;
+    throw error;
+  }
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+    const error = new Error("Year must be between 2000 and 2100.");
+    error.status = 400;
+    throw error;
+  }
+  if (
+    adjustmentValue == null ||
+    String(adjustmentValue).trim() === "" ||
+    !Number.isSafeInteger(adjustmentCount) ||
+    adjustmentCount < 0
+  ) {
+    const error = new Error("Adjustment count must be a non-negative whole number.");
+    error.status = 400;
+    throw error;
+  }
+  const [employee] = await visibleUsers(req, employeeId);
+  const key = { employeeId: employee._id, month, year };
+  const adjustment = await ProductivityMonthlyAdjustment.findOneAndUpdate(
+    key,
+    {
+      $set: { adjustmentCount, updatedBy: req.user._id },
+      $setOnInsert: { createdBy: req.user._id },
+    },
+    { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
+  );
+  res.json(adjustment);
+});
+
 export const yearlyReports = withErrorHandling(async (req, res) => {
   const { year } = readMonthYear(req);
   const users = await visibleUsers(req, req.query.employeeId);
@@ -507,7 +557,7 @@ export const approveMonthlyReview = withErrorHandling(async (req, res) => {
     managerPoints,
     absentDays: employeeReport.attendanceAbsenceDays,
     attendancePoint: getAttendanceBonus(employeeReport.attendanceAbsenceDays),
-    convertedProductivity: employeeReport.convertedProductivity,
+    convertedProductivity: employeeReport.overallCDQA,
     uploads: {
       cdqa: employeeReport.cdqa,
       cd: employeeReport.cd,
@@ -570,6 +620,8 @@ export const exportReport = withErrorHandling(async (req, res) => {
     "CD Conversion",
     "ABM Count",
     "ABM Conversion",
+    "Adjustment Count",
+    "Overall CDQA",
     "Overall Productivity",
     "Productivity %",
     "Productivity Points",
@@ -619,6 +671,8 @@ export const exportReport = withErrorHandling(async (req, res) => {
       employee.cdConverted,
       employee.abm,
       employee.abmConverted,
+      employee.adjustmentCount,
+      employee.overallCDQA,
       score.convertedProductivity,
       score.productivityPercentage,
       score.productivityPoints,
@@ -653,6 +707,7 @@ export const exportReport = withErrorHandling(async (req, res) => {
     "CD converted",
     "ABM Count",
     "ABM converted",
+    "Adjustment Count",
     "Overall CDQA",
     "Daily Target",
     "Daily Productivity %",
@@ -673,6 +728,7 @@ export const exportReport = withErrorHandling(async (req, res) => {
         row.cdConverted,
         row.abm,
         row.abmConverted,
+        0,
         row.actual,
         row.dailyTarget,
         row.achievementPercentage,
@@ -693,7 +749,8 @@ export const exportReport = withErrorHandling(async (req, res) => {
       employee.cdConverted,
       employee.abm,
       employee.abmConverted,
-      score.convertedProductivity,
+      employee.adjustmentCount,
+      employee.overallCDQA,
       score.monthlyTarget,
       score.productivityPercentage,
       "Monthly",

@@ -4,13 +4,21 @@ import { useLocation, useNavigate } from "react-router-dom";
 import {
   Bell,
   ChevronDown,
+  Eye,
+  EyeOff,
   LogOut,
+  LockKeyhole,
   Menu,
   Moon,
   Sun,
   X,
 } from "lucide-react";
-import { can, logoutUser, profileUpdated } from "../../features/authSlice";
+import {
+  can,
+  logoutUser,
+  profileUpdated,
+  sessionEnded,
+} from "../../features/authSlice";
 import { io } from "socket.io-client";
 import {
   fetchNotifications,
@@ -19,7 +27,7 @@ import {
   addNotification,
 } from "../../features/notificationSlice";
 import { uploadProfilePhoto } from "../../services/profileService";
-import { updateMyProfile } from "../../features/usersSlice";
+import { changePassword, updateMyProfile } from "../../features/usersSlice";
 import { getNotificationPresentation } from "../../utils/notificationPresentation";
 function getInitialTheme() {
   try {
@@ -61,6 +69,67 @@ const [profilePhone, setProfilePhone] = useState(user?.phone || "");
 const [savingProfile, setSavingProfile] = useState(false);
 const [profileSaveError, setProfileSaveError] = useState("");
 const [profileSaveSuccess, setProfileSaveSuccess] = useState("");
+const [changingPassword, setChangingPassword] = useState(false);
+const [currentPassword, setCurrentPassword] = useState("");
+const [newPassword, setNewPassword] = useState("");
+const [confirmNewPassword, setConfirmNewPassword] = useState("");
+const [visiblePasswordFields, setVisiblePasswordFields] = useState({});
+const [passwordSaveError, setPasswordSaveError] = useState("");
+const [passwordSaveSuccess, setPasswordSaveSuccess] = useState("");
+const [savingPassword, setSavingPassword] = useState(false);
+const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
+const [changePasswordModalOpen, setChangePasswordModalOpen] = useState(false);
+const resetPasswordForm = () => {
+  setChangingPassword(false);
+  setCurrentPassword("");
+  setNewPassword("");
+  setConfirmNewPassword("");
+  setVisiblePasswordFields({});
+  setPasswordSaveError("");
+  setPasswordSaveSuccess("");
+};
+
+const handleChangePassword = async (event) => {
+  event.preventDefault();
+  setPasswordSaveError("");
+  setPasswordSaveSuccess("");
+
+  if (newPassword.length < 8) {
+    setPasswordSaveError("New password must be at least 8 characters.");
+    return;
+  }
+  if (newPassword !== confirmNewPassword) {
+    setPasswordSaveError("New password and confirmation do not match.");
+    return;
+  }
+
+  setSavingPassword(true);
+  try {
+    const result = await dispatch(
+      changePassword({ currentPassword, newPassword }),
+    ).unwrap();
+    dispatch(sessionEnded());
+  resetPasswordForm();
+setChangePasswordModalOpen(false);
+setProfileOpen(false);
+setProfileDropdownOpen(false);
+    navigate("/login", {
+      replace: true,
+      state: {
+        loginNotice:
+          result.message || "Password changed successfully. Please sign in again.",
+      },
+    });
+  } catch (requestError) {
+    setPasswordSaveError(
+      typeof requestError === "string"
+        ? requestError
+        : requestError?.message || "Failed to change password.",
+    );
+  } finally {
+    setSavingPassword(false);
+  }
+};
 
 const handleEditProfile = () => {
   setProfileName(user?.name || "");
@@ -479,39 +548,71 @@ dispatch(profileUpdated(result.user));
             <div className="hidden h-9 w-px bg-slate-200 dark:bg-slate-700 sm:block" />
 
             {/* User profile */}
-            <button
-              type="button"
-              onClick={() => setProfileOpen(true)}
-              aria-label="Open user profile"
-              className="flex items-center gap-2 rounded-full border border-slate-200 py-1 pl-1 pr-2 text-left transition hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-orange-500 dark:border-slate-700 dark:hover:bg-slate-800"
-            >
-              <div className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-orange-500 to-amber-600 text-sm font-bold text-white">
-                {profilePhotoSrc && failedProfilePhotoSrc !== profilePhotoSrc ? (
-                  <img
-                    src={profilePhotoSrc}
-                    alt=""
-                    className="h-full w-full object-cover"
-                    onError={() => setFailedProfilePhotoSrc(profilePhotoSrc)}
-                  />
-                ) : (
-                  <span aria-hidden="true">{initials}</span>
-                )}
-              </div>
+           {/* User profile dropdown */}
+<div className="relative">
+  <button
+    type="button"
+    onClick={() => setProfileDropdownOpen((prev) => !prev)}
+    aria-expanded={profileDropdownOpen}
+    aria-label="Open user menu"
+    className="flex items-center gap-2 rounded-full border border-slate-200 py-1 pl-1 pr-2 text-left transition hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800"
+  >
+    <div className="flex h-9 w-9 items-center justify-center overflow-hidden rounded-full bg-gradient-to-br from-orange-500 to-amber-600 text-sm font-bold text-white">
+      {profilePhotoSrc && failedProfilePhotoSrc !== profilePhotoSrc ? (
+        <img
+          src={profilePhotoSrc}
+          alt=""
+          className="h-full w-full object-cover"
+          onError={() => setFailedProfilePhotoSrc(profilePhotoSrc)}
+        />
+      ) : (
+        <span>{initials}</span>
+      )}
+    </div>
 
-              <div className="hidden max-w-32 sm:block">
-                <p className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
-                  {user?.name || user?.username || "User"}
-                </p>
-                <p className="truncate text-xs text-slate-500 dark:text-slate-400">
-                  {user?.role?.name || "Member"}
-                </p>
-              </div>
-              <ChevronDown
-                aria-hidden="true"
-                className="hidden text-slate-400 sm:block"
-                size={15}
-              />
-            </button>
+    <div className="hidden max-w-32 sm:block">
+      <p className="truncate text-sm font-semibold text-slate-800 dark:text-slate-100">
+        {user?.name || user?.username || "User"}
+      </p>
+      <p className="truncate text-xs text-slate-500 dark:text-slate-400">
+        {user?.role?.name || "Member"}
+      </p>
+    </div>
+
+    <ChevronDown size={15} className="text-slate-400" />
+  </button>
+
+  {profileDropdownOpen && (
+    <div className="absolute right-0 top-12 z-50 w-56 overflow-hidden rounded-xl border border-slate-200 bg-white py-2 shadow-xl dark:border-slate-700 dark:bg-slate-900">
+
+      <button
+        type="button"
+        onClick={() => {
+          setProfileDropdownOpen(false);
+          handleEditProfile();
+          setProfileOpen(true);
+        }}
+        className="flex w-full items-center gap-3 px-4 py-3 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+      >
+        <Eye size={17} />
+        My Profile
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          setProfileDropdownOpen(false);
+          resetPasswordForm();
+          setChangePasswordModalOpen(true);
+        }}
+        className="flex w-full items-center gap-3 px-4 py-3 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:text-slate-200 dark:hover:bg-slate-800"
+      >
+        <LockKeyhole size={17} />
+        Change Password
+      </button>
+    </div>
+  )}
+</div>
 
             {/* Logout */}
             <button
@@ -563,6 +664,7 @@ dispatch(profileUpdated(result.user));
             setEditingProfile(false);
             setProfileSaveError("");
             setProfileSaveSuccess("");
+            resetPasswordForm();
           }}
           aria-label="Close profile"
           className="rounded-lg p-2 text-xl text-slate-500 transition hover:bg-slate-200 dark:hover:bg-slate-700"
@@ -666,6 +768,8 @@ dispatch(profileUpdated(result.user));
             {profileSaveSuccess}
           </div>
         )}
+
+    
 
         {/* Account information */}
         <div className="space-y-4">
@@ -827,7 +931,7 @@ dispatch(profileUpdated(result.user));
             ))}
           </div>
         </div>
-
+ 
         {/* Action buttons */}
         <div className="mt-6 flex flex-wrap justify-end gap-3 border-t border-slate-200 pt-5 dark:border-slate-700">
           {editingProfile ? (
@@ -851,19 +955,190 @@ dispatch(profileUpdated(result.user));
               </button>
             </>
           ) : (
-            <button
-              type="button"
-              onClick={handleEditProfile}
-              className="rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700"
-            >
-              Edit Profile
-            </button>
+            <>
+              {!changingPassword && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPasswordSaveError("");
+                    setPasswordSaveSuccess("");
+                    setChangingPassword(true);
+                  }}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800"
+                >
+                  <LockKeyhole size={16} aria-hidden="true" />
+                  Change Password
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleEditProfile}
+                className="rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+              >
+                Edit Profile
+              </button>
+            </>
           )}
         </div>
       </div>
     </div>
   </div>
 )}
+
+
+ {changePasswordModalOpen && (
+  <div
+    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm"
+    onClick={() => {
+      if (!savingPassword) {
+        setChangePasswordModalOpen(false);
+        resetPasswordForm();
+      }
+    }}
+  >
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="change-password-title"
+      onClick={(e) => e.stopPropagation()}
+      className="w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900"
+    >
+      <div className="flex items-center justify-between border-b border-slate-200 px-6 py-5 dark:border-slate-700">
+        <div>
+          <h2
+            id="change-password-title"
+            className="text-lg font-bold text-slate-900 dark:text-white"
+          >
+            Change Password
+          </h2>
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Update your account password securely.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={savingPassword}
+          onClick={() => {
+            setChangePasswordModalOpen(false);
+            resetPasswordForm();
+          }}
+          className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+        >
+          <X size={20} />
+        </button>
+      </div>
+
+      <form onSubmit={handleChangePassword} className="space-y-4 p-6">
+        {[
+          {
+            id: "current-password",
+            label: "Current Password",
+            value: currentPassword,
+            setValue: setCurrentPassword,
+            autoComplete: "current-password",
+          },
+          {
+            id: "new-password",
+            label: "New Password",
+            value: newPassword,
+            setValue: setNewPassword,
+            autoComplete: "new-password",
+          },
+          {
+            id: "confirm-new-password",
+            label: "Confirm New Password",
+            value: confirmNewPassword,
+            setValue: setConfirmNewPassword,
+            autoComplete: "new-password",
+          },
+        ].map((field) => (
+          <div key={field.id}>
+            <label
+              htmlFor={field.id}
+              className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-300"
+            >
+              {field.label}
+            </label>
+
+            <div className="relative">
+              <input
+                id={field.id}
+                type={visiblePasswordFields[field.id] ? "text" : "password"}
+                autoComplete={field.autoComplete}
+                required
+                minLength={
+                  field.id === "current-password" ? undefined : 8
+                }
+                value={field.value}
+                onChange={(e) => field.setValue(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 pr-11 text-sm text-slate-800 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:ring-indigo-950"
+              />
+
+              <button
+                type="button"
+                aria-label={
+                  visiblePasswordFields[field.id]
+                    ? "Hide password"
+                    : "Show password"
+                }
+                onClick={() =>
+                  setVisiblePasswordFields((prev) => ({
+                    ...prev,
+                    [field.id]: !prev[field.id],
+                  }))
+                }
+                className="absolute inset-y-0 right-0 flex items-center px-3 text-slate-400 hover:text-indigo-600"
+              >
+                {visiblePasswordFields[field.id] ? (
+                  <EyeOff size={18} />
+                ) : (
+                  <Eye size={18} />
+                )}
+              </button>
+            </div>
+          </div>
+        ))}
+
+        {passwordSaveError && (
+          <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-600 dark:bg-red-950/40 dark:text-red-300">
+            {passwordSaveError}
+          </p>
+        )}
+
+        <div className="flex justify-end gap-3 border-t border-slate-200 pt-5 dark:border-slate-700">
+          <button
+            type="button"
+            disabled={savingPassword}
+            onClick={() => {
+              setChangePasswordModalOpen(false);
+              resetPasswordForm();
+            }}
+            className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-600 dark:text-slate-200"
+          >
+            Cancel
+          </button>
+
+          <button
+            type="submit"
+            disabled={
+              savingPassword ||
+              !currentPassword ||
+              !newPassword ||
+              !confirmNewPassword
+            }
+            className="rounded-lg bg-indigo-600 px-5 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {savingPassword ? "Changing..." : "Update Password"}
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+)}
+
+
+
 
     </>
   );

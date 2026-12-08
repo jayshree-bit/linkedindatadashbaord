@@ -64,3 +64,8 @@ export const updateMonthlyManagerPoints = (id, managerPoints) =>
   api
     .put(`${ROOT}/scores/${id}/manager-points`, { managerPoints })
     .then((response) => response.data);
+
+export const saveMonthlyProductivityAdjustment = (adjustment) =>
+  api
+    .put(`${ROOT}/adjustments`, adjustment)
+    .then((response) => response.data);

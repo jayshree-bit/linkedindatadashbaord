@@ -90,7 +90,10 @@ export const calculateMonthlyIncentive = ({
     incentiveThreshold,
     finalPoints: validFinalPoints ? finalPointValue : null,
     incentiveAmount: incentiveEligible
-      ? roundCurrency((finalPointValue / 100) * monthlyIncentive)
+      ? Math.min(
+          roundCurrency((finalPointValue / 100) * monthlyIncentive),
+          monthlyIncentive,
+        )
       : 0,
     incentiveMonth,
     incentiveCompletedMonths,

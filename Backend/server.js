@@ -17,25 +17,35 @@ const app = express();
 const server = createServer(app);
 
 // Exact origins, no trailing slash
+
 const allowedOrigins = [
-  process.env.CLIENT_URL || '',
-  'http://localhost:5173', 'http://192.168.1.142:5173' // Vite dev, remove if unused
-].map((url) => url.replace(/\/+$/, ''));
+  'http://localhost:5173',
+  'http://localhost:5174',
+  'http://192.168.1.142:5173',
+  'http://192.168.1.142:5174',
+  process.env.CLIENT_URL,
+]
+  .filter(Boolean)
+  .map((url) => url.trim().replace(/\/+$/, ''));
+
 
 app.set('trust proxy', 1);
+
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      // No Origin header = curl / server-to-server / same-origin GET
       if (!origin || allowedOrigins.includes(origin)) {
         return callback(null, true);
       }
+
+      console.error('Blocked CORS Origin:', origin);
       return callback(new Error(`CORS blocked: ${origin}`));
     },
     credentials: true,
   })
 );
+
 app.use(
   compression({
     filter: (req, res) =>
@@ -43,12 +53,14 @@ app.use(
   })
 );
 
+
 const io = new Server(server, {
   cors: {
     origin: allowedOrigins,
     credentials: true,
   },
 });
+
 
 // Make io available to controllers through req.app.get('io').
 app.set('io', io);
@@ -93,7 +105,7 @@ app.use((err, req, res, next) => {
 
 
 
-const PORT = process.env.PORT || 5000;
+const PORT = process.env.PORT || 7000;
 
 async function startServer() {
   try {

@@ -100,9 +100,10 @@ export const changePassword = async (req, res, next) => {
 
     user.password = await bcrypt.hash(newPassword, 10);
     await user.save();
+    res.clearCookie("token", clearOptions);
 
     return res.status(200).json({
-      message: "Password changed successfully",
+      message: "Password changed successfully. Please sign in again.",
     });
   } catch (error) {
     next(error);

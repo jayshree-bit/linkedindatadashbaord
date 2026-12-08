@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 import { Eye, EyeOff, Mail, Lock, ShieldCheck, Loader2 } from 'lucide-react';
 
@@ -33,7 +33,9 @@ function initials(name) {
 
 export default function Login() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { login, loading, error } = useAuth();
+  const loginNotice = location.state?.loginNotice;
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -88,6 +90,14 @@ export default function Login() {
           </div>
 
           <form onSubmit={handleSubmit} className="space-y-5">
+            {loginNotice && (
+              <div
+                role="status"
+                className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700"
+              >
+                {loginNotice}
+              </div>
+            )}
             <div>
               <label
                 htmlFor="email"
