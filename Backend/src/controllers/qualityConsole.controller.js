@@ -209,7 +209,9 @@ export const getQualityConsoleStatusSummary = async (req, res, next) => {
       String(req.user?.role?.name || "").toLowerCase() === "admin";
     let users;
     if (adminAccess || hasPermission(req.user, "productivity", "team")) {
-      const allUsers = await User.find()
+      const allUsers = await User.find(
+        adminAccess ? {} : { managerId: req.user._id },
+      )
         .select("_id name username email employeeCode designation profilePhoto managerId")
         .lean();
       users = getProductivityVisibleUsers(

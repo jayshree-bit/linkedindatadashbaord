@@ -50,8 +50,10 @@ const visibleUsers = async (req, employeeId) => {
   if (!hasTeamAccess(req.user)) {
     return [req.user];
   }
-  const allUsers = await productivity.listProductivityUsers();
   const adminAccess = isAdmin(req.user);
+  const allUsers = await productivity.listProductivityUsers(
+    adminAccess ? undefined : req.user._id,
+  );
   const users = getProductivityVisibleUsers(
     allUsers,
     req.user._id,

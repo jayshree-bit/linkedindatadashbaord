@@ -17,6 +17,7 @@ import {
   normalizeAbmDomain,
   normalizeAbmName,
 } from "../utils/abmDuplicates.js";
+import { resolveUploaderEmployeeCode } from "../utils/uploaderEmployeeCode.js";
 
 const ABM_FIELDS = [
   "companyName",
@@ -95,6 +96,10 @@ const normalizeRecord = (source, req) => {
   for (const field of ["disposition", "employeeCode", "employeeName"]) {
     if (!record[field]) throw new Error(`${field} is required.`);
   }
+  record.employeeCode = resolveUploaderEmployeeCode(
+    record.employeeCode,
+    req.user,
+  );
   record.companyNameKey = normalizeAbmName(record.companyName);
   record.domain = normalizeAbmDomain(record.domain);
   record.domainKey = record.domain;
@@ -185,6 +190,7 @@ export const createAbm = async (req, res, next) => {
     return res.status(201).json(saved);
   } catch (error) {
     if (
+      error.status === 400 ||
       error.message?.includes("is required") ||
       error.message === "Company Name or Domain is required." ||
       error.message === "Could not identify the logged-in user."
@@ -212,6 +218,10 @@ export const updateAbm = async (req, res, next) => {
       { ...current.toObject(), ...(req.body || {}) },
       req,
     );
+    const shiftDate = getShiftDate(editedAt);
+    if (shiftDate) {
+      record.date = new Date(`${shiftDate}T00:00:00.000Z`);
+    }
     record.uploadedByName = current.uploadedByName || getUploaderName(req);
     record.uploadedBy = current.uploadedBy || null;
     const existing = await findExisting([record]);
@@ -242,6 +252,7 @@ export const updateAbm = async (req, res, next) => {
     return res.json(current);
   } catch (error) {
     if (
+      error.status === 400 ||
       error.message?.includes("is required") ||
       error.message === "Company Name or Domain is required." ||
       error.message === "Could not identify the logged-in user."

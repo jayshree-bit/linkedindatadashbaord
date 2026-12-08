@@ -96,6 +96,10 @@ export const createCdqaSchema = ({ requireCallVerified = true } = {}) => {
 
   cdqaSchema.index({ createdAt: -1, _id: -1 });
   cdqaSchema.index({ uploadedBy: 1, createdAt: 1 });
+  cdqaSchema.index({ uploadedByName: 1, createdAt: 1 });
+  cdqaSchema.index({ employeeCode: 1, createdAt: 1 });
+  cdqaSchema.index({ emailAddress: 1 });
+  cdqaSchema.index({ linkedinProfileLink: 1 });
   return cdqaSchema;
 };
 

@@ -532,7 +532,7 @@ const dailyCounts = [
   { $project: { _id: 0, date: "$_id", count: 1 } },
 ];
 
-export const getDashboard = async ({ from, to, limit = 10 } = {}) => {
+const getDashboardFromDatabase = async ({ from, to, limit = 10 } = {}) => {
   const top = Math.min(50, Math.max(1, Number.parseInt(limit, 10) || 10));
   const range = parseRange({ from, to });
   const rangeMatch = dateMatch(range);
@@ -666,6 +666,28 @@ export const getDashboard = async ({ from, to, limit = 10 } = {}) => {
       companiesOverTime: c.overTime,
     },
   };
+};
+
+const dashboardRequestsInFlight = new Map();
+
+export const getDashboard = async (options = {}) => {
+  const key = JSON.stringify([
+    options.from || "",
+    options.to || "",
+    options.limit || 10,
+  ]);
+  const pending = dashboardRequestsInFlight.get(key);
+  if (pending) return pending;
+
+  const request = getDashboardFromDatabase(options);
+  dashboardRequestsInFlight.set(key, request);
+  try {
+    return await request;
+  } finally {
+    if (dashboardRequestsInFlight.get(key) === request) {
+      dashboardRequestsInFlight.delete(key);
+    }
+  }
 };
 
 // Remove the prospect from the disqualified list by its ID. Returns true if a document was deleted, false if not found. */

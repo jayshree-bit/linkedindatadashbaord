@@ -7,6 +7,7 @@ import {
   stampShiftUploadRecord,
 } from "../utils/shiftDate.js";
 import { isCallVerifiedMissing } from "../utils/callVerified.js";
+import { resolveUploaderEmployeeCode } from "../utils/uploaderEmployeeCode.js";
 import {
   getChangedFieldNames,
   isCurrentIstMonth,
@@ -284,6 +285,10 @@ const createRecord = async (config, req, res, next) => {
       uploadedAt,
       shiftDate,
     );
+    record.employeeCode = resolveUploaderEmployeeCode(
+      record.employeeCode,
+      req.user,
+    );
     record.uploadedByName = getUploaderName(req);
     record.uploadedBy = req.user?._id || null;
     const verified = String(record.call_verified ?? "").trim();
@@ -316,7 +321,7 @@ const createRecord = async (config, req, res, next) => {
     await publishUploadNotification(req, config, 1);
     return res.status(201).json(saved);
   } catch (error) {
-    if (error.message?.startsWith("Invalid date value")) {
+    if (error.status === 400 || error.message?.startsWith("Invalid date value")) {
       return res.status(400).json({ message: error.message });
     }
     return next(error);
@@ -343,6 +348,14 @@ const updateRecord = async (config, req, res, next) => {
 
     const source = req.body && typeof req.body === "object" ? req.body : {};
     const record = normalizeRecord({ ...current.toObject(), ...source });
+    const shiftDate = getShiftDate(editedAt);
+    if (shiftDate) {
+      record.date = new Date(`${shiftDate}T00:00:00.000Z`);
+    }
+    record.employeeCode = resolveUploaderEmployeeCode(
+      record.employeeCode,
+      req.user,
+    );
     record.uploadedByName = current.uploadedByName || getUploaderName(req);
     record.uploadedBy = current.uploadedBy || null;
     const verified = String(record.call_verified ?? "").trim();
@@ -387,7 +400,7 @@ const updateRecord = async (config, req, res, next) => {
     await current.save();
     return res.json(current);
   } catch (error) {
-    if (error.message?.startsWith("Invalid date value")) {
+    if (error.status === 400 || error.message?.startsWith("Invalid date value")) {
       return res.status(400).json({ message: error.message });
     }
     return next(error);
@@ -458,7 +471,12 @@ const importExcel = async (config, req, res, next) => {
       const updatePatch = normalizeRecord(source, {
         ignoreDate: shiftDate !== null,
       });
+      updatePatch.employeeCode = resolveUploaderEmployeeCode(
+        updatePatch.employeeCode,
+        req.user,
+      );
       const record = stampShiftUploadRecord(updatePatch, uploadedAt, shiftDate);
+      if (shiftDate) updatePatch.date = record.date;
       record.uploadedByName = getUploaderName(req);
       record.uploadedBy = req.user?._id || null;
       const verified = String(record.call_verified ?? "").trim();

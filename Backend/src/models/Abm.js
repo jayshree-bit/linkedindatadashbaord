@@ -34,6 +34,8 @@ const abmSchema = new mongoose.Schema(
 
 abmSchema.index({ createdAt: -1, _id: -1 });
 abmSchema.index({ uploadedBy: 1, createdAt: 1 });
+abmSchema.index({ uploadedByName: 1, createdAt: 1 });
+abmSchema.index({ employeeCode: 1, createdAt: 1 });
 abmSchema.index({ companyNameKey: 1 });
 abmSchema.index({ domainKey: 1 });
 

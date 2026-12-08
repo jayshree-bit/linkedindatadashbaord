@@ -89,7 +89,7 @@ const resolveOwner = (record, identityMaps) => {
   return employeeCode && matches.length === 1 ? matches[0] : null;
 };
 
-const collectUploads = async (users, range) => {
+const collectUploadsFromDatabase = async (users, range) => {
   const counts = new Map();
   if (!users.length) return counts;
 
@@ -147,6 +147,34 @@ const collectUploads = async (users, range) => {
   }
 
   return counts;
+};
+
+const uploadCollectionsInFlight = new Map();
+
+const collectUploads = async (users, range) => {
+  const key = JSON.stringify([
+    range.start.getTime(),
+    range.end.getTime(),
+    users.map((user) => [
+      idOf(user._id),
+      user.name || "",
+      user.username || "",
+      user.email || "",
+      user.employeeCode || "",
+    ]),
+  ]);
+  const pending = uploadCollectionsInFlight.get(key);
+  if (pending) return pending;
+
+  const collection = collectUploadsFromDatabase(users, range);
+  uploadCollectionsInFlight.set(key, collection);
+  try {
+    return await collection;
+  } finally {
+    if (uploadCollectionsInFlight.get(key) === collection) {
+      uploadCollectionsInFlight.delete(key);
+    }
+  }
 };
 
 const getTargetMap = async (users, month, year) => {
@@ -598,8 +626,8 @@ export const getMonthlyReports = async ({ users, year }) => {
   });
 };
 
-export const listProductivityUsers = () =>
-  User.find()
+export const listProductivityUsers = (managerId) =>
+  User.find(managerId ? { managerId } : {})
     .select("_id name username email employeeCode dateOfJoining department designation profilePhoto managerId")
     .sort({ name: 1, email: 1 })
     .lean();
