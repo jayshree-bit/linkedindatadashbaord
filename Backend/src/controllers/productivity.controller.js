@@ -14,6 +14,7 @@ import {
 import { getMonthLifecycle } from "../utils/productivityReview.js";
 import { getProductivityVisibleUsers } from "../utils/productivityAccess.js";
 import { parseAttendanceCsv } from "../utils/attendanceImport.js";
+import { emitAdjustmentNotification } from "../utils/adjustmentNotifications.js";
 
 const isAdmin = (user) =>
   String(user?.role?.name || "").toLowerCase() === "admin";
@@ -398,22 +399,38 @@ export const updateMonthlyManagerPoints = withErrorHandling(async (req, res) => 
   res.json(updated);
 });
 
-export const updateMonthlyAdjustment = withErrorHandling(async (req, res) => {
-  if (!hasTeamAccess(req.user) && !hasPermission(req.user, "productivity", "edit")) {
-    const error = new Error("Productivity edit permission is required to update adjustment counts.");
-    error.status = 403;
-    throw error;
-  }
-  const employeeId = String(req.body?.employeeId || "");
+export const monthlyAdjustmentRequests = withErrorHandling(async (req, res) => {
+  const { month, year } = readMonthYear(req);
+  const teamUsers = hasTeamAccess(req.user) ? await visibleUsers(req) : [];
+  const employeeIds = [
+    ...new Set([
+      String(req.user._id),
+      ...teamUsers.map((user) => String(user._id)),
+    ]),
+  ];
+  const requests = await ProductivityMonthlyAdjustment.find({
+    employeeId: { $in: employeeIds },
+    month,
+    year,
+  })
+    .populate("employeeId", "name employeeCode department managerId")
+    .populate("reviewedBy", "name")
+    .sort({ updatedAt: -1 })
+    .lean();
+  res.json({
+    requests: requests.map((request) => ({
+      ...request,
+      status: request.status || "approved",
+    })),
+  });
+});
+
+export const submitMonthlyAdjustmentRequest = withErrorHandling(async (req, res) => {
   const month = Number(req.body?.month);
   const year = Number(req.body?.year);
   const adjustmentValue = req.body?.adjustmentCount;
   const adjustmentCount = Number(adjustmentValue);
-  if (!mongoose.isValidObjectId(employeeId)) {
-    const error = new Error("A valid employee is required.");
-    error.status = 400;
-    throw error;
-  }
+  const remark = String(req.body?.remark || "").trim();
   if (!Number.isInteger(month) || month < 1 || month > 12) {
     const error = new Error("Month must be a number from 1 to 12.");
     error.status = 400;
@@ -434,17 +451,152 @@ export const updateMonthlyAdjustment = withErrorHandling(async (req, res) => {
     error.status = 400;
     throw error;
   }
-  const [employee] = await visibleUsers(req, employeeId);
-  const key = { employeeId: employee._id, month, year };
-  const adjustment = await ProductivityMonthlyAdjustment.findOneAndUpdate(
-    key,
-    {
-      $set: { adjustmentCount, updatedBy: req.user._id },
-      $setOnInsert: { createdBy: req.user._id },
-    },
-    { new: true, upsert: true, runValidators: true, setDefaultsOnInsert: true },
-  );
+  if (!remark || remark.length > 1000) {
+    const error = new Error("A remark of 1 to 1000 characters is required.");
+    error.status = 400;
+    throw error;
+  }
+  if (!req.user.managerId) {
+    const error = new Error(
+      "Your account has no reporting manager assigned to receive this request.",
+    );
+    error.status = 400;
+    throw error;
+  }
+
+  const key = { employeeId: req.user._id, month, year };
+  const existing = await ProductivityMonthlyAdjustment.findOne(key);
+  if (existing && !["pending", "rejected"].includes(existing.status)) {
+    const error = new Error("This month's adjustment has already been approved.");
+    error.status = 409;
+    throw error;
+  }
+
+  const changes = {
+    adjustmentCount,
+    remark,
+    status: "pending",
+    updatedBy: req.user._id,
+    reviewedBy: null,
+    reviewedAt: null,
+  };
+  let adjustment;
+  if (existing) {
+    adjustment = await ProductivityMonthlyAdjustment.findOneAndUpdate(
+      { ...key, status: existing.status },
+      { $set: changes },
+      { new: true, runValidators: true },
+    );
+    if (!adjustment) {
+      const error = new Error("This adjustment request changed while being updated. Please reload.");
+      error.status = 409;
+      throw error;
+    }
+  } else {
+    adjustment = await new ProductivityMonthlyAdjustment({
+      ...key,
+      ...changes,
+      createdBy: req.user._id,
+    }).save();
+  }
+  await emitAdjustmentNotification(req.app.get("io"), {
+    recipientId: req.user.managerId,
+    type: "adjustment-request",
+    employeeName:
+      req.user.name || req.user.username || req.user.email || "An employee",
+    month,
+    year,
+    adjustmentCount,
+    remark,
+  });
   res.json(adjustment);
+});
+
+export const reviewMonthlyAdjustmentRequest = withErrorHandling(async (req, res) => {
+  if (!hasTeamAccess(req.user)) {
+    const error = new Error("Reporting-manager access is required to review adjustment requests.");
+    error.status = 403;
+    throw error;
+  }
+  const status = String(req.body?.status || "").trim().toLowerCase();
+  if (!["approved", "rejected"].includes(status)) {
+    const error = new Error("Status must be approved or rejected.");
+    error.status = 400;
+    throw error;
+  }
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    const error = new Error("A valid adjustment request is required.");
+    error.status = 400;
+    throw error;
+  }
+  const adjustment = await ProductivityMonthlyAdjustment.findById(req.params.id);
+  if (!adjustment) {
+    const error = new Error("Adjustment request not found.");
+    error.status = 404;
+    throw error;
+  }
+  if (String(adjustment.employeeId) === String(req.user._id)) {
+    const error = new Error("You cannot review your own adjustment request.");
+    error.status = 403;
+    throw error;
+  }
+  if (adjustment.status !== "pending") {
+    const error = new Error("Only pending adjustment requests can be reviewed.");
+    error.status = 409;
+    throw error;
+  }
+
+  const [employee] = await visibleUsers(req, String(adjustment.employeeId));
+  const reviewedAt = new Date();
+  const reviewedAdjustment =
+    await ProductivityMonthlyAdjustment.findOneAndUpdate(
+      {
+        _id: adjustment._id,
+        status: "pending",
+        updatedAt: adjustment.updatedAt,
+      },
+      {
+        $set: {
+          status,
+          reviewedBy: req.user._id,
+          reviewedAt,
+          updatedBy: req.user._id,
+        },
+      },
+      { new: true, runValidators: true },
+    );
+  if (!reviewedAdjustment) {
+    const error = new Error(
+      "This adjustment request was already reviewed. Reload the page.",
+    );
+    error.status = 409;
+    throw error;
+  }
+  await productivityScores.refreshMonthlyProductivityScores({
+    users: [employee],
+    month: reviewedAdjustment.month,
+    year: reviewedAdjustment.year,
+  });
+  const employeeName =
+    employee.name || employee.username || employee.email || "An employee";
+  await emitAdjustmentNotification(req.app.get("io"), {
+    recipientId: employee._id,
+    type:
+      reviewedAdjustment.status === "approved"
+        ? "adjustment-approved"
+        : "adjustment-rejected",
+    employeeName,
+    month: reviewedAdjustment.month,
+    year: reviewedAdjustment.year,
+    adjustmentCount: reviewedAdjustment.adjustmentCount,
+    remark: reviewedAdjustment.remark,
+    managerName: req.user.name || req.user.username || req.user.email || "Your manager",
+  });
+  await reviewedAdjustment.populate([
+    { path: "employeeId", select: "name employeeCode department managerId" },
+    { path: "reviewedBy", select: "name" },
+  ]);
+  res.json(reviewedAdjustment);
 });
 
 export const yearlyReports = withErrorHandling(async (req, res) => {

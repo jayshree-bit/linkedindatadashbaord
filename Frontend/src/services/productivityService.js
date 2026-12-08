@@ -65,7 +65,15 @@ export const updateMonthlyManagerPoints = (id, managerPoints) =>
     .put(`${ROOT}/scores/${id}/manager-points`, { managerPoints })
     .then((response) => response.data);
 
-export const saveMonthlyProductivityAdjustment = (adjustment) =>
+export const getMonthlyProductivityAdjustmentRequests = (params) =>
+  api.get(`${ROOT}/adjustments`, { params }).then((response) => response.data);
+
+export const submitMonthlyProductivityAdjustment = (adjustment) =>
   api
     .put(`${ROOT}/adjustments`, adjustment)
+    .then((response) => response.data);
+
+export const reviewMonthlyProductivityAdjustment = (id, status) =>
+  api
+    .put(`${ROOT}/adjustments/${id}/review`, { status })
     .then((response) => response.data);

@@ -13,6 +13,7 @@ import {
   getIstParts,
   getShiftDate,
 } from "../utils/shiftDate.js";
+import { getAppliedAdjustmentCount } from "../utils/productivityAdjustments.js";
 import {
   getAttendanceDayUnits,
   getAttendanceStatus,
@@ -444,7 +445,7 @@ export const getMonthlyOverview = async ({ users, month, year, employeeId }) => 
   const adjustmentMap = new Map(
     adjustments.map((adjustment) => [
       idOf(adjustment.employeeId),
-      adjustment.adjustmentCount,
+      getAppliedAdjustmentCount(adjustment),
     ]),
   );
   const currentShift = shiftDateNow();
@@ -596,7 +597,7 @@ export const getMonthlyReports = async ({ users, year }) => {
   const adjustmentMap = new Map(
     adjustments.map((adjustment) => [
       `${idOf(adjustment.employeeId)}:${adjustment.month}`,
-      adjustment.adjustmentCount,
+      getAppliedAdjustmentCount(adjustment),
     ]),
   );
 

@@ -1,4 +1,11 @@
-import { Building2, Database, Users } from "lucide-react";
+import {
+  Building2,
+  CheckCircle2,
+  ClipboardList,
+  Database,
+  Users,
+  XCircle,
+} from "lucide-react";
 
 const presentations = {
   prospect: {
@@ -29,6 +36,24 @@ const presentations = {
     countLabel: "Records uploaded",
     dataUpload: true,
   },
+  "adjustment-request": {
+    title: "Adjustment count request",
+    Icon: ClipboardList,
+    countLabel: "Adjustment count",
+    adjustment: true,
+  },
+  "adjustment-approved": {
+    title: "Adjustment request approved",
+    Icon: CheckCircle2,
+    countLabel: "Approved count",
+    adjustment: true,
+  },
+  "adjustment-rejected": {
+    title: "Adjustment request rejected",
+    Icon: XCircle,
+    countLabel: "Requested count",
+    adjustment: true,
+  },
 };
 
 export const getNotificationPresentation = (type) =>
@@ -40,3 +65,6 @@ export const getNotificationPresentation = (type) =>
 
 export const isDataUploadNotification = (notification) =>
   Boolean(getNotificationPresentation(notification?.type).dataUpload);
+
+export const isAdjustmentNotification = (notification) =>
+  Boolean(getNotificationPresentation(notification?.type).adjustment);

@@ -4,8 +4,22 @@ const importNotificationSchema = new mongoose.Schema(
   {
     type: {
       type: String,
-      enum: ['prospect', 'company', 'cdqa', 'cd', 'abm'],
+      enum: [
+        'prospect',
+        'company',
+        'cdqa',
+        'cd',
+        'abm',
+        'adjustment-request',
+        'adjustment-approved',
+        'adjustment-rejected',
+      ],
       required: true,
+    },
+    recipientId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
     },
     uploaderName: {
       type: String,
@@ -43,6 +57,8 @@ const importNotificationSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+importNotificationSchema.index({ recipientId: 1, createdAt: -1 });
 
 export default mongoose.model(
   'ImportNotification',

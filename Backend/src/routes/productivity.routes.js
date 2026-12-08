@@ -20,7 +20,13 @@ router.post("/scores/recalculate", authorize("productivity", "view"), productivi
 router.get("/scores/history", authorize("productivity", "view"), productivity.monthlyScoreHistory);
 router.post("/scores/archive", authorize("productivity", "team"), productivity.archiveMonthlyScores);
 router.put("/scores/:id/manager-points", authorize("productivity", "team"), productivity.updateMonthlyManagerPoints);
-router.put("/adjustments", productivity.updateMonthlyAdjustment);
+router.get("/adjustments", productivity.monthlyAdjustmentRequests);
+router.put("/adjustments", productivity.submitMonthlyAdjustmentRequest);
+router.put(
+  "/adjustments/:id/review",
+  authorize("productivity", "team"),
+  productivity.reviewMonthlyAdjustmentRequest,
+);
 router.get("/reports/monthly", authorize("productivity", "view"), productivity.monthlyReports);
 router.get("/reports/yearly", authorize("productivity", "view"), productivity.yearlyReports);
 router.post("/reviews/approve", authorize("productivity", "view"), productivity.approveMonthlyReview);

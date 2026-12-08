@@ -9,16 +9,19 @@ export const getNotifications = async (req, res) => {
       Math.max(1, Number.parseInt(req.query.limit, 10) || 10)
     );
 
+    const scope = {
+      $or: [{ recipientId: null }, { recipientId: req.user._id }],
+    };
     const [notifications, total, unreadCount] = await Promise.all([
-      ImportNotification.find()
+      ImportNotification.find(scope)
         .sort({ createdAt: -1, _id: -1 })
         .skip((page - 1) * limit)
         .limit(limit)
         .lean(),
 
-      ImportNotification.countDocuments(),
+      ImportNotification.countDocuments(scope),
 
-      ImportNotification.countDocuments({ isRead: false }),
+      ImportNotification.countDocuments({ ...scope, isRead: false }),
     ]);
 
     res.json({
@@ -44,7 +47,10 @@ export const getNotifications = async (req, res) => {
 export const markNotificationsRead = async (req, res) => {
   try {
     await ImportNotification.updateMany(
-      { isRead: false },
+      {
+        $or: [{ recipientId: null }, { recipientId: req.user._id }],
+        isRead: false,
+      },
       { $set: { isRead: true } }
     );
 
@@ -62,7 +68,9 @@ export const markNotificationsRead = async (req, res) => {
 
 export const clearNotifications = async (req, res) => {
   try {
-    await ImportNotification.deleteMany({});
+    await ImportNotification.deleteMany({
+      $or: [{ recipientId: null }, { recipientId: req.user._id }],
+    });
 
     res.json({
       success: true,

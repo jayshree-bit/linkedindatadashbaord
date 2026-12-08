@@ -15,6 +15,17 @@ const productivityMonthlyAdjustmentSchema = new mongoose.Schema(
       min: 0,
       validate: Number.isInteger,
     },
+    remark: { type: String, trim: true, required: true, maxlength: 1000 },
+    status: {
+      type: String,
+      enum: ["pending", "approved", "rejected"],
+    },
+    reviewedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    reviewedAt: { type: Date, default: null },
     createdBy: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",

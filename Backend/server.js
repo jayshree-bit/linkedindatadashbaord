@@ -4,9 +4,11 @@ import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import { createServer } from 'node:http';
 import { Server } from 'socket.io';
+import jwt from 'jsonwebtoken';
 
 import { connectDB } from './src/config/db.js';
 import { seed } from './src/seed.js';
+import User from './src/models/User.js';
 import publicRoutes from './src/routes/public.routes.js';
 import authRoutes from './src/routes/auth.routes.js';
 import privateRoutes from './src/routes/private.routes.js';
@@ -65,7 +67,31 @@ const io = new Server(server, {
 // Make io available to controllers through req.app.get('io').
 app.set('io', io);
 
+io.use(async (socket, next) => {
+  try {
+    const cookieToken = String(socket.handshake.headers.cookie || "")
+      .split(";")
+      .map((part) => part.trim())
+      .find((part) => part.startsWith("token="))
+      ?.slice("token=".length);
+    const token = socket.handshake.auth?.token || cookieToken;
+    if (!token) return next(new Error("Authentication required."));
+
+    const decoded = jwt.verify(decodeURIComponent(token), process.env.JWT_SECRET);
+    if (!decoded.id) return next(new Error("Authentication required."));
+
+    const user = await User.findById(decoded.id).select("_id").lean();
+    if (!user) return next(new Error("Authentication required."));
+
+    socket.data.userId = String(user._id);
+    return next();
+  } catch {
+    return next(new Error("Socket authentication failed."));
+  }
+});
+
 io.on('connection', (socket) => {
+  socket.join(`user:${socket.data.userId}`);
   console.log('Socket connected:', socket.id);
 
   socket.on('disconnect', () => {

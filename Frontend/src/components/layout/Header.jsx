@@ -28,7 +28,10 @@ import {
 } from "../../features/notificationSlice";
 import { uploadProfilePhoto } from "../../services/profileService";
 import { changePassword, updateMyProfile } from "../../features/usersSlice";
-import { getNotificationPresentation } from "../../utils/notificationPresentation";
+import {
+  getNotificationPresentation,
+  isAdjustmentNotification,
+} from "../../utils/notificationPresentation";
 function getInitialTheme() {
   try {
     const savedTheme = localStorage.getItem("theme");
@@ -466,10 +469,18 @@ dispatch(profileUpdated(result.user));
                                   `${item.uploaderName || "A user"} completed an import.`}
                               </p>
 
-                              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                                Uploaded by:{" "}
-                                {item.uploaderName || "Unknown user"}
-                              </p>
+                              {isAdjustmentNotification(item) ? (
+                                item.totalImported != null && (
+                                  <p className="mt-1 text-xs font-medium text-indigo-600 dark:text-indigo-400">
+                                    {presentation.countLabel}: {item.totalImported}
+                                  </p>
+                                )
+                              ) : (
+                                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                                  Uploaded by:{" "}
+                                  {item.uploaderName || "Unknown user"}
+                                </p>
+                              )}
 
                               {item.type === "prospect" && (
                                 <div className="mt-2 flex flex-wrap gap-2">

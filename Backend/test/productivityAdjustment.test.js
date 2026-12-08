@@ -3,6 +3,10 @@ import test from "node:test";
 import ProductivityMonthlyAdjustment from "../src/models/ProductivityMonthlyAdjustment.js";
 import { getOverallCdqa } from "../src/services/productivity.service.js";
 import { calculateMonthlyScore } from "../src/utils/productivityScore.js";
+import {
+  getAppliedAdjustmentCount,
+  isAdjustmentCountApproved,
+} from "../src/utils/productivityAdjustments.js";
 
 test("adds monthly adjustment count to converted CDQA, CD, and ABM totals", () => {
   assert.equal(
@@ -40,4 +44,12 @@ test("monthly adjustment records are unique per employee and month", () => {
       options.unique === true,
   );
   assert.ok(adjustmentIndex);
+});
+
+test("only approved adjustment requests contribute to productivity", () => {
+  assert.equal(getAppliedAdjustmentCount({ adjustmentCount: 6, status: "pending" }), 0);
+  assert.equal(getAppliedAdjustmentCount({ adjustmentCount: 6, status: "rejected" }), 0);
+  assert.equal(getAppliedAdjustmentCount({ adjustmentCount: 6, status: "approved" }), 6);
+  assert.equal(getAppliedAdjustmentCount({ adjustmentCount: 6 }), 6);
+  assert.equal(isAdjustmentCountApproved({ status: "rejected" }), false);
 });

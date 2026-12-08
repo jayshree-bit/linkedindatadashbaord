@@ -1,11 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { useAuth } from "../context/AuthContext";
 import {
   getProductivityOverview,
   getProductivityTargets,
   recalculateMonthlyProductivityScores,
-  saveMonthlyProductivityAdjustment,
 } from "../services/productivityService";
 
 const getCurrentIstPeriod = () => {
@@ -47,7 +45,6 @@ const selectClass =
 
 export default function ProductivityEmployeeDetails() {
   const { employeeId } = useParams();
-  const { user, can } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const defaults = useMemo(getCurrentIstPeriod, []);
   const initialYear = Number(searchParams.get("year")) || defaults.year;
@@ -61,11 +58,6 @@ export default function ProductivityEmployeeDetails() {
   const [configuredTarget, setConfiguredTarget] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [adjustmentInput, setAdjustmentInput] = useState("0");
-  const [adjustmentError, setAdjustmentError] = useState("");
-  const [savingAdjustment, setSavingAdjustment] = useState(false);
-  const canEditAdjustment =
-    can(user, "productivity", "edit") || can(user, "productivity", "team");
 
   useEffect(() => {
     let active = true;
@@ -89,7 +81,6 @@ export default function ProductivityEmployeeDetails() {
           report.employeeReports?.[0] ||
           null;
         setEmployeeReport(selected);
-        setAdjustmentInput(String(selected?.adjustmentCount || 0));
         setMonthlyScore(
           scoreReport.employeeRows?.find(
             (score) => String(score.employeeId) === employeeId,
@@ -169,48 +160,6 @@ export default function ProductivityEmployeeDetails() {
   const adjustmentCount = Number(employeeReport?.adjustmentCount) || 0;
   totals.adjustmentCount = adjustmentCount;
   totals.overall += adjustmentCount;
-  const saveAdjustment = async (event) => {
-    event.preventDefault();
-    setAdjustmentError("");
-    const count = Number(adjustmentInput);
-    if (
-      adjustmentInput.trim() === "" ||
-      !Number.isSafeInteger(count) ||
-      count < 0
-    ) {
-      setAdjustmentError("Adjustment count must be a non-negative whole number.");
-      return;
-    }
-    setSavingAdjustment(true);
-    try {
-      const adjustment = await saveMonthlyProductivityAdjustment({
-        employeeId,
-        month,
-        year,
-        adjustmentCount: count,
-      });
-      const scoreReport = await recalculateMonthlyProductivityScores({
-        employeeId,
-        month,
-        year,
-      });
-      setMonthlyScore(
-        scoreReport.employeeRows?.find(
-          (score) => String(score.employeeId) === employeeId,
-        ) || null,
-      );
-      setEmployeeReport((current) =>
-        current ? { ...current, adjustmentCount: adjustment.adjustmentCount } : current,
-      );
-      setAdjustmentInput(String(adjustment.adjustmentCount));
-    } catch (requestError) {
-      setAdjustmentError(
-        requestError.response?.data?.message || requestError.message,
-      );
-    } finally {
-      setSavingAdjustment(false);
-    }
-  };
   const updatePeriod = (nextMonth, nextYear) => {
     setMonth(nextMonth);
     setYear(nextYear);
@@ -329,37 +278,6 @@ export default function ProductivityEmployeeDetails() {
               </article>
             ))}
           </section>
-
-          {canEditAdjustment && (
-            <form
-              onSubmit={saveAdjustment}
-              className={`${cardClass} flex flex-wrap items-end gap-3`}
-            >
-              <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Monthly adjustment count
-                <input
-                  className={selectClass}
-                  type="number"
-                  min="0"
-                  step="1"
-                  value={adjustmentInput}
-                  onChange={(event) => setAdjustmentInput(event.target.value)}
-                />
-              </label>
-              <button
-                type="submit"
-                disabled={savingAdjustment}
-                className="rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {savingAdjustment ? "Saving..." : "Save adjustment"}
-              </button>
-              {adjustmentError && (
-                <p role="alert" className="w-full text-sm text-red-600 dark:text-red-300">
-                  {adjustmentError}
-                </p>
-              )}
-            </form>
-          )}
 
           <section className={`${cardClass} overflow-x-auto`}>
             <div className="mb-4">

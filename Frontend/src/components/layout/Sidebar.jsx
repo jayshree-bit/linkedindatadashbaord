@@ -62,23 +62,36 @@ const navigation = [
         name: "Productivity",
         path: "/productivity/dashboard",
         icon: BarChart3,
-        resource: "productivity",
         children: [
-          { name: "Dashboard", path: "/productivity/dashboard" },
-          { name: "Attendance", path: "/productivity/attendance" },
+          {
+            name: "Dashboard",
+            path: "/productivity/dashboard",
+            resource: "productivity",
+          },
+          {
+            name: "Attendance",
+            path: "/productivity/attendance",
+            resource: "productivity",
+          },
           {
             name: "Month-end approval",
             path: "/productivity/reviews",
             resource: "productivity",
             action: "team",
           },
-          { name: "Monthly Reports", path: "/productivity/reports/monthly" },
-          { name: "Employee Reports", path: "/productivity/reports/employees" },
+          {
+            name: "Monthly Reports",
+            path: "/productivity/reports/monthly",
+            resource: "productivity",
+          },
+          {
+            name: "Employee Reports",
+            path: "/productivity/reports/employees",
+            resource: "productivity",
+          },
           {
             name: "Adjustment Counts",
             path: "/productivity/adjustments",
-            resource: "productivity",
-            actions: ["edit", "team"],
           },
         ],
       },
