@@ -80,6 +80,19 @@ const navigation = [
             name: "Adjustment Counts",
             path: "/productivity/adjustments",
           },
+          {
+            name: "SME Monthly Tasks",
+            path: "/productivity/sme",
+            resource: "productivity",
+            designation: "Subject Matter Expert (SME)",
+          },
+          {
+            name: "My Team",
+            path: "/productivity/sme/team",
+            icon: Users,
+            resource: "productivity",
+            designation: "Subject Matter Expert (SME)",
+          },
         ],
       },
     ],
@@ -306,8 +319,15 @@ export default function Sidebar({
             const visibleItems = group.items
               .map((item) => ({
                 ...item,
-                children: item.children?.filter((child) =>
-                  child.resource
+                children: item.children?.filter((child) => {
+                  if (
+                    child.designation &&
+                    String(user?.designation || "").trim().toLowerCase() !==
+                      child.designation.toLowerCase()
+                  ) {
+                    return false;
+                  }
+                  return child.resource
                     ? child.actions
                       ? child.actions.some((action) =>
                           can(user, child.resource, action),
@@ -315,8 +335,8 @@ export default function Sidebar({
                       : can(user, child.resource, child.action || "view")
                     : child.action
                       ? can(user, item.resource, child.action)
-                      : true,
-                ),
+                      : true;
+                }),
               }))
               .filter(
                 (item) =>

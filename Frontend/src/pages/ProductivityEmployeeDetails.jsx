@@ -115,6 +115,10 @@ export default function ProductivityEmployeeDetails() {
       .trim()
       .toLowerCase(),
   );
+  const isSmeKpi =
+    String(monthlyScore?.designation || employeeReport?.designation || "")
+      .trim()
+      .toLowerCase() === "subject matter expert (sme)";
   const netWorkingDays =
     getFiniteNumber(monthlyScore?.netDays) ??
     (isArchived
@@ -345,6 +349,81 @@ export default function ProductivityEmployeeDetails() {
                   </div>
                 </div>
               )}
+            </section>
+          )}
+
+          {isSmeKpi && (
+            <section className={cardClass}>
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                SME KPI and incentive · {month}/{year}
+              </h2>
+              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                Percentages and points below are calculated for the selected month.
+              </p>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {[
+                  ["Productivity", monthlyScore?.productivityPercentage, monthlyScore?.productivityPoints, 30],
+                  ["Quality", monthlyScore?.qualityPercentage, monthlyScore?.qualityPoints, 40],
+                  ["Supervision", monthlyScore?.supervisionPercentage, monthlyScore?.supervisionPoints, 10],
+                  ["Attendance", monthlyScore?.attendancePercentage, monthlyScore?.attendancePoints, 1],
+                ].map(([label, percentage, points, maximum]) => (
+                  <article
+                    key={label}
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      {label}
+                    </p>
+                    <p className="mt-2 text-xl font-bold text-slate-900 dark:text-white">
+                      {percentage == null ? "N/A" : `${formatNumber(percentage)}%`}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      {formatNumber(points)} / {maximum} KPI points
+                    </p>
+                  </article>
+                ))}
+                {[
+                  ["Delivery KPI", monthlyScore?.deliveryKpiPoints, 6],
+                  ["Ad-hoc tasks", monthlyScore?.adhocTaskPoints, 8],
+                  ["Manager", monthlyScore?.managerPoints, 5],
+                  ["Delivery incentive", monthlyScore?.deliveryIncentivePoints, 8],
+                  ["Incentive productivity", monthlyScore?.incentiveProductivityPoints, 55],
+                  ["Incentive quality", monthlyScore?.incentiveQualityPoints, 20],
+                  ["Incentive supervision", monthlyScore?.incentiveSupervisionPoints, 16],
+                  ["Incentive attendance", monthlyScore?.incentiveAttendancePoints, 1],
+                ].map(([label, points, maximum]) => (
+                  <article
+                    key={label}
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      {label}
+                    </p>
+                    <p className="mt-2 text-xl font-bold text-slate-900 dark:text-white">
+                      {formatNumber(points)} / {maximum} points
+                    </p>
+                  </article>
+                ))}
+                <article className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 dark:border-indigo-500/30 dark:bg-indigo-500/10">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600 dark:text-indigo-300">
+                    Final KPI
+                  </p>
+                  <p className="mt-2 text-xl font-bold text-slate-900 dark:text-white">
+                    {formatNumber(monthlyScore?.totalScore)} / 100
+                  </p>
+                </article>
+                <article className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 dark:border-indigo-500/30 dark:bg-indigo-500/10">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600 dark:text-indigo-300">
+                    Final incentive
+                  </p>
+                  <p className="mt-2 text-xl font-bold text-slate-900 dark:text-white">
+                    {formatNumber(monthlyScore?.finalPoints)} / 100
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    Amount: {formatNumber(monthlyScore?.incentiveAmount)}
+                  </p>
+                </article>
+              </div>
             </section>
           )}
 

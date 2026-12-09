@@ -67,9 +67,14 @@ const cellValue = (value) => {
   return value;
 };
 
+const formatCalendarDate = (date) =>
+  `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(
+    date.getDate(),
+  ).padStart(2, "0")}`;
+
 const cellText = (value) => {
   const resolved = cellValue(value);
-  if (resolved instanceof Date) return resolved.toISOString().slice(0, 10);
+  if (resolved instanceof Date) return formatCalendarDate(resolved);
   return String(resolved ?? "").trim();
 };
 
@@ -92,9 +97,9 @@ const parseDate = (value) => {
     return {
       blank: false,
       value: createUtcDate(
-        resolved.getUTCFullYear(),
-        resolved.getUTCMonth() + 1,
-        resolved.getUTCDate(),
+        resolved.getFullYear(),
+        resolved.getMonth() + 1,
+        resolved.getDate(),
       ),
     };
   }

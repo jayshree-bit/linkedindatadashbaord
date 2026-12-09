@@ -82,6 +82,26 @@ export const updateMonthlyManagerPoints = (
     })
     .then((response) => response.data);
 
+export const getSmeAdhocTasks = (params) =>
+  api.get(`${ROOT}/sme/tasks`, { params }).then((response) => response.data);
+
+export const getSmeTeam = (params) =>
+  api.get(`${ROOT}/sme/team`, { params }).then((response) => response.data);
+
+export const createSmeAdhocTask = (task) =>
+  api.post(`${ROOT}/sme/tasks`, task).then((response) => response.data);
+
+export const updateSmeAdhocTask = (id, task) =>
+  api.put(`${ROOT}/sme/tasks/${id}`, task).then((response) => response.data);
+
+export const reviewSmeAdhocTask = (id, approved) =>
+  api
+    .put(`${ROOT}/sme/tasks/${id}/review`, { approved })
+    .then((response) => response.data);
+
+export const updateSmeDeliveryPoints = (input) =>
+  api.put(`${ROOT}/sme/deliveries`, input).then((response) => response.data);
+
 export const getMonthlyProductivityAdjustmentRequests = (params) =>
   api.get(`${ROOT}/adjustments`, { params }).then((response) => response.data);
 

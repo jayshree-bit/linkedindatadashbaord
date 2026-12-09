@@ -121,6 +121,44 @@ test("validates the Date column using workbook, day-first, and month-name format
   assert.match(invalidRows[1].errors.join(" "), /Date is required/);
 });
 
+test("preserves Excel date cells as calendar dates in non-UTC timezones", () => {
+  const [row] = buildQualityConsoleRows(
+    workbookBuffer([
+      [
+        "VBS049",
+        "Mohsin Momin",
+        new Date(2026, 11, 9),
+        "Database",
+        "awright@vcm.com",
+        "https://www.linkedin.com/in/arthurlwright",
+        "CDQA",
+        "Company IVR",
+        "Disqualified",
+        "Dead Contact",
+        "Dead Contact",
+        "-",
+        "VBSQA05",
+        "",
+        "awright@vcm.com",
+      ],
+    ]),
+  );
+
+  assert.equal(row.date.toISOString(), "2026-12-09T00:00:00.000Z");
+  assert.equal(row.source.date, "2026-12-09");
+  assert.equal(
+    classifyQualityConsoleMatch(row, [
+      {
+        _id: "december-ninth-record",
+        emailAddress: "awright@vcm.com",
+        linkedinProfileLink: "linkedin.com/in/arthurlwright",
+        date: new Date("2026-12-09T00:00:00.000Z"),
+      },
+    ]).result,
+    "matched",
+  );
+});
+
 test("requires Lead Type, Email Address, and LinkedIn Profile Link headers", () => {
   const workbook = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(

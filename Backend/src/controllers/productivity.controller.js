@@ -3,7 +3,9 @@ import mongoose from "mongoose";
 import ProductivityMonthlyApproval from "../models/ProductivityMonthlyApproval.js";
 import ProductivityMonthlyAdjustment from "../models/ProductivityMonthlyAdjustment.js";
 import ProductivityMonthlyScore from "../models/ProductivityMonthlyScore.js";
+import SmeAdhocTask from "../models/SmeAdhocTask.js";
 import ProductivityAttendanceRecord from "../models/ProductivityAttendanceRecord.js";
+import User from "../models/User.js";
 import * as productivity from "../services/productivity.service.js";
 import * as productivityScores from "../services/productivityScore.service.js";
 import { hasPermission } from "../utils/permissions.js";
@@ -16,6 +18,11 @@ import { getProductivityVisibleUsers } from "../utils/productivityAccess.js";
 import { parseAttendanceCsv } from "../utils/attendanceImport.js";
 import { emitAdjustmentNotification } from "../utils/adjustmentNotifications.js";
 import { isResearchDesignation } from "../utils/researchKpi.js";
+import {
+  isEligibleSmeTeamMember,
+  isSmeDesignation,
+} from "../utils/smeKpi.js";
+import { getCompletedMonths } from "../utils/productivityIncentive.js";
 
 const isAdmin = (user) =>
   String(user?.role?.name || "").toLowerCase() === "admin";
@@ -472,11 +479,13 @@ export const updateMonthlyManagerPoints = withErrorHandling(async (req, res) => 
     throw error;
   }
   if (
-    isResearchDesignation(record.designation) &&
-    (managerPoints > 5 || learningPoints > 4)
+    (isResearchDesignation(record.designation) ||
+      isSmeDesignation(record.designation)) &&
+    (managerPoints > 5 ||
+      (isResearchDesignation(record.designation) && learningPoints > 4))
   ) {
     const error = new Error(
-      "Research KPI points cannot exceed 5 manager points or 4 learning points.",
+      "Manager points cannot exceed 5; Research learning points cannot exceed 4.",
     );
     error.status = 400;
     throw error;
@@ -513,6 +522,329 @@ export const updateMonthlyManagerPoints = withErrorHandling(async (req, res) => 
     managerPoints,
     learningPoints,
     actorId: req.user._id,
+  });
+  res.json(updated);
+});
+
+const parseSmeTaskDate = (value) => {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const error = new Error("Task date must use YYYY-MM-DD format.");
+    error.status = 400;
+    throw error;
+  }
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    const error = new Error("Task date is invalid.");
+    error.status = 400;
+    throw error;
+  }
+  return { date, month, year };
+};
+
+const requireSmeEmployee = (user) => {
+  if (!isSmeDesignation(user?.designation)) {
+    const error = new Error("This task feature is only available to SME employees.");
+    error.status = 403;
+    throw error;
+  }
+};
+
+export const getSmeTeam = withErrorHandling(async (req, res) => {
+  requireSmeEmployee(req.user);
+  const { month, year } = readMonthYear(req);
+  const reportingManagerId =
+    req.user.managerId?._id || req.user.managerId || null;
+  if (!reportingManagerId) {
+    res.json({ month, year, team: [], hasReportingManager: false });
+    return;
+  }
+  const reportingManagerTeam = await User.find({
+    managerId: reportingManagerId,
+  })
+    .select("_id name username email employeeCode dateOfJoining department designation")
+    .sort({ name: 1, email: 1 })
+    .lean();
+  const researchTeam = reportingManagerTeam.filter((employee) =>
+    isResearchDesignation(employee.designation),
+  );
+  const monthEnd = new Date(Date.UTC(year, month, 0));
+  const eligibleResearchTeam = researchTeam.filter((employee) => {
+    const completedServiceMonths = getCompletedMonths(
+      employee.dateOfJoining,
+      monthEnd,
+    );
+    return isEligibleSmeTeamMember(
+      employee.designation,
+      completedServiceMonths,
+    );
+  });
+  const currentParts = productivity.getIstParts(new Date());
+  const completedMonth =
+    getMonthLifecycle(
+      year,
+      month,
+      Number(currentParts.year),
+      Number(currentParts.month),
+    ) === "completed";
+  const scores = await ProductivityMonthlyScore.find({
+    employeeId: { $in: eligibleResearchTeam.map((employee) => employee._id) },
+    month,
+    year,
+  })
+    .select("employeeId isFinalized")
+    .lean();
+  const scoresByEmployeeId = new Map(
+    scores.map((score) => [String(score.employeeId), score]),
+  );
+
+  const team = eligibleResearchTeam.map((employee) => {
+    const completedServiceMonths = getCompletedMonths(
+      employee.dateOfJoining,
+      monthEnd,
+    );
+    const score = scoresByEmployeeId.get(String(employee._id));
+    const supervisionEligible =
+      completedMonth &&
+      completedServiceMonths != null &&
+      completedServiceMonths >= 6 &&
+      score?.isFinalized === true;
+    let supervisionStatus;
+    if (!completedMonth) {
+      supervisionStatus = "Month not complete";
+    } else if (completedServiceMonths == null || completedServiceMonths < 6) {
+      supervisionStatus = "Less than 6 completed months";
+    } else if (score?.isFinalized !== true) {
+      supervisionStatus = "Monthly score not finalized";
+    } else {
+      supervisionStatus = "Counted for supervision";
+    }
+
+    return {
+      ...employee,
+      completedServiceMonths,
+      supervisionEligible,
+      supervisionStatus,
+    };
+  });
+
+  res.json({ month, year, team, hasReportingManager: true });
+});
+
+export const getSmeAdhocTasks = withErrorHandling(async (req, res) => {
+  const { month, year } = readMonthYear(req);
+  let employeeIds;
+  if (isSmeDesignation(req.user?.designation)) {
+    employeeIds = [req.user._id];
+  } else if (hasTeamAccess(req.user)) {
+    const team = await visibleUsers(req);
+    employeeIds = team
+      .filter((employee) => isSmeDesignation(employee.designation))
+      .map((employee) => employee._id);
+  } else {
+    const error = new Error("Manager access is required to view SME task lists.");
+    error.status = 403;
+    throw error;
+  }
+
+  const employeeId = String(req.query.employeeId || "");
+  if (employeeId) {
+    if (!employeeIds.some((id) => String(id) === employeeId)) {
+      const error = new Error("SME employee is not assigned to this account.");
+      error.status = 403;
+      throw error;
+    }
+    employeeIds = employeeIds.filter((id) => String(id) === employeeId);
+  }
+  const tasks = await SmeAdhocTask.find({ employeeId: { $in: employeeIds }, month, year })
+    .populate("employeeId", "name employeeCode designation")
+    .populate("reviewedBy", "name")
+    .sort({ taskDate: 1, createdAt: 1 })
+    .lean();
+  res.json({ month, year, tasks });
+});
+
+export const createSmeAdhocTask = withErrorHandling(async (req, res) => {
+  requireSmeEmployee(req.user);
+  const { date, month, year } = parseSmeTaskDate(req.body?.taskDate);
+  const taskName = String(req.body?.taskName || "").trim();
+  const status = String(req.body?.status || "");
+  if (!taskName || taskName.length > 300) {
+    const error = new Error("Task name is required and must be 300 characters or fewer.");
+    error.status = 400;
+    throw error;
+  }
+  if (!["On-time", "Delay"].includes(status)) {
+    const error = new Error("Task status must be On-time or Delay.");
+    error.status = 400;
+    throw error;
+  }
+  const task = await SmeAdhocTask.create({
+    employeeId: req.user._id,
+    taskDate: date,
+    month,
+    year,
+    taskName,
+    status,
+  });
+  await productivityScores.refreshMonthlyProductivityScores({
+    users: [req.user],
+    month,
+    year,
+  });
+  res.status(201).json(task);
+});
+
+export const updateSmeAdhocTask = withErrorHandling(async (req, res) => {
+  requireSmeEmployee(req.user);
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    const error = new Error("Task ID is invalid.");
+    error.status = 400;
+    throw error;
+  }
+  const task = await SmeAdhocTask.findOne({
+    _id: req.params.id,
+    employeeId: req.user._id,
+  });
+  if (!task) {
+    const error = new Error("SME task not found.");
+    error.status = 404;
+    throw error;
+  }
+  if (task.managerApproved) {
+    const error = new Error("A manager-reviewed task cannot be changed.");
+    error.status = 409;
+    throw error;
+  }
+  const oldMonth = task.month;
+  const oldYear = task.year;
+  const { date, month, year } = parseSmeTaskDate(req.body?.taskDate);
+  const taskName = String(req.body?.taskName || "").trim();
+  const status = String(req.body?.status || "");
+  if (!taskName || taskName.length > 300) {
+    const error = new Error("Task name is required and must be 300 characters or fewer.");
+    error.status = 400;
+    throw error;
+  }
+  if (!["On-time", "Delay"].includes(status)) {
+    const error = new Error("Task status must be On-time or Delay.");
+    error.status = 400;
+    throw error;
+  }
+  Object.assign(task, { taskDate: date, month, year, taskName, status });
+  await task.save();
+  await productivityScores.refreshMonthlyProductivityScores({
+    users: [req.user],
+    month: oldMonth,
+    year: oldYear,
+  });
+  if (month !== oldMonth || year !== oldYear) {
+    await productivityScores.refreshMonthlyProductivityScores({
+      users: [req.user],
+      month,
+      year,
+    });
+  }
+  res.json(task);
+});
+
+export const reviewSmeAdhocTask = withErrorHandling(async (req, res) => {
+  if (!hasTeamAccess(req.user)) {
+    const error = new Error("Manager access is required to review SME tasks.");
+    error.status = 403;
+    throw error;
+  }
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    const error = new Error("Task ID is invalid.");
+    error.status = 400;
+    throw error;
+  }
+  const task = await SmeAdhocTask.findById(req.params.id);
+  if (!task) {
+    const error = new Error("SME task not found.");
+    error.status = 404;
+    throw error;
+  }
+  await visibleUsers(req, String(task.employeeId));
+  const employee = await User.findById(task.employeeId)
+    .select("_id name username email employeeCode designation dateOfJoining managerId")
+    .lean();
+  if (!employee || !isSmeDesignation(employee.designation)) {
+    const error = new Error("Task does not belong to an SME employee.");
+    error.status = 400;
+    throw error;
+  }
+  const approved = req.body?.approved === true;
+  if (approved && task.status !== "On-time") {
+    const error = new Error("Only On-time SME tasks can receive a point.");
+    error.status = 400;
+    throw error;
+  }
+  task.managerApproved = approved;
+  task.points = approved ? 1 : 0;
+  task.reviewedBy = req.user._id;
+  task.reviewedAt = new Date();
+  await task.save();
+  await productivityScores.refreshMonthlyProductivityScores({
+    users: [employee],
+    month: task.month,
+    year: task.year,
+  });
+  res.json(task);
+});
+
+export const updateSmeDeliveryPoints = withErrorHandling(async (req, res) => {
+  if (!hasTeamAccess(req.user)) {
+    const error = new Error("Manager access is required to set SME delivery points.");
+    error.status = 403;
+    throw error;
+  }
+  const employeeId = String(req.body?.employeeId || "");
+  const employee = (await visibleUsers(req, employeeId))[0];
+  if (!isSmeDesignation(employee.designation)) {
+    const error = new Error("Delivery points can only be set for SME employees.");
+    error.status = 400;
+    throw error;
+  }
+  const month = Number(req.body?.month);
+  const year = Number(req.body?.year);
+  if (!Number.isInteger(month) || month < 1 || month > 12 ||
+      !Number.isInteger(year) || year < 2000 || year > 2100) {
+    const error = new Error("A valid month and year are required.");
+    error.status = 400;
+    throw error;
+  }
+  const deliveryKpiPoints = Number(req.body?.deliveryKpiPoints);
+  const deliveryIncentivePoints = Number(req.body?.deliveryIncentivePoints);
+  if (!Number.isFinite(deliveryKpiPoints) || deliveryKpiPoints < 0 || deliveryKpiPoints > 6) {
+    const error = new Error("KPI delivery points must be from 0 to 6.");
+    error.status = 400;
+    throw error;
+  }
+  if (!Number.isFinite(deliveryIncentivePoints) ||
+      deliveryIncentivePoints < 0 || deliveryIncentivePoints > 8) {
+    const error = new Error("Incentive delivery points must be from 0 to 8.");
+    error.status = 400;
+    throw error;
+  }
+  await productivityScores.refreshMonthlyProductivityScores({
+    users: [employee],
+    month,
+    year,
+  });
+  const record = await ProductivityMonthlyScore.findOne({
+    employeeId: employee._id,
+    month,
+    year,
+  });
+  const updated = await productivityScores.updateSmeDeliveryPoints({
+    record,
+    deliveryKpiPoints,
+    deliveryIncentivePoints,
   });
   res.json(updated);
 });
@@ -870,6 +1202,9 @@ export const exportKpiReport = withErrorHandling(async (req, res) => {
   const researchReports = report.employeeReports.filter((employee) =>
     isResearchDesignation(employee.designation),
   );
+  const smeReports = report.employeeReports.filter((employee) =>
+    isSmeDesignation(employee.designation),
+  );
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "KPI Reports";
   workbook.created = new Date();
@@ -943,6 +1278,56 @@ export const exportKpiReport = withErrorHandling(async (req, res) => {
       sheet.getColumn(column).numFmt = "0.00";
     });
   }
+  if (smeReports.length) {
+    const sheet = workbook.addWorksheet("SME KPI");
+    sheet.addRow([
+      "Emp ID",
+      "Name",
+      "DOJ",
+      "Tenure",
+      "Productivity %",
+      "Quality %",
+      "Supervision %",
+      "Attendance %",
+      "Productivity / 30",
+      "Quality / 40",
+      "Supervision / 10",
+      "Deliveries / 6",
+      "Ad-hoc tasks / 8",
+      "Attendance / 1",
+      "Manager / 5",
+      "Total KPI Points",
+    ]);
+    for (const employee of smeReports) {
+      const score = scoreByEmployeeId.get(employee.employeeId);
+      sheet.addRow([
+        score.employeeCode,
+        score.employeeName,
+        score.dateOfJoining ? new Date(score.dateOfJoining) : "Not set",
+        getTenureLabel(score),
+        score.productivityPercentage,
+        score.qualityPercentage,
+        score.supervisionPercentage,
+        score.attendancePercentage,
+        score.productivityPoints,
+        score.qualityPoints,
+        score.supervisionPoints,
+        score.deliveryKpiPoints,
+        score.adhocTaskPoints,
+        score.attendancePoints,
+        score.managerPoints,
+        score.totalScore,
+      ]);
+    }
+    styleReportSheet(sheet);
+    sheet.getColumn(3).numFmt = "dd-mmm-yyyy";
+    [5, 6, 7, 8].forEach((column) => {
+      sheet.getColumn(column).numFmt = '0.00"%"';
+    });
+    for (let column = 9; column <= 16; column += 1) {
+      sheet.getColumn(column).numFmt = "0.00";
+    }
+  }
   await finishReportDownload(
     workbook,
     res,
@@ -969,6 +1354,8 @@ export const exportIncentiveReport = withErrorHandling(async (req, res) => {
     "Late",
     "Productivity",
     "Quality",
+    "Supervision",
+    "Delivery",
     "Attendance",
     "Final Points",
     "Monthly Incentive",
@@ -1003,6 +1390,8 @@ export const exportIncentiveReport = withErrorHandling(async (req, res) => {
         score.lateCount ?? "Not tracked",
         score.incentiveProductivityPoints,
         score.incentiveQualityPoints,
+        score.incentiveSupervisionPoints ?? "-",
+        score.incentiveDeliveryPoints ?? "-",
         score.incentiveAttendancePoints,
         score.finalPoints,
         score.monthlyIncentive,
@@ -1014,10 +1403,10 @@ export const exportIncentiveReport = withErrorHandling(async (req, res) => {
     [5, 6, 9].forEach((column) => {
       sheet.getColumn(column).numFmt = '0.00"%"';
     });
-    [11, 12, 13, 14].forEach((column) => {
+    [11, 12, 13, 14, 15, 16].forEach((column) => {
       sheet.getColumn(column).numFmt = "0.00";
     });
-    [15, 16].forEach((column) => {
+    [17, 18].forEach((column) => {
       sheet.getColumn(column).numFmt = "#,##0.00";
     });
   }

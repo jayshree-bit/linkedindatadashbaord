@@ -527,6 +527,9 @@ function EmployeePerformanceCard({
     "research analyst",
     "senior research analyst",
   ].includes(String(designation).trim().toLowerCase());
+  const isSmeKpi =
+    String(designation).trim().toLowerCase() ===
+    "subject matter expert (sme)";
 
   const department =
     record.department || employee?.department || "Department not set";
@@ -553,6 +556,17 @@ function EmployeePerformanceCard({
   const attendancePercentage = getFiniteNumber(
     record.attendancePercentage
   );
+
+  const pointsPercentage = (points, maximum) => {
+    const value = getFiniteNumber(points);
+    return value == null
+      ? null
+      : Math.min(Math.max((value / maximum) * 100, 0), 100);
+  };
+  const formatPointsPercentage = (points, maximum) => {
+    const percentage = pointsPercentage(points, maximum);
+    return percentage == null ? "N/A" : `${formatNumber(percentage)}%`;
+  };
 
   const hasTarget = monthlyTarget != null && monthlyTarget > 0;
 
@@ -735,10 +749,30 @@ function EmployeePerformanceCard({
                     ? "N/A"
                     : `${formatNumber(attendancePercentage)}%`,
               },
-              {
-                label: "Learning points",
-                value: formatNumber(record.learningPoints ?? 0),
-              },
+              ...(isSmeKpi
+                ? [
+                    {
+                      label: "Supervision",
+                      value:
+                        record.supervisionPercentage == null
+                          ? "N/A"
+                          : `${formatNumber(record.supervisionPercentage)}%`,
+                    },
+                    {
+                      label: "Deliveries",
+                      value: formatPointsPercentage(record.deliveryKpiPoints, 6),
+                    },
+                    {
+                      label: "Ad-hoc tasks",
+                      value: formatPointsPercentage(record.adhocTaskPoints, 8),
+                    },
+                  ]
+                : [
+                    {
+                      label: "Learning points",
+                      value: formatNumber(record.learningPoints ?? 0),
+                    },
+                  ]),
               {
                 label: "Manager points",
                 value: formatNumber(record.managerPoints ?? 0),
@@ -834,12 +868,14 @@ function EmployeePerformanceCard({
           {canViewTeam && record.isFinalized && (
             <div className="mt-4 flex flex-wrap items-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
               <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                {isResearchKpi ? "Manager points (max 5)" : "Manager points"}
+                {isResearchKpi || isSmeKpi
+                  ? "Manager points (max 5)"
+                  : "Manager points"}
                 <input
                   className={`${selectClass} w-32`}
                   type="number"
                   min="0"
-                  max={isResearchKpi ? "5" : undefined}
+                  max={isResearchKpi || isSmeKpi ? "5" : undefined}
                   step="0.01"
                   value={
                     managerPointDraft[record._id] ??
@@ -892,12 +928,22 @@ function EmployeePerformanceCard({
           {/* Footer actions */}
 
           <div className="mt-4 flex items-center justify-between gap-3 border-t border-slate-100 pt-4 dark:border-slate-800">
-            <Link
-              to={detailUrl}
-              className="text-sm font-semibold text-indigo-600 hover:underline dark:text-indigo-300"
-            >
-              Open full details →
-            </Link>
+            <div className="flex flex-wrap items-center gap-3">
+              <Link
+                to={detailUrl}
+                className="text-sm font-semibold text-indigo-600 hover:underline dark:text-indigo-300"
+              >
+                Open full details →
+              </Link>
+              {canViewTeam && isSmeKpi && (
+                <Link
+                  to={`/productivity/sme?employeeId=${record.employeeId}`}
+                  className="text-sm font-semibold text-emerald-700 hover:underline dark:text-emerald-300"
+                >
+                  SME tasks →
+                </Link>
+              )}
+            </div>
 
             <button
               type="button"
@@ -960,6 +1006,20 @@ function EmployeePerformanceCard({
                   ? "N/A"
                   : `${formatNumber(record.qualityPercentage)}%`,
               ],
+              ...(isSmeKpi
+                ? [
+                    [
+                      "Supervision",
+                      record.supervisionPercentage == null
+                        ? "N/A"
+                        : `${formatNumber(record.supervisionPercentage)}% (${formatNumber(record.incentiveSupervisionPoints)} / 16 points)`,
+                    ],
+                    [
+                      "Deliveries",
+                      `${formatPointsPercentage(record.incentiveDeliveryPoints, 8)} (${formatNumber(record.incentiveDeliveryPoints)} / 8 points)`,
+                    ],
+                  ]
+                : []),
               [
                 "Attendance",
                 attendancePercentage == null
@@ -1492,6 +1552,9 @@ export function ProductivityDashboard() {
       "research analyst",
       "senior research analyst",
     ].includes(String(record.designation || "").trim().toLowerCase());
+    const isSmeKpi =
+      String(record.designation || "").trim().toLowerCase() ===
+      "subject matter expert (sme)";
     const managerPoints = Number(
       managerPointDraft[record._id] ??
         record.managerPoints ??
@@ -1506,16 +1569,18 @@ export function ProductivityDashboard() {
     if (
       !Number.isFinite(managerPoints) ||
       managerPoints < 0 ||
-      (isResearchKpi &&
+      ((isResearchKpi || isSmeKpi) &&
         (!Number.isFinite(learningPoints) ||
           learningPoints < 0 ||
           managerPoints > 5 ||
-          learningPoints > 4))
+          (isResearchKpi && learningPoints > 4)))
     ) {
       setScoreError(
         isResearchKpi
           ? "Research Analyst points must be between 0 and 5 for Manager and 0 and 4 for Learning."
-          : "Manager points must be a non-negative number."
+          : isSmeKpi
+            ? "SME manager points must be between 0 and 5."
+            : "Manager points must be a non-negative number."
       );
       return;
     }
@@ -2163,9 +2228,27 @@ export function ProductivityDashboard() {
 
                           <td className="px-3 py-3">
                             {canViewTeam && record.isFinalized ? (
-                              ["research analyst", "senior research analyst"].includes(
-                                String(record.designation || "").trim().toLowerCase(),
-                              ) ? (
+                              isSmeKpi ? (
+                                <input
+                                  aria-label={`${record.employeeName} manager KPI points`}
+                                  className={`${selectClass} w-24 !px-2 !py-1`}
+                                  type="number"
+                                  min="0"
+                                  max="5"
+                                  step="0.01"
+                                  value={
+                                    managerPointDraft[record._id] ??
+                                    record.managerPoints ??
+                                    0
+                                  }
+                                  onChange={(event) =>
+                                    setManagerPointDraft((current) => ({
+                                      ...current,
+                                      [record._id]: event.target.value,
+                                    }))
+                                  }
+                                />
+                              ) : isResearchKpi ? (
                                 <div className="grid gap-1">
                                   <input
                                     aria-label={`${record.employeeName} manager KPI points`}
@@ -2254,6 +2337,19 @@ export function ProductivityDashboard() {
                               </Link>
 
                               {canViewTeam &&
+                                String(record.designation || "")
+                                  .trim()
+                                  .toLowerCase() ===
+                                  "subject matter expert (sme)" && (
+                                  <Link
+                                    to={`/productivity/sme?employeeId=${record.employeeId}`}
+                                    className="whitespace-nowrap font-semibold text-emerald-700 hover:underline dark:text-emerald-300"
+                                  >
+                                    SME tasks
+                                  </Link>
+                                )}
+
+                              {canViewTeam &&
                                 record.isFinalized && (
                                   <button
                                     type="button"
@@ -2335,6 +2431,9 @@ export function ProductivityDashboard() {
                   ].includes(
                     String(record.designation || "").trim().toLowerCase(),
                   );
+                const isSmeKpi =
+                  String(record.designation || "").trim().toLowerCase() ===
+                  "subject matter expert (sme)";
                   return (
                   <tr
                     key={record._id}

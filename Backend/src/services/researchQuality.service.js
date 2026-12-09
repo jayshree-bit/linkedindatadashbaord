@@ -6,6 +6,10 @@ import {
   calculateResearchQualityPercentage,
   isResearchDesignation,
 } from "../utils/researchKpi.js";
+import {
+  calculateSmeQualityPercentage,
+  isSmeDesignation,
+} from "../utils/smeKpi.js";
 
 const escapeRegex = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const normalized = (field) => ({
@@ -206,9 +210,11 @@ export const getMonthlyQualityPercentages = async (
   return new Map(
     [...metrics].map(([employeeId, totals]) => [
       employeeId,
-      isResearchDesignation(userById.get(employeeId)?.designation)
-        ? calculateResearchQualityPercentage(totals)
-        : calculateExistingQualityPercentage(totals),
+      isSmeDesignation(userById.get(employeeId)?.designation)
+        ? calculateSmeQualityPercentage(totals)
+        : isResearchDesignation(userById.get(employeeId)?.designation)
+          ? calculateResearchQualityPercentage(totals)
+          : calculateExistingQualityPercentage(totals),
     ]),
   );
 };

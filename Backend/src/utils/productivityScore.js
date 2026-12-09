@@ -1,5 +1,6 @@
 const round = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
 import { isResearchDesignation } from "./researchKpi.js";
+import { isSmeDesignation } from "./smeKpi.js";
 
 export const calculateTenure = (dateOfJoining, referenceDate = new Date()) => {
   if (!dateOfJoining) return { years: null, months: null };
@@ -34,37 +35,60 @@ export const calculateMonthlyScore = ({
   attendancePercentage = null,
   learningPoints = 0,
   managerPoints = 0,
+  supervisionPoints = 0,
+  deliveryKpiPoints = 0,
+  adhocTaskPoints = 0,
 }) => {
   const count = Number(cdqaCount) || 0;
   const target = Number(monthlyTarget) || 0;
   const researchKpi = isResearchDesignation(designation);
+  const smeKpi = isSmeDesignation(designation);
   const productivityPercentage =
     target > 0 ? round((count / target) * 100) : null;
-  const productivityPoints =
-    target > 0 && researchKpi
-      ? round((Math.min(count / target, 1) * 45))
-      : target > 0
-        ? round((count / target) * 49)
-        : 0;
+  const productivityPoints = target > 0
+    ? smeKpi
+      ? round(Math.min(count / target, 1) * 30)
+      : researchKpi
+        ? round(Math.min(count / target, 1) * 45)
+        : round((count / target) * 49)
+    : 0;
   const qualityPercent = Number(qualityPercentage);
-  const quality = researchKpi
+  const quality = smeKpi
     ? Number.isFinite(qualityPercent)
-      ? round(Math.min(Math.max(qualityPercent, 0), 100) * 0.45)
+      ? round(Math.min(Math.max(qualityPercent, 0), 100) * 0.4)
       : 0
-    : Number(qualityPoints) || 0;
-  const attendance = researchKpi
-    ? Number(attendancePercentage ?? attendancePoints) >= 90
+    : researchKpi
+      ? Number.isFinite(qualityPercent)
+        ? round(Math.min(Math.max(qualityPercent, 0), 100) * 0.45)
+        : 0
+      : Number(qualityPoints) || 0;
+  const attendance = smeKpi
+    ? Number(attendancePercentage ?? 0) >= 90 &&
+      Number(attendancePoints) >= 1
       ? 1
       : 0
-    : Number(attendancePoints) || 0;
+    : researchKpi
+      ? Number(attendancePercentage ?? attendancePoints) >= 90
+        ? 1
+        : 0
+      : Number(attendancePoints) || 0;
   const learning = researchKpi
     ? round(Math.min(Math.max(Number(learningPoints) || 0, 0), 4))
     : 0;
-  const manager = researchKpi
+  const manager = smeKpi || researchKpi
     ? round(Math.min(Math.max(Number(managerPoints) || 0, 0), 5))
     : Number(managerPoints) || 0;
+  const smeSupervision = smeKpi
+    ? round(Math.min(Math.max(Number(supervisionPoints) || 0, 0), 10))
+    : 0;
+  const smeDelivery = smeKpi
+    ? round(Math.min(Math.max(Number(deliveryKpiPoints) || 0, 0), 6))
+    : 0;
+  const smeAdhoc = smeKpi
+    ? round(Math.min(Math.max(Number(adhocTaskPoints) || 0, 0), 8))
+    : 0;
 
-  return {
+  const result = {
     productivityPercentage,
     productivityPoints,
     qualityPoints: quality,
@@ -72,7 +96,20 @@ export const calculateMonthlyScore = ({
     learningPoints: learning,
     managerPoints: manager,
     totalScore: round(
-      productivityPoints + quality + attendance + learning + manager,
+      productivityPoints +
+        quality +
+        attendance +
+        learning +
+        manager +
+        smeSupervision +
+        smeDelivery +
+        smeAdhoc,
     ),
   };
+  if (smeKpi) {
+    result.supervisionPoints = smeSupervision;
+    result.deliveryKpiPoints = smeDelivery;
+    result.adhocTaskPoints = smeAdhoc;
+  }
+  return result;
 };
