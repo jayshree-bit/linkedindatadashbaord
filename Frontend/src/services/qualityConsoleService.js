@@ -38,9 +38,20 @@ export const getQualityConsoleImportHistoryApi = (filters = {}) =>
     })
     .then((response) => response.data);
 
-export const getQualityConsoleStatusSummaryApi = () =>
+export const getQualityConsoleStatusSummaryApi = (filters = {}) =>
   api
-    .get("/private/quality-console/status-summary", { skipGlobalLoader: true })
+    .get("/private/quality-console/status-summary", {
+      params: filters,
+      skipGlobalLoader: true,
+    })
+    .then((response) => response.data);
+
+export const downloadQualityConsoleTemplateApi = () =>
+  api
+    .get("/private/quality-console/template", {
+      responseType: "blob",
+      skipGlobalLoader: true,
+    })
     .then((response) => response.data);
 
 export const downloadQualityConsoleReportApi = (importId, type) =>

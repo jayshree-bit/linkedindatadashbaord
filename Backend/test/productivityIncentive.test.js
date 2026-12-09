@@ -1,9 +1,51 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  calculateIncentivePoints,
   calculateMonthlyIncentive,
   getCompletedMonths,
 } from "../src/utils/productivityIncentive.js";
+import { calculateResearchQualityPercentage } from "../src/utils/researchKpi.js";
+
+test("calculates incentive report points separately from KPI learning and manager points", () => {
+  const points = calculateIncentivePoints({
+    productivityPercentage: 115,
+    qualityPercentage: 91.96,
+    attendancePercentage: 90.91,
+    learningPoints: 4,
+    managerPoints: 5,
+  });
+
+  assert.equal(points.incentiveProductivityPoints, 59);
+  assert.equal(points.incentiveQualityPoints, 36.784);
+  assert.equal(points.incentiveAttendancePoints, 1);
+  assert.ok(Math.abs(points.finalPoints - 96.784) < 0.000001);
+});
+
+test("calculates Research incentive using rounded Overall CDQA quality", () => {
+  const qualityPercentage = calculateResearchQualityPercentage({
+    overallCDQA: 1839.5,
+    cdqaDisqualified: 148,
+  });
+  const points = calculateIncentivePoints({
+    productivityPercentage: 114.97,
+    qualityPercentage,
+    attendancePercentage: 70,
+  });
+  const incentive = calculateMonthlyIncentive({
+    designation: "Senior Research Analyst",
+    dateOfJoining: "2024-08-05T00:00:00.000Z",
+    finalPoints: points.finalPoints,
+    month: 10,
+    year: 2026,
+  });
+
+  assert.equal(points.incentiveProductivityPoints, 59);
+  assert.ok(Math.abs(points.incentiveQualityPoints - 36.78260869565217) < 0.000001);
+  assert.equal(points.incentiveAttendancePoints, 0);
+  assert.ok(Math.abs(points.finalPoints - 95.78260869565217) < 0.000001);
+  assert.equal(incentive.incentiveAmount, 4789.13);
+});
 
 test("calculates incentive from eligible designation, completed service, and final points", () => {
   const result = calculateMonthlyIncentive({
@@ -82,8 +124,9 @@ test("applies designation-specific amounts and requires minimum final points", (
   assert.equal(sme.incentiveEligible, true);
   assert.equal(sme.incentiveAmount, 6300);
   assert.equal(highScoreSme.incentiveAmount, 7000);
-  assert.equal(seniorResearch.incentiveEligible, false);
-  assert.equal(seniorResearch.incentiveAmount, 0);
+  assert.equal(seniorResearch.incentiveEligible, true);
+  assert.equal(seniorResearch.monthlyIncentive, 5000);
+  assert.equal(seniorResearch.incentiveAmount, 5000);
 });
 
 test("reports invalid or future joining dates and caps qualifying incentives", () => {

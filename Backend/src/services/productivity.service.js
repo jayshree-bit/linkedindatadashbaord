@@ -20,6 +20,7 @@ import {
 } from "../utils/attendance.js";
 import { getMonthLifecycle } from "../utils/productivityReview.js";
 import { getIstCalendarMonthRange } from "../utils/recordUpdates.js";
+import { isResearchDesignation } from "../utils/researchKpi.js";
 
 export { getIstParts, getShiftDate } from "../utils/shiftDate.js";
 const SOURCE_MODELS = [
@@ -274,9 +275,30 @@ const buildEmployeeReport = (
   const lifecycle = getMonthLifecycle(year, month, currentYear, currentMonth);
   const isCompletedMonth = lifecycle === "completed";
   const isFutureMonth = lifecycle === "future";
+  const { presentDays } = dailyRows.reduce(
+    (totals, row) => {
+      totals.presentDays += getAttendanceDayUnits(
+        row.attendanceStatus,
+      ).present;
+      return totals;
+    },
+    { presentDays: 0 },
+  );
+  const observedWorkingDays = presentDays + attendanceAbsenceDays;
+  const totalWorkingDays =
+    target?.netDays != null && Number.isFinite(Number(target.netDays))
+      ? Number(target.netDays)
+      : observedWorkingDays;
+  const attendancePercentage =
+    totalWorkingDays > 0
+      ? Math.min((presentDays / totalWorkingDays) * 100, 100)
+      : null;
   const attendancePointEligible = approval
     ? approval.attendancePoint === 1
-    : isCompletedMonth && attendanceAbsenceDays <= 2;
+    : isCompletedMonth &&
+      (isResearchDesignation(user.designation)
+        ? attendancePercentage != null && attendancePercentage >= 90
+        : attendanceAbsenceDays <= 2);
   const attendanceBonus = approval?.attendancePoint || 0;
   const approvalStatus = isFutureMonth
     ? "Not started"
@@ -338,8 +360,12 @@ const buildEmployeeReport = (
     }),
     convertedProductivity,
     attendanceAbsenceDays,
+    totalWorkingDays,
+    presentDays,
+    attendancePercentage,
     attendanceBonus,
     managerPoints: approval?.managerPoints ?? null,
+    learningPoints: approval?.learningPoints ?? null,
     attendancePointEligible,
     approvalStatus,
     approvedAbsentDays: approval?.absentDays ?? null,

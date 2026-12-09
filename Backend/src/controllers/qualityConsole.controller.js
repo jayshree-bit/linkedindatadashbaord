@@ -10,10 +10,16 @@ import Cd from "../models/Cd.js";
 import User from "../models/User.js";
 import QualityConsoleImport from "../models/QualityConsoleImport.js";
 import QualityConsoleImportRow from "../models/QualityConsoleImportRow.js";
+import { getMonthlyOverview } from "../services/productivity.service.js";
 import { logUserActivity } from "../services/userActivity.service.js";
 import { getProductivityVisibleUsers } from "../utils/productivityAccess.js";
 import { hasPermission } from "../utils/permissions.js";
+import { getUtcCalendarMonthRange } from "../utils/recordUpdates.js";
 import { buildQualityConsoleStatusSummary } from "../utils/qualityConsoleSummary.js";
+import {
+  calculateResearchQualityPercentage,
+  isResearchDesignation,
+} from "../utils/researchKpi.js";
 import {
   classifyQualityConsoleMatch,
   escapeRegex,
@@ -153,7 +159,71 @@ export const previewQualityConsoleUpload = async (req, res, next) => {
   }
 };
 
-const qualityStatusAggregation = (employeeCodes, userIds) => {
+export const downloadQualityConsoleTemplate = async (_req, res, next) => {
+  try {
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = "Quality Console";
+    const sheet = workbook.addWorksheet("Quality Data");
+    const headers = REPORT_FIELDS.map(([, label]) => label);
+    sheet.addRow(headers);
+    sheet.addRow(Array(headers.length).fill(""));
+    sheet.views = [{ state: "frozen", ySplit: 1 }];
+    sheet.autoFilter = {
+      from: { row: 1, column: 1 },
+      to: { row: 1, column: headers.length },
+    };
+    sheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
+    sheet.getRow(1).fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: "FF4F46E5" },
+    };
+    sheet.columns = headers.map((header) => ({
+      width: Math.min(Math.max(header.length + 3, 16), 32),
+    }));
+    sheet.getColumn(3).numFmt = "dd-mmm-yy";
+    sheet.getColumn(14).numFmt = "dd-mmm-yy";
+
+    const instructions = workbook.addWorksheet("Instructions");
+    instructions.addRows([
+      ["Quality Console Excel Import Instructions"],
+      ["Keep the required column headers in the first worksheet unchanged."],
+      ["Enter one CDQA or CD record per row."],
+      [
+        "Date is required and must exactly match the existing CDQA/CD record's Date. Use a valid Excel date, DD-MMM-YY (for example 21-Oct-26), DD/MM/YYYY, or YYYY-MM-DD. This Date column also controls the month/year filter.",
+      ],
+      [
+        "Audit Date is optional. If provided, it must also be a valid date in one of the formats above.",
+      ],
+      [
+        "Blank or invalid Date values are flagged during preview. Correct them before importing.",
+      ],
+      [
+        "Email Address and LinkedIn Profile Link are required to match an existing record.",
+      ],
+    ]);
+    instructions.getRow(1).font = { bold: true, size: 14 };
+    instructions.getColumn(1).width = 110;
+    instructions.eachRow((row) => {
+      row.alignment = { vertical: "top", wrapText: true };
+    });
+
+    const buffer = await workbook.xlsx.writeBuffer();
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
+    res.setHeader(
+      "Content-Disposition",
+      'attachment; filename="Quality_Console_Import_Template.xlsx"',
+    );
+    return res.send(Buffer.from(buffer));
+  } catch (error) {
+    return next(error);
+  }
+};
+
+const qualityStatusAggregation = (employeeCodes, userIds, dateRange) => {
   const identityFilters = [
     ...(employeeCodes.length
       ? [
@@ -170,7 +240,19 @@ const qualityStatusAggregation = (employeeCodes, userIds) => {
   ];
 
   return [
-    { $match: { $or: identityFilters } },
+    {
+      $match: {
+        $or: identityFilters,
+        ...(dateRange
+          ? {
+              date: {
+                $gte: dateRange.start,
+                $lt: dateRange.end,
+              },
+            }
+          : {}),
+      },
+    },
     {
       $project: {
         employeeCode: {
@@ -203,8 +285,32 @@ const qualityStatusAggregation = (employeeCodes, userIds) => {
   ];
 };
 
+const parseQualityConsoleMonthRange = ({ month, year }) => {
+  if (month == null && year == null) return null;
+  if (
+    typeof month !== "string" ||
+    typeof year !== "string" ||
+    !/^\d{1,2}$/.test(month) ||
+    !/^\d{4}$/.test(year)
+  ) {
+    const error = new Error("Provide both a valid month and year.");
+    error.status = 400;
+    throw error;
+  }
+
+  const monthNumber = Number(month);
+  const yearNumber = Number(year);
+  if (monthNumber < 1 || monthNumber > 12 || yearNumber < 1000) {
+    const error = new Error("Provide both a valid month and year.");
+    error.status = 400;
+    throw error;
+  }
+  return getUtcCalendarMonthRange(yearNumber, monthNumber);
+};
+
 export const getQualityConsoleStatusSummary = async (req, res, next) => {
   try {
+    const dateRange = parseQualityConsoleMonthRange(req.query);
     const adminAccess =
       String(req.user?.role?.name || "").toLowerCase() === "admin";
     let users;
@@ -240,13 +346,46 @@ export const getQualityConsoleStatusSummary = async (req, res, next) => {
     ];
     const userIds = users.map((user) => user._id);
     const [cdqaRows, cdRows] = await Promise.all([
-      Cdqa.aggregate(qualityStatusAggregation(employeeCodes, userIds)),
-      Cd.aggregate(qualityStatusAggregation(employeeCodes, userIds)),
+      Cdqa.aggregate(
+        qualityStatusAggregation(employeeCodes, userIds, dateRange),
+      ),
+      Cd.aggregate(
+        qualityStatusAggregation(employeeCodes, userIds, dateRange),
+      ),
     ]);
 
-    return res.json(
-      buildQualityConsoleStatusSummary(users, cdqaRows, cdRows),
-    );
+    const summary = buildQualityConsoleStatusSummary(users, cdqaRows, cdRows);
+    if (dateRange) {
+      const researchUsers = users.filter((user) =>
+        isResearchDesignation(user.designation),
+      );
+      if (researchUsers.length) {
+        const overview = await getMonthlyOverview({
+          users: researchUsers,
+          month: Number(req.query.month),
+          year: Number(req.query.year),
+        });
+        const reportsByEmployeeId = new Map(
+          overview.employeeReports.map((report) => [
+            String(report.employeeId),
+            report,
+          ]),
+        );
+        for (const employee of summary) {
+          if (!isResearchDesignation(employee.designation)) continue;
+          const report = reportsByEmployeeId.get(employee.employeeId);
+          const overallCDQA = Number(report?.overallCDQA) || 0;
+          employee.overallCDQA = overallCDQA;
+          employee.overallQualityPercentage =
+            calculateResearchQualityPercentage({
+              overallCDQA,
+              cdqaDisqualified: employee.cdqaDisqualified,
+            });
+        }
+      }
+    }
+
+    return res.json(summary);
   } catch (error) {
     return next(error);
   }
@@ -292,7 +431,7 @@ const findMatchingRecords = async (Model, rows) => {
     { linkedinProfileLink: makeLinkedInRegex(row.normalizedLinkedIn) },
   ]);
   return Model.find({ $or: filters })
-    .select("_id emailAddress linkedinProfileLink")
+    .select("_id emailAddress linkedinProfileLink date")
     .lean();
 };
 
@@ -396,6 +535,7 @@ export const importQualityConsoleUpload = async (req, res, next) => {
       } else {
         const pairKey = [
           row.leadType,
+          row.date.toISOString().slice(0, 10),
           row.normalizedEmail,
           row.normalizedLinkedIn,
         ].join("\u0000");

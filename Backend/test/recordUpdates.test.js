@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   getChangedFieldNames,
   getIstCalendarMonthRange,
+  getUtcCalendarMonthRange,
   isCurrentIstMonth,
   isRecordOwnedBy,
   matchAbmRecords,
@@ -18,6 +19,9 @@ test("limits editable records to the current IST month", () => {
   const { start, end } = getIstCalendarMonthRange(2026, 12);
   assert.equal(start.toISOString(), "2026-11-30T18:30:00.000Z");
   assert.equal(end.toISOString(), "2026-12-31T18:30:00.000Z");
+  const utcRange = getUtcCalendarMonthRange(2026, 10);
+  assert.equal(utcRange.start.toISOString(), "2026-10-01T00:00:00.000Z");
+  assert.equal(utcRange.end.toISOString(), "2026-11-01T00:00:00.000Z");
 });
 
 test("matches uploaded record ownership by user id or legacy uploader name", () => {

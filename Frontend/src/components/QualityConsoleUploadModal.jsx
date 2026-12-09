@@ -1,5 +1,7 @@
 import { useRef, useState } from "react";
+import { Download } from "lucide-react";
 import {
+  downloadQualityConsoleTemplateApi,
   downloadQualityConsoleReportApi,
   importQualityConsoleUploadApi,
   previewQualityConsoleUploadApi,
@@ -35,7 +37,7 @@ const downloadBlob = (blob, fileName) => {
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 };
 
 function ReportDownloads({ record, onDownload, downloading }) {
@@ -71,6 +73,7 @@ export default function QualityConsoleUploadModal({ onClose, onImported }) {
   const [dragging, setDragging] = useState(false);
   const [error, setError] = useState("");
   const [downloading, setDownloading] = useState("");
+  const [templateLoading, setTemplateLoading] = useState(false);
 
   const selectFile = async (selectedFile) => {
     setError("");
@@ -117,6 +120,19 @@ export default function QualityConsoleUploadModal({ onClose, onImported }) {
       setError(getErrorMessage(requestError));
     } finally {
       setUploading(false);
+    }
+  };
+
+  const downloadTemplate = async () => {
+    setTemplateLoading(true);
+    setError("");
+    try {
+      const blob = await downloadQualityConsoleTemplateApi();
+      downloadBlob(blob, "Quality_Console_Import_Template.xlsx");
+    } catch (requestError) {
+      setError(getErrorMessage(requestError));
+    } finally {
+      setTemplateLoading(false);
     }
   };
 
@@ -173,8 +189,29 @@ export default function QualityConsoleUploadModal({ onClose, onImported }) {
 
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-5 sm:p-6">
           <p className="text-sm text-slate-600 dark:text-slate-300">
-            Upload an Excel workbook to update quality fields on existing CDQA and CD records. Records are matched by both email and LinkedIn URL; no new records are created.
+            Upload an Excel workbook to update quality fields on existing CDQA and CD records. Records are matched by exact Date, email, and LinkedIn URL; no new records are created.
           </p>
+
+          <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl border border-indigo-100 bg-indigo-50/60 p-4 dark:border-indigo-900/50 dark:bg-indigo-500/5">
+            <div className="max-w-xl space-y-1 text-xs text-slate-600 dark:text-slate-300">
+              <p>
+                <strong className="text-slate-800 dark:text-slate-100">Date is required:</strong>{" "}
+                enter a valid Excel date, DD-MMM-YY (such as 21-Oct-26), DD/MM/YYYY, or YYYY-MM-DD. It must match the existing CDQA/CD record’s Date exactly and determines the month/year filter.
+              </p>
+              <p>
+                Audit Date is optional; if supplied, it must also be a valid date. Blank or invalid Date values are flagged in the preview.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void downloadTemplate()}
+              disabled={templateLoading || previewing || uploading}
+              className="inline-flex shrink-0 items-center gap-2 rounded-lg border border-indigo-200 bg-white px-3 py-2 text-xs font-semibold text-indigo-700 hover:bg-indigo-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-indigo-800 dark:bg-slate-900 dark:text-indigo-300 dark:hover:bg-slate-800"
+            >
+              <Download size={14} />
+              {templateLoading ? "Preparing template..." : "Download Excel template"}
+            </button>
+          </div>
 
           <div
             role="button"

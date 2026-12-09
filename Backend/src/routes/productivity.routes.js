@@ -31,6 +31,8 @@ router.get("/reports/monthly", authorize("productivity", "view"), productivity.m
 router.get("/reports/yearly", authorize("productivity", "view"), productivity.yearlyReports);
 router.post("/reviews/approve", authorize("productivity", "view"), productivity.approveMonthlyReview);
 router.get("/reports/attendance/export", authorize("productivity", "view"), productivity.exportAttendance);
+router.get("/export/kpi", authorize("productivity", "view"), productivity.exportKpiReport);
+router.get("/export/incentive", authorize("productivity", "view"), productivity.exportIncentiveReport);
 router.post(
   "/attendance/import",
   authorize("productivity", "team"),

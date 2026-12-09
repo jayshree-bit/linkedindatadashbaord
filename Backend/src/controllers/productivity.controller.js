@@ -15,6 +15,7 @@ import { getMonthLifecycle } from "../utils/productivityReview.js";
 import { getProductivityVisibleUsers } from "../utils/productivityAccess.js";
 import { parseAttendanceCsv } from "../utils/attendanceImport.js";
 import { emitAdjustmentNotification } from "../utils/adjustmentNotifications.js";
+import { isResearchDesignation } from "../utils/researchKpi.js";
 
 const isAdmin = (user) =>
   String(user?.role?.name || "").toLowerCase() === "admin";
@@ -111,6 +112,94 @@ const exportUsers = async (req) => {
       (!departments.length || departments.includes(user.department || "")) &&
       (!designations.length || designations.includes(user.designation || "")),
   );
+};
+
+const getScoreExportContext = async (req) => {
+  const { month, year } = readMonthYear(req);
+  const users = await exportUsers(req);
+  const report = await productivity.getMonthlyOverview({
+    users,
+    month,
+    year,
+  });
+  const scores = await productivityScores.refreshMonthlyProductivityScores({
+    users,
+    month,
+    year,
+  });
+  const scoreByEmployeeId = new Map(
+    scores.map((score) => [String(score.employeeId), score]),
+  );
+  const missingScoreEmployee = report.employeeReports.find(
+    (employee) => !scoreByEmployeeId.has(employee.employeeId),
+  );
+  if (missingScoreEmployee) {
+    const error = new Error(
+      `Could not calculate the monthly score for ${missingScoreEmployee.employeeName}.`,
+    );
+    error.status = 500;
+    throw error;
+  }
+  return { month, year, report, scoreByEmployeeId };
+};
+
+const getTenureLabel = (score) =>
+  score.tenureYears == null || score.tenureMonths == null
+    ? "Not available"
+    : (score.tenureYears + score.tenureMonths / 12).toFixed(1);
+
+const styleReportSheet = (sheet) => {
+  sheet.views = [{ state: "frozen", ySplit: 1 }];
+  sheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
+  sheet.getRow(1).fill = {
+    type: "pattern",
+    pattern: "solid",
+    fgColor: { argb: "FF0EA5E9" },
+  };
+  sheet.autoFilter = {
+    from: { row: 1, column: 1 },
+    to: { row: 1, column: sheet.columnCount },
+  };
+  sheet.columns.forEach((column) => {
+    const maxContentLength = column.values
+      .slice(1)
+      .reduce(
+        (width, value) =>
+          Math.max(width, value == null ? 0 : String(value).length),
+        0,
+      );
+    column.width = Math.min(
+      Math.max(maxContentLength, String(column.header || "").length, 12) + 2,
+      32,
+    );
+  });
+};
+
+const createDesignationWorksheet = (workbook, designation, usedNames) => {
+  const baseName =
+    String(designation || "Designation not set")
+      .replace(/[\\/*?:\[\]]/g, " ")
+      .trim()
+      .slice(0, 31) || "Designation";
+  let name = baseName;
+  let suffix = 2;
+  while (usedNames.has(name.toLowerCase())) {
+    const suffixText = ` ${suffix}`;
+    name = `${baseName.slice(0, 31 - suffixText.length)}${suffixText}`;
+    suffix += 1;
+  }
+  usedNames.add(name.toLowerCase());
+  return workbook.addWorksheet(name);
+};
+
+const finishReportDownload = async (workbook, res, filename) => {
+  const buffer = await workbook.xlsx.writeBuffer();
+  res.setHeader(
+    "Content-Type",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  );
+  res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+  res.send(Buffer.from(buffer));
 };
 
 const validateTargetInput = (body, { requireEmployee = true } = {}) => {
@@ -373,6 +462,34 @@ export const updateMonthlyManagerPoints = withErrorHandling(async (req, res) => 
     error.status = 404;
     throw error;
   }
+  const learningPoints =
+    req.body?.learningPoints == null
+      ? Number(record.learningPoints || 0)
+      : Number(req.body.learningPoints);
+  if (!Number.isFinite(learningPoints) || learningPoints < 0) {
+    const error = new Error("Learning points must be a non-negative number.");
+    error.status = 400;
+    throw error;
+  }
+  if (
+    isResearchDesignation(record.designation) &&
+    (managerPoints > 5 || learningPoints > 4)
+  ) {
+    const error = new Error(
+      "Research KPI points cannot exceed 5 manager points or 4 learning points.",
+    );
+    error.status = 400;
+    throw error;
+  }
+  if (
+    !isResearchDesignation(record.designation) &&
+    req.body?.learningPoints != null &&
+    learningPoints !== 0
+  ) {
+    const error = new Error("Learning points are only available for Research Analyst roles.");
+    error.status = 400;
+    throw error;
+  }
   if (!record.isFinalized) {
     const error = new Error("Manager points can be entered after the month is archived.");
     error.status = 400;
@@ -394,6 +511,7 @@ export const updateMonthlyManagerPoints = withErrorHandling(async (req, res) => 
   const updated = await productivityScores.updateMonthlyManagerPoints({
     record,
     managerPoints,
+    learningPoints,
     actorId: req.user._id,
   });
   res.json(updated);
@@ -663,8 +781,14 @@ export const approveMonthlyReview = withErrorHandling(async (req, res) => {
     throw error;
   }
   const managerPoints = Number(req.body?.managerPoints ?? 0);
+  const learningPoints = Number(req.body?.learningPoints ?? 0);
   if (!Number.isFinite(managerPoints) || managerPoints < 0) {
     const error = new Error("Manager points must be a non-negative number.");
+    error.status = 400;
+    throw error;
+  }
+  if (!Number.isFinite(learningPoints) || learningPoints < 0) {
+    const error = new Error("Learning points must be a non-negative number.");
     error.status = 400;
     throw error;
   }
@@ -679,6 +803,19 @@ export const approveMonthlyReview = withErrorHandling(async (req, res) => {
   }
 
   const [employee] = await visibleUsers(req, employeeId);
+  const isResearchKpi = isResearchDesignation(employee.designation);
+  if (
+    (isResearchKpi && (managerPoints > 5 || learningPoints > 4)) ||
+    (!isResearchKpi && learningPoints !== 0)
+  ) {
+    const error = new Error(
+      isResearchKpi
+        ? "Research KPI points cannot exceed 5 manager points or 4 learning points."
+        : "Learning points are only available for Research Analyst roles.",
+    );
+    error.status = 400;
+    throw error;
+  }
   const existing = await ProductivityMonthlyApproval.findOne({
     employeeId,
     month,
@@ -709,8 +846,9 @@ export const approveMonthlyReview = withErrorHandling(async (req, res) => {
     year,
     approvedBy: req.user._id,
     managerPoints,
+    learningPoints,
     absentDays: employeeReport.attendanceAbsenceDays,
-    attendancePoint: getAttendanceBonus(employeeReport.attendanceAbsenceDays),
+    attendancePoint: employeeReport.attendancePointEligible ? 1 : 0,
     convertedProductivity: employeeReport.overallCDQA,
     uploads: {
       cdqa: employeeReport.cdqa,
@@ -726,32 +864,173 @@ export const approveMonthlyReview = withErrorHandling(async (req, res) => {
   res.status(201).json(approval);
 });
 
-export const exportReport = withErrorHandling(async (req, res) => {
-  const { month, year } = readMonthYear(req);
-  const users = await exportUsers(req);
-  const report = await productivity.getMonthlyOverview({
-    users,
-    month,
-    year,
-  });
-  const scores = await productivityScores.refreshMonthlyProductivityScores({
-    users,
-    month,
-    year,
-  });
-  const scoreByEmployeeId = new Map(
-    scores.map((score) => [String(score.employeeId), score]),
+export const exportKpiReport = withErrorHandling(async (req, res) => {
+  const { month, year, report, scoreByEmployeeId } =
+    await getScoreExportContext(req);
+  const researchReports = report.employeeReports.filter((employee) =>
+    isResearchDesignation(employee.designation),
   );
-  const missingScoreEmployee = report.employeeReports.find(
-    (employee) => !scoreByEmployeeId.has(employee.employeeId),
-  );
-  if (missingScoreEmployee) {
-    const error = new Error(
-      `Could not calculate the monthly score for ${missingScoreEmployee.employeeName}.`,
-    );
-    error.status = 500;
-    throw error;
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "KPI Reports";
+  workbook.created = new Date();
+  const headers = [
+    "Emp ID",
+    "Name",
+    "DOJ",
+    "Tenure",
+    "Productivity %",
+    "Quality %",
+    "PL",
+    "UPL",
+    "Attendance %",
+    "Late",
+    "Productivity",
+    "Quality",
+    "Attendance",
+    "Learning & Skill Development",
+    "Manager Points",
+    "Total Points",
+    "Final Points",
+  ];
+  const byDesignation = new Map();
+  for (const employee of researchReports) {
+    const designation = employee.designation || "Research Analyst";
+    const group = byDesignation.get(designation) || [];
+    group.push(employee);
+    byDesignation.set(designation, group);
   }
+  const groups = byDesignation.size
+    ? [...byDesignation]
+    : [["KPI Report", []]];
+  const usedNames = new Set();
+  for (const [designation, employees] of groups) {
+    const sheet = createDesignationWorksheet(workbook, designation, usedNames);
+    sheet.addRow(headers);
+    for (const employee of employees) {
+      const score = scoreByEmployeeId.get(employee.employeeId);
+      const totalPoints =
+        Number(score.productivityPoints || 0) +
+        Number(score.qualityPoints || 0) +
+        Number(score.attendancePoints || 0);
+      const learningPoints = Number(score.learningPoints || 0);
+      const managerPoints = Number(score.managerPoints || 0);
+      sheet.addRow([
+        score.employeeCode,
+        score.employeeName,
+        score.dateOfJoining ? new Date(score.dateOfJoining) : "Not set",
+        getTenureLabel(score),
+        score.productivityPercentage,
+        score.qualityPercentage,
+        score.paidLeaveDays ?? "Not tracked",
+        score.unpaidLeaveDays ?? "Not tracked",
+        score.attendancePercentage,
+        score.lateCount ?? "Not tracked",
+        score.productivityPoints,
+        score.qualityPoints,
+        score.attendancePoints,
+        learningPoints > 0 ? learningPoints : "-",
+        managerPoints,
+        totalPoints,
+        Number(score.totalScore || 0),
+      ]);
+    }
+    styleReportSheet(sheet);
+    sheet.getColumn(3).numFmt = "dd-mmm-yyyy";
+    [5, 6, 9].forEach((column) => {
+      sheet.getColumn(column).numFmt = '0.00"%"';
+    });
+    [11, 12, 13, 15, 16, 17].forEach((column) => {
+      sheet.getColumn(column).numFmt = "0.00";
+    });
+  }
+  await finishReportDownload(
+    workbook,
+    res,
+    `KPI_${year}_${String(month).padStart(2, "0")}.xlsx`,
+  );
+});
+
+export const exportIncentiveReport = withErrorHandling(async (req, res) => {
+  const { month, year, report, scoreByEmployeeId } =
+    await getScoreExportContext(req);
+  const workbook = new ExcelJS.Workbook();
+  workbook.creator = "Incentive Reports";
+  workbook.created = new Date();
+  const headers = [
+    "Emp ID",
+    "Name",
+    "DOJ",
+    "Tenure",
+    "Productivity %",
+    "Quality %",
+    "PL",
+    "UPL",
+    "Attendance %",
+    "Late",
+    "Productivity",
+    "Quality",
+    "Attendance",
+    "Final Points",
+    "Monthly Incentive",
+    "Incentive",
+  ];
+  const byDesignation = new Map();
+  for (const employee of report.employeeReports) {
+    const designation = employee.designation || "Designation not set";
+    const group = byDesignation.get(designation) || [];
+    group.push(employee);
+    byDesignation.set(designation, group);
+  }
+  const groups = byDesignation.size
+    ? [...byDesignation]
+    : [["Incentive Report", []]];
+  const usedNames = new Set();
+  for (const [designation, employees] of groups) {
+    const sheet = createDesignationWorksheet(workbook, designation, usedNames);
+    sheet.addRow(headers);
+    for (const employee of employees) {
+      const score = scoreByEmployeeId.get(employee.employeeId);
+      sheet.addRow([
+        score.employeeCode,
+        score.employeeName,
+        score.dateOfJoining ? new Date(score.dateOfJoining) : "Not set",
+        getTenureLabel(score),
+        score.productivityPercentage,
+        score.qualityPercentage,
+        score.paidLeaveDays ?? "Not tracked",
+        score.unpaidLeaveDays ?? "Not tracked",
+        score.attendancePercentage,
+        score.lateCount ?? "Not tracked",
+        score.incentiveProductivityPoints,
+        score.incentiveQualityPoints,
+        score.incentiveAttendancePoints,
+        score.finalPoints,
+        score.monthlyIncentive,
+        score.incentiveAmount,
+      ]);
+    }
+    styleReportSheet(sheet);
+    sheet.getColumn(3).numFmt = "dd-mmm-yyyy";
+    [5, 6, 9].forEach((column) => {
+      sheet.getColumn(column).numFmt = '0.00"%"';
+    });
+    [11, 12, 13, 14].forEach((column) => {
+      sheet.getColumn(column).numFmt = "0.00";
+    });
+    [15, 16].forEach((column) => {
+      sheet.getColumn(column).numFmt = "#,##0.00";
+    });
+  }
+  await finishReportDownload(
+    workbook,
+    res,
+    `Incentive_${year}_${String(month).padStart(2, "0")}.xlsx`,
+  );
+});
+
+export const exportReport = withErrorHandling(async (req, res) => {
+  const { month, year, report, scoreByEmployeeId } =
+    await getScoreExportContext(req);
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "Productivity Reports";
   workbook.created = new Date();
@@ -831,7 +1110,7 @@ export const exportReport = withErrorHandling(async (req, res) => {
       score.productivityPercentage,
       score.productivityPoints,
       score.qualityPoints,
-      score.qualityPercentage ?? 0,
+      score.qualityPercentage,
       score.attendancePercentage,
       score.attendancePoints,
       score.managerPoints,
@@ -1063,9 +1342,8 @@ export const exportReport = withErrorHandling(async (req, res) => {
       );
     });
   }
-  summary.getColumn(19).numFmt = '0.00"%"';
-  summary.getColumn(22).numFmt = '0.00"%"';
-  summary.getColumn(23).numFmt = '0.00"%"';
+  summary.getColumn(21).numFmt = '0.00"%"';
+  summary.getColumn(24).numFmt = '0.00"%"';
   overall.getColumn(15).numFmt = '0.00"%"';
   attendance.getColumn(14).numFmt = '0.00"%"';
   const notes = workbook.addWorksheet("Notes");
@@ -1074,7 +1352,8 @@ export const exportReport = withErrorHandling(async (req, res) => {
     ["Monthly score totals use the stored monthly score snapshot; finalized scores do not change when new records are imported."],
     ["Daily category and attendance details are built from source records using the existing IST shift-date rules."],
     ["CDQA conversion is 1.0 per record; CD conversion is 0.4 per record; ABM conversion is 0.1 per record."],
-    ["Quality percentage remains 0 until quality scoring is configured."],
+    ["Monthly quality percentage counts qualified leads and adjusted disqualified leads, including bounced emails and clearly marked incorrect nurture domains."],
+    ["Learning and Manager points are KPI-only; the incentive report uses Productivity (59), Quality (40), and Attendance (1)."],
     ["PL, UPL, and late counts are not tracked and are shown as Not tracked."],
   ]);
   notes.getColumn(1).width = 125;

@@ -1,5 +1,6 @@
 const INCENTIVE_AMOUNTS_BY_DESIGNATION = new Map([
   ["research analyst", 5000],
+  ["senior research analyst", 5000],
   ["email marketing executive", 5000],
   ["lead generation executive", 5000],
   ["subject matter expert (sme)", 7000],
@@ -8,6 +9,30 @@ const INCENTIVE_THRESHOLD = 79.99;
 
 const roundCurrency = (value) =>
   Math.round((value + Number.EPSILON) * 100) / 100;
+export const calculateIncentivePoints = ({
+  productivityPercentage,
+  qualityPercentage,
+  attendancePercentage,
+}) => {
+  const productivity = Number(productivityPercentage);
+  const quality = Number(qualityPercentage);
+  const attendance = Number(attendancePercentage);
+  const productivityPoints = Number.isFinite(productivity)
+    ? Math.min(Math.max(productivity, 0), 100) * 0.59
+    : 0;
+  const qualityPoints = Number.isFinite(quality)
+    ? Math.min(Math.max(quality, 0), 100) * 0.4
+    : 0;
+  const attendancePoints =
+    Number.isFinite(attendance) && attendance >= 90 ? 1 : 0;
+
+  return {
+    incentiveProductivityPoints: productivityPoints,
+    incentiveQualityPoints: qualityPoints,
+    incentiveAttendancePoints: attendancePoints,
+    finalPoints: productivityPoints + qualityPoints + attendancePoints,
+  };
+};
 
 const getUtcDateParts = (value) => {
   const date = value instanceof Date ? value : new Date(value);

@@ -18,6 +18,8 @@ import { DEPARTMENTS } from "../constants/departments";
 
 import {
   archiveMonthlyProductivityScores,
+  exportProductivityIncentiveReport,
+  exportProductivityKpiReport,
   exportProductivityReport,
   getMonthlyProductivityScoreHistory,
   getProductivityEmployees,
@@ -499,10 +501,10 @@ function EmployeePerformanceCard({
   canViewTeam,
   managerPointDraft,
   setManagerPointDraft,
+  learningPointDraft,
+  setLearningPointDraft,
   saveManagerPoints,
   scoreActionLoading,
-  overallQualityPercentage,
-  showOverallQuality,
   isFlipped,
   setFlipped,
 }) {
@@ -521,6 +523,10 @@ function EmployeePerformanceCard({
 
   const designation =
     record.designation || employee?.designation || "Designation not set";
+  const isResearchKpi = [
+    "research analyst",
+    "senior research analyst",
+  ].includes(String(designation).trim().toLowerCase());
 
   const department =
     record.department || employee?.department || "Department not set";
@@ -636,7 +642,7 @@ function EmployeePerformanceCard({
           : "text-indigo-700 dark:text-indigo-300"
       }`}
     >
-      ✦ Final Points
+      ✦ KPI Final Points
     </p>
 
     <p
@@ -647,6 +653,10 @@ function EmployeePerformanceCard({
       }`}
     >
       {formatNumber(record.totalScore)}
+    </p>
+
+    <p className="mt-1 text-[10px] font-bold text-slate-600 dark:text-slate-300">
+      Incentive Final Points: {formatNumber(record.finalPoints)}
     </p>
 
     <div className="mt-1 flex items-center justify-end gap-1.5">
@@ -662,7 +672,7 @@ function EmployeePerformanceCard({
       </p>
     </div>
   </div>
-</div>
+          </div>
 
           </div>
 
@@ -711,23 +721,27 @@ function EmployeePerformanceCard({
                     ? "N/A"
                     : `${formatNumber(productivityPercentage)}%`,
               },
-              ...(showOverallQuality
-                ? [
-                    {
-                      label: "Quality",
-                      value:
-                        overallQualityPercentage == null
-                          ? "N/A"
-                          : `${formatNumber(overallQualityPercentage)}%`,
-                    },
-                  ]
-                : []),
+              {
+                label: "Quality",
+                value:
+                  record.qualityPercentage == null
+                    ? "N/A"
+                    : `${formatNumber(record.qualityPercentage)}%`,
+              },
               {
                 label: "Attendance",
                 value:
                   attendancePercentage == null
                     ? "N/A"
                     : `${formatNumber(attendancePercentage)}%`,
+              },
+              {
+                label: "Learning points",
+                value: formatNumber(record.learningPoints ?? 0),
+              },
+              {
+                label: "Manager points",
+                value: formatNumber(record.managerPoints ?? 0),
               },
             ].map((item) => (
               <div
@@ -820,11 +834,12 @@ function EmployeePerformanceCard({
           {canViewTeam && record.isFinalized && (
             <div className="mt-4 flex flex-wrap items-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
               <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Manager points
+                {isResearchKpi ? "Manager points (max 5)" : "Manager points"}
                 <input
                   className={`${selectClass} w-32`}
                   type="number"
                   min="0"
+                  max={isResearchKpi ? "5" : undefined}
                   step="0.01"
                   value={
                     managerPointDraft[record._id] ??
@@ -839,6 +854,29 @@ function EmployeePerformanceCard({
                   }
                 />
               </label>
+              {isResearchKpi && (
+                <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Learning points (max 4)
+                  <input
+                    className={`${selectClass} w-32`}
+                    type="number"
+                    min="0"
+                    max="4"
+                    step="0.01"
+                    value={
+                      learningPointDraft[record._id] ??
+                      record.learningPoints ??
+                      0
+                    }
+                    onChange={(event) =>
+                      setLearningPointDraft((current) => ({
+                        ...current,
+                        [record._id]: event.target.value,
+                      }))
+                    }
+                  />
+                </label>
+              )}
 
               <button
                 type="button"
@@ -911,8 +949,26 @@ function EmployeePerformanceCard({
               ["Completed tenure", completedTenure],
               ["Monthly incentive", formatCurrency(record.monthlyIncentive)],
               [
-                "Final points",
-                formatNumber(record.finalPoints ?? record.totalScore),
+                "Productivity",
+                productivityPercentage == null
+                  ? "N/A"
+                  : `${formatNumber(productivityPercentage)}%`,
+              ],
+              [
+                "Quality",
+                record.qualityPercentage == null
+                  ? "N/A"
+                  : `${formatNumber(record.qualityPercentage)}%`,
+              ],
+              [
+                "Attendance",
+                attendancePercentage == null
+                  ? "N/A"
+                  : `${formatNumber(attendancePercentage)}%`,
+              ],
+              [
+                "Incentive final points",
+                formatNumber(record.finalPoints),
               ],
               [
                 "Minimum required points",
@@ -1036,6 +1092,7 @@ export function ProductivityDashboard() {
 
   const [flippedScoreCards, setFlippedScoreCards] = useState({});
   const [managerPointDraft, setManagerPointDraft] = useState({});
+  const [learningPointDraft, setLearningPointDraft] = useState({});
 
   const [scoreRefreshKey, setScoreRefreshKey] = useState(0);
 
@@ -1431,15 +1488,34 @@ export function ProductivityDashboard() {
   // Save manager points.
 
   const saveManagerPoints = async (record) => {
+    const isResearchKpi = [
+      "research analyst",
+      "senior research analyst",
+    ].includes(String(record.designation || "").trim().toLowerCase());
     const managerPoints = Number(
       managerPointDraft[record._id] ??
         record.managerPoints ??
         0
     );
+    const learningPoints = Number(
+      learningPointDraft[record._id] ??
+        record.learningPoints ??
+        0
+    );
 
-    if (!Number.isFinite(managerPoints) || managerPoints < 0) {
+    if (
+      !Number.isFinite(managerPoints) ||
+      managerPoints < 0 ||
+      (isResearchKpi &&
+        (!Number.isFinite(learningPoints) ||
+          learningPoints < 0 ||
+          managerPoints > 5 ||
+          learningPoints > 4))
+    ) {
       setScoreError(
-        "Manager points must be a non-negative number."
+        isResearchKpi
+          ? "Research Analyst points must be between 0 and 5 for Manager and 0 and 4 for Learning."
+          : "Manager points must be a non-negative number."
       );
       return;
     }
@@ -1450,7 +1526,8 @@ export function ProductivityDashboard() {
     try {
       await updateMonthlyManagerPoints(
         record._id,
-        managerPoints
+        managerPoints,
+        isResearchKpi ? learningPoints : undefined
       );
 
       setScoreRefreshKey((current) => current + 1);
@@ -1463,42 +1540,32 @@ export function ProductivityDashboard() {
     }
   };
 
-  // Export workbook.
+  const getExportParams = () => ({
+    month,
+    year,
+    ...(canViewTeam && selectedEmployeeIds.length
+      ? { employeeIds: selectedEmployeeIds.join(",") }
+      : {}),
+    ...(canViewTeam && selectedDepartments.length
+      ? { departments: selectedDepartments.join(",") }
+      : {}),
+    ...(activeDesignationGroup
+      ? { designations: activeDesignationGroup.designations.join(",") }
+      : {}),
+  });
 
-  const downloadProductivityWorkbook = async () => {
+  const downloadWorkbook = async (exporter, reportName) => {
     setExportLoading(true);
     setScoreError("");
 
     try {
-      const blob = await exportProductivityReport({
-        month,
-        year,
-
-        ...(canViewTeam && selectedEmployeeIds.length
-          ? {
-              employeeIds: selectedEmployeeIds.join(","),
-            }
-          : {}),
-
-        ...(canViewTeam && selectedDepartments.length
-          ? {
-              departments: selectedDepartments.join(","),
-            }
-          : {}),
-
-        ...(activeDesignationGroup
-          ? {
-              designations:
-                activeDesignationGroup.designations.join(","),
-            }
-          : {}),
-      });
+      const blob = await exporter(getExportParams());
 
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
 
       link.href = url;
-      link.download = `Productivity_${year}_${String(month).padStart(2, "0")}.xlsx`;
+      link.download = `${reportName}_${year}_${String(month).padStart(2, "0")}.xlsx`;
 
       document.body.appendChild(link);
       link.click();
@@ -1516,6 +1583,13 @@ export function ProductivityDashboard() {
       setExportLoading(false);
     }
   };
+
+  const downloadProductivityWorkbook = () =>
+    downloadWorkbook(exportProductivityReport, "Productivity");
+  const downloadKpiWorkbook = () =>
+    downloadWorkbook(exportProductivityKpiReport, "KPI");
+  const downloadIncentiveWorkbook = () =>
+    downloadWorkbook(exportProductivityIncentiveReport, "Incentive");
 
   const employeeOptions = employees.map((employee) => ({
     value: String(employee._id),
@@ -1573,11 +1647,27 @@ export function ProductivityDashboard() {
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
+              onClick={downloadKpiWorkbook}
+              disabled={exportLoading}
+              className={secondaryButton}
+            >
+              {exportLoading ? "Preparing..." : "↓ KPI report"}
+            </button>
+            <button
+              type="button"
+              onClick={downloadIncentiveWorkbook}
+              disabled={exportLoading}
+              className={secondaryButton}
+            >
+              {exportLoading ? "Preparing..." : "↓ Incentive report"}
+            </button>
+            <button
+              type="button"
               onClick={downloadProductivityWorkbook}
               disabled={exportLoading}
               className={secondaryButton}
             >
-              {exportLoading ? "Preparing..." : "↓ Export Excel"}
+              {exportLoading ? "Preparing..." : "↓ Productivity details"}
             </button>
 
             {canEditTargets && (
@@ -1933,12 +2023,10 @@ export function ProductivityDashboard() {
                     canViewTeam={canViewTeam}
                     managerPointDraft={managerPointDraft}
                     setManagerPointDraft={setManagerPointDraft}
+                    learningPointDraft={learningPointDraft}
+                    setLearningPointDraft={setLearningPointDraft}
                     saveManagerPoints={saveManagerPoints}
                     scoreActionLoading={scoreActionLoading}
-                    showOverallQuality={canViewQualityConsole}
-                    overallQualityPercentage={
-                      overallQualityByEmployeeId.get(String(record.employeeId))
-                    }
                     isFlipped={Boolean(
                       flippedScoreCards[record._id]
                     )}
@@ -2075,25 +2163,74 @@ export function ProductivityDashboard() {
 
                           <td className="px-3 py-3">
                             {canViewTeam && record.isFinalized ? (
-                              <input
-                                className={`${selectClass} w-24 !px-2 !py-1`}
-                                type="number"
-                                min="0"
-                                step="0.01"
-                                value={
-                                  managerPointDraft[record._id] ??
-                                  record.managerPoints ??
-                                  0
-                                }
-                                onChange={(event) =>
-                                  setManagerPointDraft((current) => ({
-                                    ...current,
-                                    [record._id]: event.target.value,
-                                  }))
-                                }
-                              />
+                              ["research analyst", "senior research analyst"].includes(
+                                String(record.designation || "").trim().toLowerCase(),
+                              ) ? (
+                                <div className="grid gap-1">
+                                  <input
+                                    aria-label={`${record.employeeName} manager KPI points`}
+                                    className={`${selectClass} w-24 !px-2 !py-1`}
+                                    type="number"
+                                    min="0"
+                                    max="5"
+                                    step="0.01"
+                                    value={
+                                      managerPointDraft[record._id] ??
+                                      record.managerPoints ??
+                                      0
+                                    }
+                                    onChange={(event) =>
+                                      setManagerPointDraft((current) => ({
+                                        ...current,
+                                        [record._id]: event.target.value,
+                                      }))
+                                    }
+                                  />
+                                  <input
+                                    aria-label={`${record.employeeName} learning KPI points`}
+                                    className={`${selectClass} w-24 !px-2 !py-1`}
+                                    type="number"
+                                    min="0"
+                                    max="4"
+                                    step="0.01"
+                                    value={
+                                      learningPointDraft[record._id] ??
+                                      record.learningPoints ??
+                                      0
+                                    }
+                                    onChange={(event) =>
+                                      setLearningPointDraft((current) => ({
+                                        ...current,
+                                        [record._id]: event.target.value,
+                                      }))
+                                    }
+                                  />
+                                </div>
+                              ) : (
+                                <input
+                                  className={`${selectClass} w-24 !px-2 !py-1`}
+                                  type="number"
+                                  min="0"
+                                  step="0.01"
+                                  value={
+                                    managerPointDraft[record._id] ??
+                                    record.managerPoints ??
+                                    0
+                                  }
+                                  onChange={(event) =>
+                                    setManagerPointDraft((current) => ({
+                                      ...current,
+                                      [record._id]: event.target.value,
+                                    }))
+                                  }
+                                />
+                              )
                             ) : (
-                              formatNumber(record.managerPoints)
+                              ["research analyst", "senior research analyst"].includes(
+                                String(record.designation || "").trim().toLowerCase(),
+                              )
+                                ? "—"
+                                : formatNumber(record.managerPoints)
                             )}
                           </td>
 
@@ -2191,7 +2328,14 @@ export function ProductivityDashboard() {
               </thead>
 
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {filteredScoreHistory.map((record) => (
+                {filteredScoreHistory.map((record) => {
+                  const isResearchKpi = [
+                    "research analyst",
+                    "senior research analyst",
+                  ].includes(
+                    String(record.designation || "").trim().toLowerCase(),
+                  );
+                  return (
                   <tr
                     key={record._id}
                     className="hover:bg-slate-50 dark:hover:bg-slate-800/50"
@@ -2233,23 +2377,27 @@ export function ProductivityDashboard() {
                     </td>
 
                     <td className="px-3 py-3">
-                      {formatNumber(record.productivityPoints)}
+                      {isResearchKpi ? "—" : formatNumber(record.productivityPoints)}
                     </td>
 
                     <td className="px-3 py-3">
-                      {formatNumber(record.qualityPoints)}
+                      {isResearchKpi ? "—" : formatNumber(record.qualityPoints)}
                     </td>
 
                     <td className="px-3 py-3">
-                      {formatNumber(record.qualityPercentage ?? 0)}%
+                      {record.qualityPercentage == null
+                        ? "N/A"
+                        : `${formatNumber(record.qualityPercentage)}%`}
                     </td>
 
                     <td className="px-3 py-3">
-                      {formatNumber(record.attendancePercentage)}%
+                      {record.attendancePercentage == null
+                        ? "N/A"
+                        : `${formatNumber(record.attendancePercentage)}%`}
                     </td>
 
                     <td className="px-3 py-3">
-                      {formatNumber(record.managerPoints)}
+                      {isResearchKpi ? "—" : formatNumber(record.managerPoints)}
                     </td>
 
                     <td className="px-3 py-3 font-bold">
@@ -2273,7 +2421,8 @@ export function ProductivityDashboard() {
                       {formatCurrency(record.incentiveAmount)}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
 
                 {!filteredScoreHistory.length && (
                   <tr>

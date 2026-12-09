@@ -5,9 +5,12 @@ import {
   Briefcase,
   Building2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   ClipboardCheck,
   FileBarChart,
+  FileText,
   History,
   LayoutDashboard,
   Settings,
@@ -56,7 +59,7 @@ const navigation = [
     ],
   },
   {
-    label: "Productivity",
+    label: "Productivity Operations workspace",
     items: [
       {
         name: "Productivity",
@@ -74,11 +77,22 @@ const navigation = [
             resource: "productivity",
           },
           {
-            name: "Month-end approval",
-            path: "/productivity/reviews",
-            resource: "productivity",
-            action: "team",
+            name: "Adjustment Counts",
+            path: "/productivity/adjustments",
           },
+        ],
+      },
+    ],
+  },
+  {
+    label: "Reports",
+    items: [
+      {
+        name: "Productivity Reports",
+        path: "/productivity/reports/monthly",
+        icon: FileText,
+        resource: "productivity",
+        children: [
           {
             name: "Monthly Reports",
             path: "/productivity/reports/monthly",
@@ -90,10 +104,33 @@ const navigation = [
             resource: "productivity",
           },
           {
-            name: "Adjustment Counts",
-            path: "/productivity/adjustments",
+            name: "KPI Productivity",
+            path: "/productivity/reports/kpi",
+            resource: "productivity",
+          },
+          {
+            name: "Incentive Productivity",
+            path: "/productivity/reports/incentive",
+            resource: "productivity",
+          },
+          {
+            name: "Productivity report",
+            path: "/productivity/reports/download",
+            resource: "productivity",
           },
         ],
+      },
+    ],
+  },
+  {
+    label: "Approvals",
+    items: [
+      {
+        name: "Month-end approval",
+        path: "/productivity/reviews",
+        icon: ClipboardCheck,
+        resource: "productivity",
+        action: "team",
       },
     ],
   },
@@ -138,13 +175,18 @@ const navigation = [
   },
 ];
 
-export default function Sidebar({ user, isOpen, onClose }) {
+export default function Sidebar({
+  user,
+  isOpen,
+  isMini,
+  onToggleMini,
+  onClose,
+}) {
   const location = useLocation();
   const [hovered, setHovered] = useState(false);
   const [expandedMenus, setExpandedMenus] = useState({});
 
-  // Mini by default; expanded while hovered (or when the mobile drawer is open)
-  const expanded = hovered || isOpen;
+  const expanded = hovered || isOpen || !isMini;
   const mini = !expanded;
 
   const workspaceTitle = location.pathname.startsWith("/productivity")
@@ -209,8 +251,23 @@ export default function Sidebar({ user, isOpen, onClose }) {
             ${mini ? "justify-center px-2" : "justify-center px-3"}`}
         >
           {mini ? (
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-600 text-lg font-extrabold text-white shadow-sm ring-4 ring-orange-50 dark:ring-orange-500/10">
-              M
+            <div className="flex items-center">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-orange-600 text-lg font-extrabold text-white shadow-sm ring-4 ring-orange-50 dark:ring-orange-500/10">
+                M
+              </div>
+              <button
+                type="button"
+                aria-label="Expand sidebar"
+                title="Expand sidebar"
+                onClick={() => {
+                  setHovered(false);
+                  setExpandedMenus({});
+                  onToggleMini?.();
+                }}
+                className="hidden h-7 w-7 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white lg:flex"
+              >
+                <ChevronRight size={17} aria-hidden="true" />
+              </button>
             </div>
           ) : (
             <div className="w-full">
@@ -218,8 +275,21 @@ export default function Sidebar({ user, isOpen, onClose }) {
                 <img
                   src="/logo.webp"
                   alt="Valasys Media"
-                  className="max-h-10 w-full object-contain"
+                  className="max-h-10 min-w-0 flex-1 object-contain"
                 />
+                <button
+                  type="button"
+                  aria-label="Collapse sidebar"
+                  title="Collapse sidebar"
+                  onClick={() => {
+                    setHovered(false);
+                    setExpandedMenus({});
+                    onToggleMini?.();
+                  }}
+                  className="hidden h-8 w-8 shrink-0 items-center justify-center rounded-lg text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-white lg:flex"
+                >
+                  <ChevronLeft size={17} aria-hidden="true" />
+                </button>
               </div>
               <p className="mt-1 text-center text-xs font-extrabold tracking-wide text-orange-700 dark:text-orange-400">
                 {workspaceTitle}

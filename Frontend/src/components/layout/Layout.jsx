@@ -10,17 +10,23 @@ export default function Layout() {
   const { user } = useSelector((state) => state.auth);
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
-  const [sidebarMini, setSidebarMini] = useState(false);
+  const [sidebarMini, setSidebarMini] = useState(true);
 
   return (
    <div className="app-shell min-h-screen bg-slate-50 text-slate-900 transition-colors duration-300 dark:bg-slate-950 dark:text-slate-100">
       <Sidebar
         user={user}
         isOpen={sidebarOpen}
+        isMini={sidebarMini}
+        onToggleMini={() => setSidebarMini((mini) => !mini)}
         onClose={() => setSidebarOpen(false)}
       />
 
-      <div className="flex min-h-screen flex-col lg:pl-20">
+      <div
+        className={`flex min-h-screen flex-col transition-[padding] duration-300 ${
+          sidebarMini ? "lg:pl-20" : "lg:pl-60"
+        }`}
+      >
         <Header
           user={user}
           onMenuClick={() => setSidebarOpen((open) => !open)}

@@ -1,20 +1,23 @@
 import ProductivityMonthlyScore from "../models/ProductivityMonthlyScore.js";
-import { getMonthlyOverview, getIstParts } from "./productivity.service.js";
+import { getMonthlyOverview } from "./productivity.service.js";
 import { calculateMonthlyScore, calculateTenure } from "../utils/productivityScore.js";
 import { getAttendanceDayUnits } from "../utils/attendance.js";
-import { calculateMonthlyIncentive } from "../utils/productivityIncentive.js";
+import {
+  calculateMonthlyIncentive,
+  calculateIncentivePoints,
+} from "../utils/productivityIncentive.js";
+import { getMonthlyQualityPercentages } from "./researchQuality.service.js";
 
 const idOf = (value) => (value == null ? "" : String(value));
-const round = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
 
-const currentIstDate = () => {
-  const parts = getIstParts(new Date());
-  return new Date(
-    Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day)),
-  );
-};
-
-const getScoreSnapshot = (user, report, month, year, existing = null) => {
+const getScoreSnapshot = (
+  user,
+  report,
+  month,
+  year,
+  existing = null,
+  monthlyQualityPercentage = null,
+) => {
   const attendanceRows = report.dailyRows || [];
   const { presentDays, absentDays } = attendanceRows.reduce(
     (totals, row) => {
@@ -32,39 +35,50 @@ const getScoreSnapshot = (user, report, month, year, existing = null) => {
       : observedWorkingDays;
   const attendancePercentage =
     totalWorkingDays > 0
-      ? round(Math.min((presentDays / totalWorkingDays) * 100, 100))
+      ? Math.min((presentDays / totalWorkingDays) * 100, 100)
       : null;
   const target = report.monthlyTarget == null ? null : Number(report.monthlyTarget);
-  const qualityPercentage = existing?.qualityPercentage ?? 0;
+  const qualityPercentage = monthlyQualityPercentage;
   const qualityPoints = existing?.qualityPoints ?? 0;
   const managerPoints =
     existing?.managerPointsUpdatedAt == null && report.managerPoints != null
       ? Number(report.managerPoints)
       : existing?.managerPoints ?? 0;
+  const learningPoints =
+    existing?.managerPointsUpdatedAt == null && report.learningPoints != null
+      ? Number(report.learningPoints)
+      : existing?.learningPoints ?? 0;
   const attendancePoints = Number(report.attendanceBonus) || 0;
   const overallCDQA =
     Number(report.overallCDQA ?? report.convertedProductivity) || 0;
   const score = calculateMonthlyScore({
+    designation: user.designation,
     cdqaCount: overallCDQA,
     monthlyTarget: target,
     qualityPoints,
     attendancePoints,
+    attendancePercentage,
+    qualityPercentage,
+    learningPoints,
     managerPoints,
   });
-  const totalScore = round(
-    score.productivityPoints +
-      qualityPoints +
-      attendancePoints +
-      managerPoints,
-  );
+  const totalScore = score.totalScore;
+  const incentivePoints = calculateIncentivePoints({
+    productivityPercentage: score.productivityPercentage,
+    qualityPercentage,
+    attendancePercentage,
+  });
   const incentive = calculateMonthlyIncentive({
     designation: user.designation,
     dateOfJoining: user.dateOfJoining,
-    finalPoints: totalScore,
+    finalPoints: incentivePoints.finalPoints,
     month,
     year,
   });
-  const tenure = calculateTenure(user.dateOfJoining, currentIstDate());
+  const tenure = calculateTenure(
+    user.dateOfJoining,
+    new Date(Date.UTC(year, month, 0)),
+  );
 
   return {
     employeeId: user._id,
@@ -86,7 +100,7 @@ const getScoreSnapshot = (user, report, month, year, existing = null) => {
     convertedProductivity: overallCDQA,
     ...score,
     qualityPercentage,
-    qualityPoints,
+    qualityPoints: score.qualityPoints,
     totalWorkingDays,
     presentDays,
     absentDays,
@@ -95,9 +109,11 @@ const getScoreSnapshot = (user, report, month, year, existing = null) => {
     lateCount: null,
     attendancePercentage,
     attendancePoints,
+    ...incentivePoints,
     attendanceApproved: report.approvalStatus === "Approved",
     attendanceApprovalStatus: report.approvalStatus || "Pending approval",
-    managerPoints,
+    managerPoints: score.managerPoints,
+    learningPoints: score.learningPoints,
     totalScore,
     ...incentive,
     incentiveArchivedAt: existing?.incentiveArchivedAt || null,
@@ -111,36 +127,47 @@ const getMonthlyReportsByEmployee = async (users, month, year) => {
   );
 };
 
-const persistLiveScore = async ({ user, report, month, year }) => {
+const persistLiveScore = async ({
+  user,
+  report,
+  month,
+  year,
+  qualityPercentage,
+}) => {
   const key = { employeeId: user._id, month, year };
   const existing = await ProductivityMonthlyScore.findOne(key);
   if (existing?.isFinalized) {
     const overallCDQA =
       Number(report.overallCDQA ?? report.convertedProductivity) || 0;
     const score = calculateMonthlyScore({
+      designation: existing.designation,
       cdqaCount: overallCDQA,
       monthlyTarget:
         existing.monthlyTarget == null ? null : Number(existing.monthlyTarget),
       qualityPoints: existing.qualityPoints,
+      qualityPercentage: existing.qualityPercentage,
       attendancePoints: existing.attendancePoints,
+      attendancePercentage: existing.attendancePercentage,
+      learningPoints: existing.learningPoints,
       managerPoints: existing.managerPoints,
     });
-    const totalScore = round(
-      score.productivityPoints +
-        Number(existing.qualityPoints || 0) +
-        Number(existing.attendancePoints || 0) +
-        Number(existing.managerPoints || 0),
-    );
+    const totalScore = score.totalScore;
+    const incentivePoints = calculateIncentivePoints({
+      productivityPercentage: score.productivityPercentage,
+      qualityPercentage: existing.qualityPercentage,
+      attendancePercentage: existing.attendancePercentage,
+    });
     Object.assign(existing, {
       overallCDQA,
       convertedProductivity: overallCDQA,
       productivityPercentage: score.productivityPercentage,
       productivityPoints: score.productivityPoints,
       totalScore,
+      ...incentivePoints,
       ...calculateMonthlyIncentive({
         designation: existing.designation,
         dateOfJoining: existing.dateOfJoining,
-        finalPoints: totalScore,
+        finalPoints: incentivePoints.finalPoints,
         month,
         year,
       }),
@@ -149,7 +176,14 @@ const persistLiveScore = async ({ user, report, month, year }) => {
     return existing.toObject();
   }
 
-  const snapshot = getScoreSnapshot(user, report, month, year, existing);
+  const snapshot = getScoreSnapshot(
+    user,
+    report,
+    month,
+    year,
+    existing,
+    qualityPercentage,
+  );
   if (existing) {
     Object.assign(existing, snapshot);
     await existing.save();
@@ -164,7 +198,17 @@ const persistLiveScore = async ({ user, report, month, year }) => {
     const latest = await ProductivityMonthlyScore.findOne(key);
     if (!latest) throw error;
     if (!latest.isFinalized) {
-      Object.assign(latest, getScoreSnapshot(user, report, month, year, latest));
+      Object.assign(
+        latest,
+        getScoreSnapshot(
+          user,
+          report,
+          month,
+          year,
+          latest,
+          qualityPercentage,
+        ),
+      );
       await latest.save();
     }
     return latest.toObject();
@@ -173,17 +217,31 @@ const persistLiveScore = async ({ user, report, month, year }) => {
 
 const ensureArchivedIncentive = async (record) => {
   const incentiveMonth = `${record.year}-${String(record.month).padStart(2, "0")}`;
-  if (record.incentiveMonth === incentiveMonth && record.finalPoints != null) {
-    return record;
-  }
+  const incentivePoints = calculateIncentivePoints({
+    productivityPercentage: record.productivityPercentage,
+    qualityPercentage: record.qualityPercentage,
+    attendancePercentage: record.attendancePercentage,
+  });
   const incentive = calculateMonthlyIncentive({
     designation: record.designation,
     dateOfJoining: record.dateOfJoining,
-    finalPoints: record.totalScore,
+    finalPoints: incentivePoints.finalPoints,
     month: record.month,
     year: record.year,
   });
-  Object.assign(record, incentive, {
+  if (
+    record.incentiveMonth === incentiveMonth &&
+    record.finalPoints === incentive.finalPoints &&
+    record.incentiveProductivityPoints ===
+      incentivePoints.incentiveProductivityPoints &&
+    record.incentiveQualityPoints === incentivePoints.incentiveQualityPoints &&
+    record.incentiveAttendancePoints ===
+      incentivePoints.incentiveAttendancePoints &&
+    record.incentiveAmount === incentive.incentiveAmount
+  ) {
+    return record;
+  }
+  Object.assign(record, incentivePoints, incentive, {
     incentiveArchivedAt:
       record.incentiveArchivedAt ||
       record.archivedAt ||
@@ -201,11 +259,25 @@ export const refreshMonthlyProductivityScores = async ({
   year,
 }) => {
   const reports = await getMonthlyReportsByEmployee(users, month, year);
+  const qualityByEmployeeId = await getMonthlyQualityPercentages(
+    users,
+    month,
+    year,
+    reports,
+  );
   const records = [];
   for (const user of users) {
     const report = reports.get(idOf(user._id));
     if (!report) continue;
-    records.push(await persistLiveScore({ user, report, month, year }));
+    records.push(
+      await persistLiveScore({
+        user,
+        report,
+        month,
+        year,
+        qualityPercentage: qualityByEmployeeId.get(idOf(user._id)) ?? null,
+      }),
+    );
   }
   return records;
 };
@@ -249,18 +321,39 @@ export const refreshMonthlyAttendanceSnapshots = async ({
     record.absentDays = absentDays;
     record.attendancePercentage =
       totalWorkingDays > 0
-        ? round(Math.min((presentDays / totalWorkingDays) * 100, 100))
+        ? Math.min((presentDays / totalWorkingDays) * 100, 100)
         : null;
     record.attendancePoints = Number(report.attendanceBonus) || 0;
     record.attendanceApproved = report.approvalStatus === "Approved";
     record.attendanceApprovalStatus =
       report.approvalStatus || "Pending approval";
-    record.totalScore = round(
-      record.productivityPoints +
-        record.qualityPoints +
-        record.attendancePoints +
-        record.managerPoints,
-    );
+    const score = calculateMonthlyScore({
+      designation: record.designation,
+      cdqaCount:
+        record.overallCDQA ??
+        record.convertedProductivity ??
+        record.cdqaCount,
+      monthlyTarget: record.monthlyTarget,
+      qualityPoints: record.qualityPoints,
+      qualityPercentage: record.qualityPercentage,
+      attendancePoints: record.attendancePoints,
+      attendancePercentage: record.attendancePercentage,
+      learningPoints: record.learningPoints,
+      managerPoints: record.managerPoints,
+    });
+    record.totalScore = score.totalScore;
+    const incentivePoints = calculateIncentivePoints({
+      productivityPercentage: score.productivityPercentage,
+      qualityPercentage: record.qualityPercentage,
+      attendancePercentage: record.attendancePercentage,
+    });
+    Object.assign(record, incentivePoints, calculateMonthlyIncentive({
+        designation: record.designation,
+        dateOfJoining: record.dateOfJoining,
+        finalPoints: incentivePoints.finalPoints,
+        month,
+        year,
+      }));
     await record.save();
     records.push(record.toObject());
   }
@@ -333,21 +426,44 @@ export const finalizeMonthlyProductivityScores = async ({
 export const updateMonthlyManagerPoints = async ({
   record,
   managerPoints,
+  learningPoints = record.learningPoints,
   actorId,
 }) => {
   record.managerPoints = managerPoints;
+  record.learningPoints = learningPoints;
   record.managerPointsUpdatedBy = actorId;
   record.managerPointsUpdatedAt = new Date();
-  record.totalScore = calculateMonthlyScore({
+  const score = calculateMonthlyScore({
+    designation: record.designation,
     cdqaCount:
       record.overallCDQA ??
       record.convertedProductivity ??
       record.cdqaCount,
     monthlyTarget: record.monthlyTarget,
     qualityPoints: record.qualityPoints,
+    qualityPercentage: record.qualityPercentage,
     attendancePoints: record.attendancePoints,
+    attendancePercentage: record.attendancePercentage,
+    learningPoints,
     managerPoints,
-  }).totalScore;
+  });
+  record.totalScore = score.totalScore;
+  const incentivePoints = calculateIncentivePoints({
+    productivityPercentage: score.productivityPercentage,
+    qualityPercentage: record.qualityPercentage,
+    attendancePercentage: record.attendancePercentage,
+  });
+  Object.assign(
+    record,
+    incentivePoints,
+    calculateMonthlyIncentive({
+      designation: record.designation,
+      dateOfJoining: record.dateOfJoining,
+      finalPoints: incentivePoints.finalPoints,
+      month: record.month,
+      year: record.year,
+    }),
+  );
   await record.save();
   return record;
 };

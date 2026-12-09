@@ -73,18 +73,28 @@ const cellText = (value) => {
   return String(resolved ?? "").trim();
 };
 
+const createUtcDate = (year, month, day) => {
+  const date = new Date(Date.UTC(year, month - 1, day));
+  return date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+    ? date
+    : null;
+};
+
+const normalizeShortYear = (year) =>
+  year < 100 ? year + (year < 50 ? 2000 : 1900) : year;
+
 const parseDate = (value) => {
   const resolved = cellValue(value);
   if (resolved === "") return { blank: true, value: null };
   if (resolved instanceof Date && !Number.isNaN(resolved.getTime())) {
     return {
       blank: false,
-      value: new Date(
-        Date.UTC(
-          resolved.getUTCFullYear(),
-          resolved.getUTCMonth(),
-          resolved.getUTCDate(),
-        ),
+      value: createUtcDate(
+        resolved.getUTCFullYear(),
+        resolved.getUTCMonth() + 1,
+        resolved.getUTCDate(),
       ),
     };
   }
@@ -93,9 +103,7 @@ const parseDate = (value) => {
     if (parts) {
       return {
         blank: false,
-        value: new Date(
-          Date.UTC(parts.y, parts.m - 1, parts.d, parts.H, parts.M, parts.S),
-        ),
+        value: createUtcDate(parts.y, parts.m, parts.d),
       };
     }
     return { blank: false, value: null };
@@ -104,20 +112,52 @@ const parseDate = (value) => {
   const isoDate = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/.exec(text);
   if (isoDate) {
     const [, year, month, day] = isoDate.map(Number);
-    const date = new Date(Date.UTC(year, month - 1, day));
-    if (
-      date.getUTCFullYear() === year &&
-      date.getUTCMonth() === month - 1 &&
-      date.getUTCDate() === day
-    ) {
-      return { blank: false, value: date };
-    }
-    return { blank: false, value: null };
+    return {
+      blank: false,
+      value: createUtcDate(year, month, day),
+    };
+  }
+  const textualDate = /^(\d{1,2})[-\s/]([a-z]{3,9})[-\s/](\d{2,4})$/i.exec(
+    text,
+  );
+  if (textualDate) {
+    const months = new Map([
+      ["jan", 1], ["feb", 2], ["mar", 3], ["apr", 4],
+      ["may", 5], ["jun", 6], ["jul", 7], ["aug", 8],
+      ["sep", 9], ["oct", 10], ["nov", 11], ["dec", 12],
+    ]);
+    const [, dayText, monthText, yearText] = textualDate;
+    return {
+      blank: false,
+      value: createUtcDate(
+        normalizeShortYear(Number(yearText)),
+        months.get(monthText.slice(0, 3).toLowerCase()),
+        Number(dayText),
+      ),
+    };
+  }
+  const dayFirstDate = /^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/.exec(text);
+  if (dayFirstDate) {
+    const [, dayText, monthText, yearText] = dayFirstDate;
+    return {
+      blank: false,
+      value: createUtcDate(
+        normalizeShortYear(Number(yearText)),
+        Number(monthText),
+        Number(dayText),
+      ),
+    };
   }
   const date = new Date(text);
   return {
     blank: false,
-    value: Number.isNaN(date.getTime()) ? null : date,
+    value: Number.isNaN(date.getTime())
+      ? null
+      : createUtcDate(
+          date.getUTCFullYear(),
+          date.getUTCMonth() + 1,
+          date.getUTCDate(),
+        ),
   };
 };
 
@@ -245,6 +285,12 @@ export const buildQualityConsoleRows = (buffer) => {
     if (!["CDQA", "CD"].includes(leadType)) {
       errors.push("Lead Type must be CDQA or CD.");
     }
+    const dataDate = parseDate(source.date);
+    if (dataDate.blank) {
+      errors.push("Date is required.");
+    } else if (!dataDate.value) {
+      errors.push("Date must be valid (for example, 21-Oct-26).");
+    }
     if (!emailAddress) errors.push("Email Address is required.");
     if (!linkedinProfileLink) errors.push("LinkedIn Profile Link is required.");
     if (
@@ -290,6 +336,7 @@ export const buildQualityConsoleRows = (buffer) => {
     rows.push({
       rowNumber: index + 2,
       leadType,
+      date: dataDate.value,
       emailAddress,
       linkedinProfileLink,
       normalizedEmail: normalizeEmailAddress(emailAddress),
@@ -356,37 +403,69 @@ export const classifyQualityConsoleMatch = (row, documents) => {
       normalizeLinkedInProfileLink(document.linkedinProfileLink) ===
       row.normalizedLinkedIn,
   );
-  const emailIds = new Set(emailMatches.map((document) => String(document._id)));
-  const linkedinIds = new Set(
-    linkedinMatches.map((document) => String(document._id)),
+  const dateMatches = (document) => {
+    if (!row.date || !document.date) return false;
+    const rowDate = new Date(row.date);
+    const documentDate = new Date(document.date);
+    return (
+      !Number.isNaN(rowDate.getTime()) &&
+      !Number.isNaN(documentDate.getTime()) &&
+      rowDate.getUTCFullYear() === documentDate.getUTCFullYear() &&
+      rowDate.getUTCMonth() === documentDate.getUTCMonth() &&
+      rowDate.getUTCDate() === documentDate.getUTCDate()
+    );
+  };
+  const dateScopedEmailMatches = emailMatches.filter(dateMatches);
+  const dateScopedLinkedInMatches = linkedinMatches.filter(dateMatches);
+  const dateScopedEmailIds = new Set(
+    dateScopedEmailMatches.map((document) => String(document._id)),
   );
-  const intersection = emailMatches.filter((document) =>
-    linkedinIds.has(String(document._id)),
+  const dateScopedLinkedInIds = new Set(
+    dateScopedLinkedInMatches.map((document) => String(document._id)),
+  );
+  const intersection = dateScopedEmailMatches.filter((document) =>
+    dateScopedLinkedInIds.has(String(document._id)),
   );
 
-  if (emailIds.size > 1 || linkedinIds.size > 1 || intersection.length > 1) {
+  if (
+    dateScopedEmailIds.size > 1 ||
+    dateScopedLinkedInIds.size > 1 ||
+    intersection.length > 1
+  ) {
     return {
       result: "duplicate",
       reason:
-        "Multiple database records match the supplied email address or LinkedIn profile link.",
+        "Multiple database records match the supplied Date, email address, or LinkedIn profile link.",
     };
   }
   if (
-    emailMatches.length === 1 &&
-    linkedinMatches.length === 1 &&
-    String(emailMatches[0]._id) === String(linkedinMatches[0]._id)
+    dateScopedEmailMatches.length === 1 &&
+    dateScopedLinkedInMatches.length === 1 &&
+    String(dateScopedEmailMatches[0]._id) ===
+      String(dateScopedLinkedInMatches[0]._id)
   ) {
-    return { result: "matched", document: emailMatches[0] };
+    return { result: "matched", document: dateScopedEmailMatches[0] };
   }
-  if (emailMatches.length || linkedinMatches.length) {
+  if (
+    dateScopedEmailMatches.length ||
+    dateScopedLinkedInMatches.length
+  ) {
     return {
       result: "mismatch",
       reason:
         "Email Address and LinkedIn Profile Link do not identify the same record; manual review is required.",
     };
   }
+  if (emailMatches.length || linkedinMatches.length) {
+    return {
+      result: "mismatch",
+      reason:
+        "The uploaded Date does not match the Date on the existing record.",
+    };
+  }
   return {
     result: "notFound",
-    reason: "No record matches both Email Address and LinkedIn Profile Link.",
+    reason:
+      "No record matches the uploaded Date, Email Address, and LinkedIn Profile Link.",
   };
 };

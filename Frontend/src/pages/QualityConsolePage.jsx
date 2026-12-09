@@ -38,6 +38,18 @@ const getErrorMessage = (error) =>
 const formatNumber = (value) =>
   numberFormat.format(Number(value) || 0);
 
+const getCurrentIstMonthValue = () => {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "2-digit",
+  }).formatToParts(new Date());
+  const values = Object.fromEntries(
+    parts.map(({ type, value }) => [type, value]),
+  );
+  return `${values.year}-${values.month}`;
+};
+
 const designationGroups = [
   {
     id: "research",
@@ -256,6 +268,9 @@ export default function QualityConsolePage() {
   const [statusSummary, setStatusSummary] = useState([]);
   const [summaryLoading, setSummaryLoading] = useState(true);
   const [summaryError, setSummaryError] = useState("");
+  const [selectedMonth, setSelectedMonth] = useState(
+    getCurrentIstMonthValue,
+  );
   const [historyRefreshKey, setHistoryRefreshKey] = useState(0);
   const [selectedDesignationGroup, setSelectedDesignationGroup] = useState(
     designationGroups[0].id,
@@ -269,14 +284,17 @@ export default function QualityConsolePage() {
     setSummaryError("");
 
     try {
-      const response = await getQualityConsoleStatusSummaryApi();
+      const [year, month] = selectedMonth.split("-");
+      const response = await getQualityConsoleStatusSummaryApi(
+        selectedMonth ? { month, year } : {},
+      );
       setStatusSummary(Array.isArray(response) ? response : []);
     } catch (error) {
       setSummaryError(getErrorMessage(error));
     } finally {
       setSummaryLoading(false);
     }
-  }, []);
+  }, [selectedMonth]);
 
   useEffect(() => {
     void loadStatusSummary();
@@ -323,11 +341,34 @@ export default function QualityConsolePage() {
     );
   }, [filteredStatusSummary]);
 
-  const overallQuality = calculateQuality(
-    totals.cdqaTotal - totals.cdqaDisqualified,
-    totals.cdqaTotal,
-    totals.cdDisqualified
-  );
+  const researchSummary =
+    selectedMonth &&
+    filteredStatusSummary.length > 0 &&
+    filteredStatusSummary.every((employee) =>
+      ["research analyst", "senior research analyst"].includes(
+        normalizeDesignation(employee.designation),
+      ),
+    );
+  const researchQualityTotal = researchSummary
+    ? filteredStatusSummary.reduce(
+        (total, employee) =>
+          total + Math.round(Number(employee.overallCDQA) || 0),
+        0,
+      )
+    : 0;
+  const overallQuality = researchSummary
+    ? researchQualityTotal > 0
+      ? (
+          (Math.max(0, researchQualityTotal - totals.cdqaDisqualified) /
+            researchQualityTotal) *
+          100
+        ).toFixed(2)
+      : null
+    : calculateQuality(
+        totals.cdqaTotal - totals.cdqaDisqualified,
+        totals.cdqaTotal,
+        totals.cdDisqualified,
+      );
 
   const employeeCount = filteredStatusSummary.length;
   const activeDesignationGroupLabel = canViewTeam
@@ -530,6 +571,33 @@ export default function QualityConsolePage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <label className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+              Data Date month / year
+              <input
+                type="month"
+                value={selectedMonth}
+                onChange={(event) => setSelectedMonth(event.target.value)}
+                className="bg-transparent text-slate-800 outline-none dark:text-slate-100"
+              />
+            </label>
+            {summaryLoading && (
+              <span
+                role="status"
+                className="inline-flex items-center gap-2 px-2 py-2 text-xs font-medium text-indigo-600 dark:text-indigo-300"
+              >
+                <RefreshCw size={14} className="animate-spin" />
+                {selectedMonth ? "Loading month data..." : "Loading quality data..."}
+              </span>
+            )}
+            {selectedMonth && (
+              <button
+                type="button"
+                onClick={() => setSelectedMonth("")}
+                className="rounded-full border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800"
+              >
+                All months
+              </button>
+            )}
             <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
               <ArrowUpRight size={14} />
               Qualified: {formatNumber(totals.qualified)}

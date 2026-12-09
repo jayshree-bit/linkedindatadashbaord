@@ -64,6 +64,7 @@ export default function ProductivityApprovals() {
   const [loadingReport, setLoadingReport] = useState(false);
   const [approving, setApproving] = useState(false);
   const [managerPoints, setManagerPoints] = useState("0");
+  const [learningPoints, setLearningPoints] = useState("0");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [detailTab, setDetailTab] = useState("daily");
@@ -112,6 +113,7 @@ export default function ProductivityApprovals() {
           const selected =
             result.selectedEmployee || result.employeeReports?.[0];
           setManagerPoints(String(selected?.managerPoints ?? 0));
+          setLearningPoints(String(selected?.learningPoints ?? 0));
         }
       })
       .catch((requestError) => {
@@ -128,6 +130,10 @@ export default function ProductivityApprovals() {
   }, [canReview, employeeId, month, year]);
 
   const employeeReport = report?.selectedEmployee || report?.employeeReports?.[0];
+  const isResearchKpi = [
+    "research analyst",
+    "senior research analyst",
+  ].includes(String(employeeReport?.designation || "").trim().toLowerCase());
   const monthlyTarget =
     employeeReport?.monthlyTarget == null
       ? null
@@ -152,8 +158,20 @@ export default function ProductivityApprovals() {
   const approve = async () => {
     if (!employeeReport || !monthIsComplete || approving) return;
     const points = Number(managerPoints);
+    const learning = Number(learningPoints);
     if (!managerPoints.trim() || !Number.isFinite(points) || points < 0) {
       setError("Manager points must be a non-negative number.");
+      return;
+    }
+    if (
+      isResearchKpi &&
+      (!learningPoints.trim() ||
+        !Number.isFinite(learning) ||
+        learning < 0 ||
+        points > 5 ||
+        learning > 4)
+    ) {
+      setError("Research Analyst points must be between 0 and 5 for Manager and 0 and 4 for Learning.");
       return;
     }
     setApproving(true);
@@ -165,10 +183,13 @@ export default function ProductivityApprovals() {
         month,
         year,
         managerPoints: points,
+        learningPoints: isResearchKpi ? learning : 0,
       });
       const attendanceNotice = employeeReport.attendancePointEligible
         ? "One attendance point was added."
-        : "No attendance point was added because absences exceeded two weekdays.";
+        : isResearchKpi
+          ? "No attendance point was added because attendance was below 90%."
+          : "No attendance point was added because absences exceeded two weekdays.";
       setNotice(
         `Month approved. ${attendanceNotice} ${formatNumber(points)} manager point(s) saved.`,
       );
@@ -183,6 +204,12 @@ export default function ProductivityApprovals() {
         String(
           (refreshed.selectedEmployee || refreshed.employeeReports?.[0])
             ?.managerPoints ?? points,
+        ),
+      );
+      setLearningPoints(
+        String(
+          (refreshed.selectedEmployee || refreshed.employeeReports?.[0])
+            ?.learningPoints ?? learning,
         ),
       );
     } catch (requestError) {
@@ -316,15 +343,38 @@ export default function ProductivityApprovals() {
                     className={inputClass}
                     type="number"
                     min="0"
+                    max={isResearchKpi ? "5" : undefined}
                     step="0.01"
                     value={managerPoints}
                     onChange={(event) => setManagerPoints(event.target.value)}
                     disabled={approving}
                   />
                   <span className="font-normal">
-                    Added separately from the attendance point.
+                    {isResearchKpi
+                      ? "Research Analyst manager KPI · maximum 5 points."
+                      : "Added separately from the attendance point."}
                   </span>
                 </label>
+                {isResearchKpi && (
+                  <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Learning points
+                    <input
+                      className={inputClass}
+                      type="number"
+                      min="0"
+                      max="4"
+                      step="0.01"
+                      value={learningPoints}
+                      onChange={(event) =>
+                        setLearningPoints(event.target.value)
+                      }
+                      disabled={approving}
+                    />
+                    <span className="font-normal">
+                      Research Analyst learning KPI · maximum 4 points.
+                    </span>
+                  </label>
+                )}
                 <button
                   type="button"
                   onClick={approve}
@@ -341,7 +391,7 @@ export default function ProductivityApprovals() {
             ) : (
               <p className="text-sm font-semibold text-slate-500">
                 {employeeReport.approvalStatus === "Approved"
-                  ? `Approved · ${employeeReport.attendanceBonus} attendance point(s) · ${formatNumber(employeeReport.managerPoints ?? 0)} manager point(s)`
+                  ? `Approved · ${employeeReport.attendanceBonus} attendance point(s) · ${formatNumber(employeeReport.managerPoints ?? 0)} manager point(s)${isResearchKpi ? ` · ${formatNumber(employeeReport.learningPoints ?? 0)} learning point(s)` : ""}`
                   : "Approval is available after the month ends."}
               </p>
             )}
@@ -373,6 +423,13 @@ export default function ProductivityApprovals() {
               ["Converted productivity", formatNumber(employeeReport.convertedProductivity)],
               ["Weekday absences", employeeReport.attendanceAbsenceDays],
               ["Attendance point", employeeReport.attendanceBonus],
+              ...(isResearchKpi
+                ? [
+                    ["Productivity %", employeeReport.achievementPercentage == null ? "N/A" : `${formatNumber(employeeReport.achievementPercentage)}%`],
+                    ["Attendance %", employeeReport.attendancePercentage == null ? "N/A" : `${formatNumber(employeeReport.attendancePercentage)}%`],
+                    ["Learning points", formatNumber(employeeReport.learningPoints ?? 0)],
+                  ]
+                : []),
               ["Manager points", formatNumber(employeeReport.managerPoints ?? 0)],
               ["Total productivity", formatNumber(employeeReport.actual)],
             ].map(([label, value]) => (

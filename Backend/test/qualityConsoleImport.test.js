@@ -82,9 +82,9 @@ test("parses both XLSX and XLS workbooks and maps only nonblank quality fields",
 test("previews valid CDQA/CD rows and reports invalid rows with Excel row numbers", () => {
   const rows = buildQualityConsoleRows(
     workbookBuffer([
-      ["EMP1", "A", "", "", "a@b.com", "linkedin.com/in/a", "CDQA", "note"],
-      ["EMP2", "B", "", "", "", "linkedin.com/in/b", "CD", "note"],
-      ["EMP3", "C", "", "", "c@b.com", "linkedin.com/in/c", "Other", "note"],
+      ["EMP1", "A", "21-Oct-26", "", "a@b.com", "linkedin.com/in/a", "CDQA", "note"],
+      ["EMP2", "B", "21-Oct-26", "", "", "linkedin.com/in/b", "CD", "note"],
+      ["EMP3", "C", "21-Oct-26", "", "c@b.com", "linkedin.com/in/c", "Other", "note"],
     ]),
   );
   const preview = getQualityConsolePreview(rows);
@@ -98,6 +98,27 @@ test("previews valid CDQA/CD rows and reports invalid rows with Excel row number
     [3, 4],
   );
   assert.match(preview.invalidDetails[0].reason, /Email Address is required/);
+});
+
+test("validates the Date column using workbook, day-first, and month-name formats", () => {
+  const validRows = buildQualityConsoleRows(
+    workbookBuffer([
+      ["EMP1", "A", "21-Oct-26", "", "a@b.com", "linkedin.com/in/a", "CDQA", "note"],
+      ["EMP2", "B", "21/10/2026", "", "b@b.com", "linkedin.com/in/b", "CD", "note"],
+      ["EMP3", "C", "2026-10-21", "", "c@b.com", "linkedin.com/in/c", "CDQA", "note"],
+    ]),
+  );
+  assert.ok(validRows.every((row) => row.errors.length === 0));
+  assert.equal(validRows[0].date.toISOString(), "2026-10-21T00:00:00.000Z");
+
+  const invalidRows = buildQualityConsoleRows(
+    workbookBuffer([
+      ["EMP1", "A", "31-Feb-26", "", "a@b.com", "linkedin.com/in/a", "CDQA", "note"],
+      ["EMP2", "B", "", "", "b@b.com", "linkedin.com/in/b", "CD", "note"],
+    ]),
+  );
+  assert.match(invalidRows[0].errors.join(" "), /Date must be valid/);
+  assert.match(invalidRows[1].errors.join(" "), /Date is required/);
 });
 
 test("requires Lead Type, Email Address, and LinkedIn Profile Link headers", () => {
@@ -252,8 +273,9 @@ test("groups quality status counts by employee code and falls back to uploader",
   assert.equal(summary[0].profilePhoto, "/uploads/profiles/alex.png");
 });
 
-test("matches only the same record by normalized email and LinkedIn, flags mismatch and duplicates", () => {
+test("matches only the same record by exact date, normalized email, and LinkedIn", () => {
   const row = {
+    date: new Date("2026-10-21T00:00:00.000Z"),
     normalizedEmail: normalizeEmailAddress(" PERSON@example.com "),
     normalizedLinkedIn: normalizeLinkedInProfileLink(
       "https://www.linkedin.com/in/person/?trk=abc",
@@ -263,6 +285,7 @@ test("matches only the same record by normalized email and LinkedIn, flags misma
     _id: "record-1",
     emailAddress: "person@example.com",
     linkedinProfileLink: "http://linkedin.com/in/person/",
+    date: new Date("2026-10-21T12:00:00.000Z"),
   };
   const matched = classifyQualityConsoleMatch(row, [sameRecord]);
   assert.equal(matched.result, "matched");
@@ -275,6 +298,7 @@ test("matches only the same record by normalized email and LinkedIn, flags misma
         _id: "record-2",
         emailAddress: "person@example.com",
         linkedinProfileLink: "linkedin.com/in/another",
+        date: new Date("2026-10-21T00:00:00.000Z"),
       },
     ]).result,
     "duplicate",
@@ -285,11 +309,17 @@ test("matches only the same record by normalized email and LinkedIn, flags misma
         _id: "record-3",
         emailAddress: "person@example.com",
         linkedinProfileLink: "linkedin.com/in/another",
+        date: new Date("2026-10-21T00:00:00.000Z"),
       },
     ]).result,
     "mismatch",
   );
   assert.equal(classifyQualityConsoleMatch(row, []).result, "notFound");
+  const dateMismatch = classifyQualityConsoleMatch(row, [
+    { ...sameRecord, date: new Date("2026-10-20T00:00:00.000Z") },
+  ]);
+  assert.equal(dateMismatch.result, "mismatch");
+  assert.match(dateMismatch.reason, /Date does not match/);
 });
 
 test("parses uploaded workbooks in a worker thread", async () => {
@@ -299,7 +329,7 @@ test("parses uploaded workbooks in a worker thread", async () => {
       workerData: {
         buffer: Uint8Array.from(
           workbookBuffer([
-            ["EMP1", "A", "", "", "a@b.com", "linkedin.com/in/a", "CD", "note"],
+            ["EMP1", "A", "21-Oct-26", "", "a@b.com", "linkedin.com/in/a", "CD", "note"],
           ]),
         ),
       },

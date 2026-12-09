@@ -1,4 +1,5 @@
 const round = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
+import { isResearchDesignation } from "./researchKpi.js";
 
 export const calculateTenure = (dateOfJoining, referenceDate = new Date()) => {
   if (!dateOfJoining) return { years: null, months: null };
@@ -24,22 +25,54 @@ export const calculateTenure = (dateOfJoining, referenceDate = new Date()) => {
 };
 
 export const calculateMonthlyScore = ({
+  designation = "",
   cdqaCount = 0,
   monthlyTarget = 0,
+  qualityPercentage = null,
   qualityPoints = 0,
   attendancePoints = 0,
+  attendancePercentage = null,
+  learningPoints = 0,
   managerPoints = 0,
 }) => {
   const count = Number(cdqaCount) || 0;
   const target = Number(monthlyTarget) || 0;
-  const quality = Number(qualityPoints) || 0;
-  const attendance = Number(attendancePoints) || 0;
-  const manager = Number(managerPoints) || 0;
-  const productivityPoints = target > 0 ? round((count / target) * 49) : 0;
+  const researchKpi = isResearchDesignation(designation);
+  const productivityPercentage =
+    target > 0 ? round((count / target) * 100) : null;
+  const productivityPoints =
+    target > 0 && researchKpi
+      ? round((Math.min(count / target, 1) * 45))
+      : target > 0
+        ? round((count / target) * 49)
+        : 0;
+  const qualityPercent = Number(qualityPercentage);
+  const quality = researchKpi
+    ? Number.isFinite(qualityPercent)
+      ? round(Math.min(Math.max(qualityPercent, 0), 100) * 0.45)
+      : 0
+    : Number(qualityPoints) || 0;
+  const attendance = researchKpi
+    ? Number(attendancePercentage ?? attendancePoints) >= 90
+      ? 1
+      : 0
+    : Number(attendancePoints) || 0;
+  const learning = researchKpi
+    ? round(Math.min(Math.max(Number(learningPoints) || 0, 0), 4))
+    : 0;
+  const manager = researchKpi
+    ? round(Math.min(Math.max(Number(managerPoints) || 0, 0), 5))
+    : Number(managerPoints) || 0;
 
   return {
-    productivityPercentage: target > 0 ? round((count / target) * 100) : null,
+    productivityPercentage,
     productivityPoints,
-    totalScore: round(productivityPoints + quality + attendance + manager),
+    qualityPoints: quality,
+    attendancePoints: attendance,
+    learningPoints: learning,
+    managerPoints: manager,
+    totalScore: round(
+      productivityPoints + quality + attendance + learning + manager,
+    ),
   };
 };

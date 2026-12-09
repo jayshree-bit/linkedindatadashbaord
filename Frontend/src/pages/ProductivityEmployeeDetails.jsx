@@ -105,6 +105,16 @@ export default function ProductivityEmployeeDetails() {
 
   const dailyRows = employeeReport?.dailyRows || [];
   const isArchived = monthlyScore?.isFinalized === true;
+  const isResearchKpi = [
+    "research analyst",
+    "senior research analyst",
+  ].includes(
+    String(
+      monthlyScore?.designation || employeeReport?.designation || "",
+    )
+      .trim()
+      .toLowerCase(),
+  );
   const netWorkingDays =
     getFiniteNumber(monthlyScore?.netDays) ??
     (isArchived
@@ -278,6 +288,65 @@ export default function ProductivityEmployeeDetails() {
               </article>
             ))}
           </section>
+
+          {isResearchKpi && (
+            <section className={cardClass}>
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                Research KPI
+              </h2>
+              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                Monthly productivity, QC quality, and attendance percentages.
+                KPI points are available after the month is finalized.
+              </p>
+              <div className="mt-4 grid gap-3 sm:grid-cols-3">
+                {[
+                  ["Productivity", monthlyScore?.productivityPercentage],
+                  ["Quality", monthlyScore?.qualityPercentage],
+                  ["Attendance", monthlyScore?.attendancePercentage],
+                ].map(([label, value]) => (
+                  <article
+                    key={label}
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      {label}
+                    </p>
+                    <p className="mt-2 text-2xl font-bold text-slate-900 dark:text-white">
+                      {value == null ? "N/A" : `${formatNumber(value)}%`}
+                    </p>
+                  </article>
+                ))}
+              </div>
+              {isArchived && (
+                <div className="mt-5 border-t border-slate-200 pt-4 dark:border-slate-700">
+                  <h3 className="font-semibold text-slate-900 dark:text-white">
+                    Final KPI points · {formatNumber(monthlyScore.totalScore)} / 100
+                  </h3>
+                  <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+                    {[
+                      ["Productivity", monthlyScore.productivityPoints, 45],
+                      ["Quality", monthlyScore.qualityPoints, 45],
+                      ["Attendance", monthlyScore.attendancePoints, 1],
+                      ["Learning", monthlyScore.learningPoints, 4],
+                      ["Manager", monthlyScore.managerPoints, 5],
+                    ].map(([label, points, maximum]) => (
+                      <article
+                        key={label}
+                        className="rounded-xl border border-slate-200 p-3 dark:border-slate-700"
+                      >
+                        <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                          {label}
+                        </p>
+                        <p className="mt-1 text-lg font-bold text-slate-900 dark:text-white">
+                          {formatNumber(points)} / {maximum}
+                        </p>
+                      </article>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
 
           <section className={`${cardClass} overflow-x-auto`}>
             <div className="mb-4">

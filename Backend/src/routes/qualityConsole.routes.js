@@ -4,6 +4,7 @@ import { authorize } from "../middleware/auth.js";
 import {
   downloadQualityConsoleOriginalFile,
   downloadQualityConsoleImportReport,
+  downloadQualityConsoleTemplate,
   getQualityConsoleImportHistory,
   getQualityConsoleStatusSummary,
   importQualityConsoleUpload,
@@ -44,6 +45,11 @@ router.post(
   authorize("qualityConsole", "edit"),
   receiveExcel,
   importQualityConsoleUpload,
+);
+router.get(
+  "/template",
+  authorize("qualityConsole", "edit"),
+  downloadQualityConsoleTemplate,
 );
 router.get(
   "/imports",

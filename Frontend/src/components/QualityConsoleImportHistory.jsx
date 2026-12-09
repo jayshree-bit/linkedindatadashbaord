@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Download, Filter, RotateCcw } from "lucide-react";
 import {
   downloadQualityConsoleReportApi,
@@ -40,6 +40,7 @@ export default function QualityConsoleImportHistory({
   canDownload,
   refreshKey,
 }) {
+  const [uploadMonth, setUploadMonth] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [appliedRange, setAppliedRange] = useState({ from: "", to: "" });
@@ -47,6 +48,41 @@ export default function QualityConsoleImportHistory({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [downloading, setDownloading] = useState("");
+
+  const importsByMonth = useMemo(() => {
+    const groups = [];
+    const groupsByKey = new Map();
+    const monthKeyFormatter = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+    });
+    const monthLabelFormatter = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "long",
+    });
+
+    for (const record of imports) {
+      const date = new Date(record.createdAt);
+      if (Number.isNaN(date.getTime())) continue;
+      const parts = Object.fromEntries(
+        monthKeyFormatter
+          .formatToParts(date)
+          .map(({ type, value }) => [type, value]),
+      );
+      const key = `${parts.year}-${parts.month}`;
+      let group = groupsByKey.get(key);
+      if (!group) {
+        group = { key, label: monthLabelFormatter.format(date), records: [] };
+        groupsByKey.set(key, group);
+        groups.push(group);
+      }
+      group.records.push(record);
+    }
+
+    return groups;
+  }, [imports]);
 
   useEffect(() => {
     let active = true;
@@ -76,7 +112,26 @@ export default function QualityConsoleImportHistory({
     setAppliedRange({ from, to });
   };
 
+  const selectUploadMonth = (value) => {
+    setUploadMonth(value);
+    if (!value) {
+      setFrom("");
+      setTo("");
+      setAppliedRange({ from: "", to: "" });
+      return;
+    }
+
+    const [year, month] = value.split("-").map(Number);
+    const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+    const start = `${year}-${String(month).padStart(2, "0")}-01`;
+    const end = `${year}-${String(month).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`;
+    setFrom(start);
+    setTo(end);
+    setAppliedRange({ from: start, to: end });
+  };
+
   const clearFilter = () => {
+    setUploadMonth("");
     setFrom("");
     setTo("");
     setAppliedRange({ from: "", to: "" });
@@ -127,11 +182,23 @@ export default function QualityConsoleImportHistory({
           className="mt-4 flex flex-wrap items-end gap-3"
         >
           <label className="grid gap-1 text-xs font-medium text-slate-600 dark:text-slate-300">
+            Upload month
+            <input
+              type="month"
+              value={uploadMonth}
+              onChange={(event) => selectUploadMonth(event.target.value)}
+              className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
+            />
+          </label>
+          <label className="grid gap-1 text-xs font-medium text-slate-600 dark:text-slate-300">
             From date
             <input
               type="date"
               value={from}
-              onChange={(event) => setFrom(event.target.value)}
+              onChange={(event) => {
+                setUploadMonth("");
+                setFrom(event.target.value);
+              }}
               className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
             />
           </label>
@@ -140,7 +207,10 @@ export default function QualityConsoleImportHistory({
             <input
               type="date"
               value={to}
-              onChange={(event) => setTo(event.target.value)}
+              onChange={(event) => {
+                setUploadMonth("");
+                setTo(event.target.value);
+              }}
               className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-800"
             />
           </label>
@@ -177,8 +247,19 @@ export default function QualityConsoleImportHistory({
         </p>
       ) : (
         <div className="divide-y divide-slate-100 dark:divide-slate-800">
-          {imports.map((record) => (
-            <article key={record._id} className="space-y-3 p-5">
+          {importsByMonth.map((group) => (
+            <section key={group.key}>
+              <header className="flex items-center justify-between gap-3 bg-slate-50 px-5 py-3 dark:bg-slate-800/60">
+                <h3 className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                  {group.label}
+                </h3>
+                <span className="text-xs text-slate-500 dark:text-slate-400">
+                  {numberFormat.format(group.records.length)} upload
+                  {group.records.length === 1 ? "" : "s"}
+                </span>
+              </header>
+              {group.records.map((record) => (
+              <article key={record._id} className="space-y-3 border-t border-slate-100 p-5 dark:border-slate-800">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <h3 className="break-all font-semibold text-slate-900 dark:text-white">
@@ -232,7 +313,9 @@ export default function QualityConsoleImportHistory({
                   })}
                 </div>
               )}
-            </article>
+              </article>
+              ))}
+            </section>
           ))}
         </div>
       )}

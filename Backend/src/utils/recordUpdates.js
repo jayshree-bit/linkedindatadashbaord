@@ -27,6 +27,11 @@ export const getIstCalendarMonthRange = (year, month) => {
   };
 };
 
+export const getUtcCalendarMonthRange = (year, month) => ({
+  start: new Date(Date.UTC(year, month - 1, 1)),
+  end: new Date(Date.UTC(year, month, 1)),
+});
+
 export const isRecordOwnedBy = (record, user) => {
   const userId = String(user?._id || user?.id || "");
   const ownerId = String(record?.uploadedBy || "");

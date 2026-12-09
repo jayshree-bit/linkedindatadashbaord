@@ -33,6 +33,16 @@ export const exportProductivityReport = (params) =>
     .get(`${ROOT}/export`, { params, responseType: "blob" })
     .then((response) => response.data);
 
+export const exportProductivityKpiReport = (params) =>
+  api
+    .get(`${ROOT}/export/kpi`, { params, responseType: "blob" })
+    .then((response) => response.data);
+
+export const exportProductivityIncentiveReport = (params) =>
+  api
+    .get(`${ROOT}/export/incentive`, { params, responseType: "blob" })
+    .then((response) => response.data);
+
 export const exportProductivityAttendance = (params) =>
   api
     .get(`${ROOT}/reports/attendance/export`, { params, responseType: "blob" })
@@ -60,9 +70,16 @@ export const getMonthlyProductivityScoreHistory = (params) =>
 export const archiveMonthlyProductivityScores = (input) =>
   api.post(`${ROOT}/scores/archive`, input).then((response) => response.data);
 
-export const updateMonthlyManagerPoints = (id, managerPoints) =>
+export const updateMonthlyManagerPoints = (
+  id,
+  managerPoints,
+  learningPoints,
+) =>
   api
-    .put(`${ROOT}/scores/${id}/manager-points`, { managerPoints })
+    .put(`${ROOT}/scores/${id}/manager-points`, {
+      managerPoints,
+      ...(learningPoints == null ? {} : { learningPoints }),
+    })
     .then((response) => response.data);
 
 export const getMonthlyProductivityAdjustmentRequests = (params) =>

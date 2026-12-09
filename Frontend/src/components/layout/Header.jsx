@@ -53,7 +53,7 @@ export default function Header({ user, onMenuClick }) {
   const navigate = useNavigate();
   const location = useLocation();
   const workspaceTitle = location.pathname.startsWith("/productivity")
-    ? "Productivity"
+    ? "Productivity, KPI & Incentives Workspace"
     : "MIS Database";
 
   const [loggingOut, setLoggingOut] = useState(false);

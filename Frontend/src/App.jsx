@@ -24,6 +24,7 @@ import ProductivityEmployeeDetails from "./pages/ProductivityEmployeeDetails";
 import ProductivityAttendance from "./pages/ProductivityAttendance";
 import ProductivityTargets from "./pages/ProductivityTargets";
 import ProductivityReports from "./pages/ProductivityReports";
+import ProductivityDownloadReports from "./pages/ProductivityDownloadReports";
 import ProductivityApprovals from "./pages/ProductivityApprovals";
 import ProductivityAdjustmentRequests from "./pages/ProductivityAdjustmentRequests";
 import QualityConsolePage from "./pages/QualityConsolePage";
@@ -243,6 +244,30 @@ export default function App() {
           element={
             <ProtectedRoute resource="productivity">
               <ProductivityReports mode="yearly" />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/productivity/reports/kpi"
+          element={
+            <ProtectedRoute resource="productivity">
+              <ProductivityDownloadReports reportType="kpi" />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/productivity/reports/incentive"
+          element={
+            <ProtectedRoute resource="productivity">
+              <ProductivityDownloadReports reportType="incentive" />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/productivity/reports/download"
+          element={
+            <ProtectedRoute resource="productivity">
+              <ProductivityDownloadReports reportType="productivity" />
             </ProtectedRoute>
           }
         />
