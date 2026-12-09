@@ -20,7 +20,7 @@ import {
 } from "../utils/attendance.js";
 import { getMonthLifecycle } from "../utils/productivityReview.js";
 import { getIstCalendarMonthRange } from "../utils/recordUpdates.js";
-import { isResearchDesignation } from "../utils/researchKpi.js";
+import { isResearchKpiDesignation } from "../utils/researchKpi.js";
 
 export { getIstParts, getShiftDate } from "../utils/shiftDate.js";
 const SOURCE_MODELS = [
@@ -296,7 +296,7 @@ const buildEmployeeReport = (
   const attendancePointEligible = approval
     ? approval.attendancePoint === 1
     : isCompletedMonth &&
-      (isResearchDesignation(user.designation)
+      (isResearchKpiDesignation(user.designation)
         ? attendancePercentage != null && attendancePercentage >= 90
         : attendanceAbsenceDays <= 2);
   const attendanceBonus = approval?.attendancePoint || 0;

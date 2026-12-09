@@ -19,7 +19,10 @@ import { getMonthLifecycle } from "../utils/productivityReview.js";
 import { getProductivityVisibleUsers } from "../utils/productivityAccess.js";
 import { parseAttendanceCsv } from "../utils/attendanceImport.js";
 import { emitAdjustmentNotification } from "../utils/adjustmentNotifications.js";
-import { isResearchDesignation } from "../utils/researchKpi.js";
+import {
+  isResearchDesignation,
+  isResearchKpiDesignation,
+} from "../utils/researchKpi.js";
 import {
   calculateSmeDeliveryPercentage,
   isEligibleSmeTeamMember,
@@ -483,23 +486,23 @@ export const updateMonthlyManagerPoints = withErrorHandling(async (req, res) => 
     throw error;
   }
   if (
-    (isResearchDesignation(record.designation) ||
+    (isResearchKpiDesignation(record.designation) ||
       isSmeDesignation(record.designation)) &&
     (managerPoints > 5 ||
-      (isResearchDesignation(record.designation) && learningPoints > 4))
+      (isResearchKpiDesignation(record.designation) && learningPoints > 4))
   ) {
     const error = new Error(
-      "Manager points cannot exceed 5; Research learning points cannot exceed 4.",
+      "Manager points cannot exceed 5; Research and Lead Generation learning points cannot exceed 4.",
     );
     error.status = 400;
     throw error;
   }
   if (
-    !isResearchDesignation(record.designation) &&
+    !isResearchKpiDesignation(record.designation) &&
     req.body?.learningPoints != null &&
     learningPoints !== 0
   ) {
-    const error = new Error("Learning points are only available for Research Analyst roles.");
+    const error = new Error("Learning points are only available for Research and Lead Generation roles.");
     error.status = 400;
     throw error;
   }
@@ -1253,7 +1256,7 @@ export const approveMonthlyReview = withErrorHandling(async (req, res) => {
   }
 
   const [employee] = await visibleUsers(req, employeeId);
-  const isResearchKpi = isResearchDesignation(employee.designation);
+  const isResearchKpi = isResearchKpiDesignation(employee.designation);
   if (
     (isResearchKpi && (managerPoints > 5 || learningPoints > 4)) ||
     (!isResearchKpi && learningPoints !== 0)
@@ -1261,7 +1264,7 @@ export const approveMonthlyReview = withErrorHandling(async (req, res) => {
     const error = new Error(
       isResearchKpi
         ? "Research KPI points cannot exceed 5 manager points or 4 learning points."
-        : "Learning points are only available for Research Analyst roles.",
+        : "Learning points are only available for Research and Lead Generation roles.",
     );
     error.status = 400;
     throw error;
@@ -1318,7 +1321,7 @@ export const exportKpiReport = withErrorHandling(async (req, res) => {
   const { month, year, report, scoreByEmployeeId } =
     await getScoreExportContext(req);
   const researchReports = report.employeeReports.filter((employee) =>
-    isResearchDesignation(employee.designation),
+    isResearchKpiDesignation(employee.designation),
   );
   const smeReports = report.employeeReports.filter((employee) =>
     isSmeDesignation(employee.designation),

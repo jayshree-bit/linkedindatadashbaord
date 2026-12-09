@@ -18,7 +18,7 @@ import { getUtcCalendarMonthRange } from "../utils/recordUpdates.js";
 import { buildQualityConsoleStatusSummary } from "../utils/qualityConsoleSummary.js";
 import {
   calculateResearchQualityPercentage,
-  isResearchDesignation,
+  isResearchKpiDesignation,
 } from "../utils/researchKpi.js";
 import {
   classifyQualityConsoleMatch,
@@ -357,7 +357,7 @@ export const getQualityConsoleStatusSummary = async (req, res, next) => {
     const summary = buildQualityConsoleStatusSummary(users, cdqaRows, cdRows);
     if (dateRange) {
       const researchUsers = users.filter((user) =>
-        isResearchDesignation(user.designation),
+        isResearchKpiDesignation(user.designation),
       );
       if (researchUsers.length) {
         const overview = await getMonthlyOverview({
@@ -372,7 +372,7 @@ export const getQualityConsoleStatusSummary = async (req, res, next) => {
           ]),
         );
         for (const employee of summary) {
-          if (!isResearchDesignation(employee.designation)) continue;
+          if (!isResearchKpiDesignation(employee.designation)) continue;
           const report = reportsByEmployeeId.get(employee.employeeId);
           const overallCDQA = Number(report?.overallCDQA) || 0;
           employee.overallCDQA = overallCDQA;
@@ -380,6 +380,7 @@ export const getQualityConsoleStatusSummary = async (req, res, next) => {
             calculateResearchQualityPercentage({
               overallCDQA,
               cdqaDisqualified: employee.cdqaDisqualified,
+              cdDisqualifiedConverted: employee.cdDisqualifiedConverted,
             });
         }
       }

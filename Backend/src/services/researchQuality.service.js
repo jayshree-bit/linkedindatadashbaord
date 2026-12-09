@@ -4,7 +4,7 @@ import Cdqa from "../models/Cdqa.js";
 import { getUtcCalendarMonthRange } from "../utils/recordUpdates.js";
 import {
   calculateResearchQualityPercentage,
-  isResearchDesignation,
+  isResearchKpiDesignation,
 } from "../utils/researchKpi.js";
 import {
   calculateSmeQualityPercentage,
@@ -163,6 +163,7 @@ export const getMonthlyQualityPercentages = async (
         cdqaQualified: 0,
         cdqaDisqualified: 0,
         cdDisqualified: 0,
+        cdDisqualifiedConverted: 0,
         incorrectNurtureDomains: 0,
       },
     ]),
@@ -208,13 +209,16 @@ export const getMonthlyQualityPercentages = async (
   addRows(abmRows, "incorrectNurtureDomains");
 
   return new Map(
-    [...metrics].map(([employeeId, totals]) => [
-      employeeId,
-      isSmeDesignation(userById.get(employeeId)?.designation)
-        ? calculateSmeQualityPercentage(totals)
-        : isResearchDesignation(userById.get(employeeId)?.designation)
-          ? calculateResearchQualityPercentage(totals)
-          : calculateExistingQualityPercentage(totals),
-    ]),
+    [...metrics].map(([employeeId, totals]) => {
+      totals.cdDisqualifiedConverted = Math.round(totals.cdDisqualified / 2.5);
+      return [
+        employeeId,
+        isSmeDesignation(userById.get(employeeId)?.designation)
+          ? calculateSmeQualityPercentage(totals)
+          : isResearchKpiDesignation(userById.get(employeeId)?.designation)
+            ? calculateResearchQualityPercentage(totals)
+            : calculateExistingQualityPercentage(totals),
+      ];
+    }),
   );
 };

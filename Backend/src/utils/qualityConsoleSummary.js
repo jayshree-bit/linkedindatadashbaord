@@ -66,6 +66,8 @@ export const buildQualityConsoleStatusSummary = (
     summary.cdDisqualifiedConverted = Math.round(
       summary.cdDisqualified / 2.5,
     );
+    summary.disqualified =
+      summary.cdqaDisqualified + summary.cdDisqualifiedConverted;
     const combinedTotal =
       summary.cdqaTotal + summary.cdDisqualifiedConverted;
     summary.overallQualityPercentage = combinedTotal

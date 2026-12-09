@@ -24,6 +24,7 @@ import QualityConsoleImportHistory from "../components/QualityConsoleImportHisto
 import QualityConsoleUploadModal from "../components/QualityConsoleUploadModal";
 import { useToast } from "../components/Feedbackprovider";
 import { can } from "../features/authSlice";
+import { isResearchKpiDesignation } from "../utils/productivity";
 import {
   getQualityConsoleStatusSummaryApi,
 } from "../services/qualityConsoleService";
@@ -345,9 +346,7 @@ export default function QualityConsolePage() {
     selectedMonth &&
     filteredStatusSummary.length > 0 &&
     filteredStatusSummary.every((employee) =>
-      ["research analyst", "senior research analyst"].includes(
-        normalizeDesignation(employee.designation),
-      ),
+      isResearchKpiDesignation(employee.designation),
     );
   const researchQualityTotal = researchSummary
     ? filteredStatusSummary.reduce(
@@ -359,11 +358,13 @@ export default function QualityConsolePage() {
   const overallQuality = researchSummary
     ? researchQualityTotal > 0
       ? (
-          (Math.max(0, researchQualityTotal - totals.cdqaDisqualified) /
+          (Math.max(0, researchQualityTotal - totals.disqualified) /
             researchQualityTotal) *
           100
         ).toFixed(2)
-      : null
+      : totals.disqualified > 0
+        ? "0.00"
+        : null
     : calculateQuality(
         totals.cdqaTotal - totals.cdqaDisqualified,
         totals.cdqaTotal,
@@ -665,9 +666,6 @@ export default function QualityConsolePage() {
                     CDQA Disqualified
                   </th>
                   <th className="px-4 py-4 text-right font-bold">
-                    Quality %
-                  </th>
-                  <th className="px-4 py-4 text-right font-bold">
                     CD Qualified
                   </th>
                   <th className="px-4 py-4 text-right font-bold">
@@ -680,7 +678,12 @@ export default function QualityConsolePage() {
                     Total Qualified
                   </th>
                   <th className="px-4 py-4 text-right font-bold">
-                    Total Disqualified
+                    <span title="CDQA disqualified + CD disqualified converted to CDQA equivalents">
+                      Total Disqualified
+                    </span>
+                  </th>
+                  <th className="px-4 py-4 text-right font-bold">
+                    Quality %
                   </th>
                 </tr>
               </thead>
@@ -708,16 +711,14 @@ export default function QualityConsolePage() {
                     <CountCell value={employee.cdqaTotal} />
                     <CountCell value={employee.cdqaQualified} type="success" />
                     <CountCell value={employee.cdqaDisqualified} type="danger" />
-
-                    <td className="px-4 py-4 text-right">
-                      <QualityBadge value={employee.overallQualityPercentage} />
-                    </td>
-
                     <CountCell value={employee.cdQualified} type="success" />
                     <CountCell value={employee.cdDisqualified} type="danger" />
                     <CountCell value={employee.cdDisqualifiedConverted} type="warning" />
                     <CountCell value={employee.qualified} type="success" />
                     <CountCell value={employee.disqualified} type="danger" />
+                    <td className="px-4 py-4 text-right">
+                      <QualityBadge value={employee.overallQualityPercentage} />
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -734,19 +735,6 @@ export default function QualityConsolePage() {
                   <CountCell value={totals.cdqaTotal} />
                   <CountCell value={totals.cdqaQualified} type="success" />
                   <CountCell value={totals.cdqaDisqualified} type="danger" />
-
-                  <td className="px-4 py-4 text-right">
-                    <QualityBadge
-                      value={
-                        calculateQuality(
-                          totals.cdqaTotal - totals.cdqaDisqualified,
-                          totals.cdqaTotal,
-                          totals.cdDisqualified
-                        )
-                      }
-                    />
-                  </td>
-
                   <CountCell value={totals.cdQualified} type="success" />
                   <CountCell value={totals.cdDisqualified} type="danger" />
 
@@ -757,6 +745,9 @@ export default function QualityConsolePage() {
 
                   <CountCell value={totals.qualified} type="success" />
                   <CountCell value={totals.disqualified} type="danger" />
+                  <td className="px-4 py-4 text-right">
+                    <QualityBadge value={overallQuality} />
+                  </td>
                 </tr>
               </tfoot>
             </table>

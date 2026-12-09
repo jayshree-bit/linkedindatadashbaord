@@ -1,3 +1,14 @@
+const RESEARCH_KPI_DESIGNATIONS = new Set([
+  "research analyst",
+  "senior research analyst",
+  "lead generation executive",
+]);
+
+export const isResearchKpiDesignation = (designation) =>
+  RESEARCH_KPI_DESIGNATIONS.has(
+    String(designation || "").trim().toLowerCase(),
+  );
+
 export const getSmeDeliveryPercentage = (score) => {
   if (score?.deliveryPercentage != null && score.deliveryPercentage !== "") {
     const savedPercentage = Number(score.deliveryPercentage);

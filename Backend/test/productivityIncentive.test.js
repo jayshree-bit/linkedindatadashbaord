@@ -47,6 +47,20 @@ test("calculates Research incentive using rounded Overall CDQA quality", () => {
   assert.equal(incentive.incentiveAmount, 4789.13);
 });
 
+test("calculates Lead Generation incentive with the same Research point weights", () => {
+  const points = calculateIncentivePoints({
+    designation: "Lead Generation Executive",
+    productivityPercentage: 110,
+    qualityPercentage: 98,
+    attendancePercentage: 90,
+  });
+
+  assert.equal(points.incentiveProductivityPoints, 59);
+  assert.equal(points.incentiveQualityPoints, 39.2);
+  assert.equal(points.incentiveAttendancePoints, 1);
+  assert.equal(points.finalPoints, 99.2);
+});
+
 test("calculates incentive from eligible designation, completed service, and final points", () => {
   const result = calculateMonthlyIncentive({
     designation: "Research Analyst",

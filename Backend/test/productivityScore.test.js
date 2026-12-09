@@ -83,7 +83,7 @@ test("caps Research Analyst KPI categories and requires 90% attendance", () => {
   assert.equal(score.totalScore, 99);
 });
 
-test("uses the Research quality formula for Research Analyst designations", () => {
+test("uses the Research quality formula for Research and Lead Generation designations", () => {
   const qualityPercentage = calculateResearchQualityPercentage({
     overallCDQA: 1839.5,
     cdqaDisqualified: 148,
@@ -98,7 +98,11 @@ test("uses the Research quality formula for Research Analyst designations", () =
     totalScore: 89.28,
   };
 
-  for (const designation of ["Research Analyst", "Senior Research Analyst"]) {
+  for (const designation of [
+    "Research Analyst",
+    "Senior Research Analyst",
+    "Lead Generation Executive",
+  ]) {
     assert.deepEqual(
       calculateMonthlyScore({
         designation,

@@ -1,5 +1,5 @@
 const round = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
-import { isResearchDesignation } from "./researchKpi.js";
+import { isResearchKpiDesignation } from "./researchKpi.js";
 import { isSmeDesignation } from "./smeKpi.js";
 
 export const calculateTenure = (dateOfJoining, referenceDate = new Date()) => {
@@ -41,7 +41,7 @@ export const calculateMonthlyScore = ({
 }) => {
   const count = Number(cdqaCount) || 0;
   const target = Number(monthlyTarget) || 0;
-  const researchKpi = isResearchDesignation(designation);
+  const researchKpi = isResearchKpiDesignation(designation);
   const smeKpi = isSmeDesignation(designation);
   const productivityPercentage =
     target > 0 ? round((count / target) * 100) : null;

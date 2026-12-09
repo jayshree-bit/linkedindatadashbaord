@@ -15,7 +15,10 @@ import {
 
 import { can } from "../features/authSlice";
 import { DEPARTMENTS } from "../constants/departments";
-import { getSmeDeliveryPercentage } from "../utils/productivity";
+import {
+  getSmeDeliveryPercentage,
+  isResearchKpiDesignation,
+} from "../utils/productivity";
 
 import {
   archiveMonthlyProductivityScores,
@@ -524,10 +527,7 @@ function EmployeePerformanceCard({
 
   const designation =
     record.designation || employee?.designation || "Designation not set";
-  const isResearchKpi = [
-    "research analyst",
-    "senior research analyst",
-  ].includes(String(designation).trim().toLowerCase());
+  const isResearchKpi = isResearchKpiDesignation(designation);
   const isSmeKpi =
     String(designation).trim().toLowerCase() ===
     "subject matter expert (sme)";
@@ -1552,10 +1552,7 @@ export function ProductivityDashboard() {
   // Save manager points.
 
   const saveManagerPoints = async (record) => {
-    const isResearchKpi = [
-      "research analyst",
-      "senior research analyst",
-    ].includes(String(record.designation || "").trim().toLowerCase());
+    const isResearchKpi = isResearchKpiDesignation(record.designation);
     const isSmeKpi =
       String(record.designation || "").trim().toLowerCase() ===
       "subject matter expert (sme)";
@@ -1581,7 +1578,7 @@ export function ProductivityDashboard() {
     ) {
       setScoreError(
         isResearchKpi
-          ? "Research Analyst points must be between 0 and 5 for Manager and 0 and 4 for Learning."
+          ? "Research and Lead Generation points must be between 0 and 5 for Manager and 0 and 4 for Learning."
           : isSmeKpi
             ? "SME manager points must be between 0 and 5."
             : "Manager points must be a non-negative number."
@@ -2313,9 +2310,7 @@ export function ProductivityDashboard() {
                                 />
                               )
                             ) : (
-                              ["research analyst", "senior research analyst"].includes(
-                                String(record.designation || "").trim().toLowerCase(),
-                              )
+                              isResearchKpiDesignation(record.designation)
                                 ? "—"
                                 : formatNumber(record.managerPoints)
                             )}
@@ -2429,11 +2424,8 @@ export function ProductivityDashboard() {
 
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {filteredScoreHistory.map((record) => {
-                  const isResearchKpi = [
-                    "research analyst",
-                    "senior research analyst",
-                  ].includes(
-                    String(record.designation || "").trim().toLowerCase(),
+                  const isResearchKpi = isResearchKpiDesignation(
+                    record.designation,
                   );
                 const isSmeKpi =
                   String(record.designation || "").trim().toLowerCase() ===

@@ -7,6 +7,7 @@ import {
   getProductivityEmployees,
   getProductivityOverview,
 } from "../services/productivityService";
+import { isResearchKpiDesignation } from "../utils/productivity";
 
 const currentMonthParts = new Intl.DateTimeFormat("en", {
   timeZone: "Asia/Kolkata",
@@ -130,10 +131,9 @@ export default function ProductivityApprovals() {
   }, [canReview, employeeId, month, year]);
 
   const employeeReport = report?.selectedEmployee || report?.employeeReports?.[0];
-  const isResearchKpi = [
-    "research analyst",
-    "senior research analyst",
-  ].includes(String(employeeReport?.designation || "").trim().toLowerCase());
+  const isResearchKpi = isResearchKpiDesignation(
+    employeeReport?.designation,
+  );
   const monthlyTarget =
     employeeReport?.monthlyTarget == null
       ? null
@@ -171,7 +171,7 @@ export default function ProductivityApprovals() {
         points > 5 ||
         learning > 4)
     ) {
-      setError("Research Analyst points must be between 0 and 5 for Manager and 0 and 4 for Learning.");
+      setError("Research and Lead Generation points must be between 0 and 5 for Manager and 0 and 4 for Learning.");
       return;
     }
     setApproving(true);
@@ -351,7 +351,7 @@ export default function ProductivityApprovals() {
                   />
                   <span className="font-normal">
                     {isResearchKpi
-                      ? "Research Analyst manager KPI · maximum 5 points."
+                      ? "Research/Lead Generation manager KPI · maximum 5 points."
                       : "Added separately from the attendance point."}
                   </span>
                 </label>
@@ -371,7 +371,7 @@ export default function ProductivityApprovals() {
                       disabled={approving}
                     />
                     <span className="font-normal">
-                      Research Analyst learning KPI · maximum 4 points.
+                      Research/Lead Generation learning KPI · maximum 4 points.
                     </span>
                   </label>
                 )}

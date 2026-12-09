@@ -5,7 +5,10 @@ import {
   getProductivityTargets,
   recalculateMonthlyProductivityScores,
 } from "../services/productivityService";
-import { getSmeDeliveryPercentage } from "../utils/productivity";
+import {
+  getSmeDeliveryPercentage,
+  isResearchKpiDesignation,
+} from "../utils/productivity";
 
 const getCurrentIstPeriod = () => {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -106,15 +109,8 @@ export default function ProductivityEmployeeDetails() {
 
   const dailyRows = employeeReport?.dailyRows || [];
   const isArchived = monthlyScore?.isFinalized === true;
-  const isResearchKpi = [
-    "research analyst",
-    "senior research analyst",
-  ].includes(
-    String(
-      monthlyScore?.designation || employeeReport?.designation || "",
-    )
-      .trim()
-      .toLowerCase(),
+  const isResearchKpi = isResearchKpiDesignation(
+    monthlyScore?.designation || employeeReport?.designation,
   );
   const isSmeKpi =
     String(monthlyScore?.designation || employeeReport?.designation || "")
@@ -298,7 +294,7 @@ export default function ProductivityEmployeeDetails() {
           {isResearchKpi && (
             <section className={cardClass}>
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                Research KPI
+                Research / Lead Generation KPI
               </h2>
               <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
                 Monthly productivity, QC quality, and attendance percentages.

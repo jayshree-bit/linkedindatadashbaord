@@ -22,7 +22,7 @@ const reports = [
     id: "kpi",
     title: "KPI report",
     description:
-      "Research Analyst and Senior Research Analyst KPI percentages and points, including Learning and Manager points.",
+      "Research Analyst, Senior Research Analyst, and Lead Generation KPI percentages and points, including Learning and Manager points.",
     exportReport: exportProductivityKpiReport,
   },
   {
