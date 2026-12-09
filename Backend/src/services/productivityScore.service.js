@@ -7,6 +7,7 @@ import { getAttendanceDayUnits } from "../utils/attendance.js";
 import { getMonthLifecycle } from "../utils/productivityReview.js";
 import { isResearchDesignation } from "../utils/researchKpi.js";
 import {
+  calculateSmeDeliveryPercentage,
   calculateSmeSupervision,
   isEligibleSmeTeamMember,
   isSmeDesignation,
@@ -267,6 +268,10 @@ const getScoreSnapshot = (
           missedTeamTargetCount: smeInputs.missedTargetCount || 0,
           deliveryKpiPoints: score.deliveryKpiPoints,
           deliveryIncentivePoints,
+          deliveryPercentage: calculateSmeDeliveryPercentage({
+            deliveryKpiPoints: score.deliveryKpiPoints,
+            deliveryIncentivePoints,
+          }),
           adhocTaskPoints: score.adhocTaskPoints,
           adhocTaskCount: smeInputs.adhocTaskCount || 0,
         }
@@ -339,6 +344,10 @@ const persistLiveScore = async ({
             supervisedTeamCount: smeInputs.completedTeamCount || 0,
             missedTeamTargetCount: smeInputs.missedTargetCount || 0,
             deliveryKpiPoints: score.deliveryKpiPoints,
+            deliveryPercentage: calculateSmeDeliveryPercentage({
+              deliveryKpiPoints: existing.deliveryKpiPoints,
+              deliveryIncentivePoints: existing.deliveryIncentivePoints,
+            }),
             adhocTaskPoints: score.adhocTaskPoints,
             adhocTaskCount: smeInputs.adhocTaskCount || 0,
           }
@@ -679,6 +688,10 @@ export const updateSmeDeliveryPoints = async ({
   }
   record.deliveryKpiPoints = deliveryKpiPoints;
   record.deliveryIncentivePoints = deliveryIncentivePoints;
+  record.deliveryPercentage = calculateSmeDeliveryPercentage({
+    deliveryKpiPoints,
+    deliveryIncentivePoints,
+  });
   const score = calculateMonthlyScore({
     designation: record.designation,
     cdqaCount:

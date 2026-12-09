@@ -3,10 +3,21 @@ import test from "node:test";
 import { calculateMonthlyScore } from "../src/utils/productivityScore.js";
 import { calculateIncentivePoints } from "../src/utils/productivityIncentive.js";
 import {
+  calculateSmeDeliveryPercentage,
   calculateSmeSupervision,
   calculateSmeQualityPercentage,
   isEligibleSmeTeamMember,
 } from "../src/utils/smeKpi.js";
+
+test("calculates one shared delivery percentage from KPI and incentive points", () => {
+  assert.equal(
+    calculateSmeDeliveryPercentage({
+      deliveryKpiPoints: 5.14,
+      deliveryIncentivePoints: 6.86,
+    }),
+    85.71,
+  );
+});
 
 test("calculates SME quality from Overall CDQA less qualified-lead disqualifications", () => {
   const quality = calculateSmeQualityPercentage({

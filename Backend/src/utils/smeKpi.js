@@ -26,6 +26,19 @@ export const calculateSmeQualityPercentage = ({
     : null;
 };
 
+export const calculateSmeDeliveryPercentage = ({
+  deliveryKpiPoints = 0,
+  deliveryIncentivePoints = 0,
+}) => {
+  const kpiPoints = Math.min(Math.max(Number(deliveryKpiPoints) || 0, 0), 6);
+  const incentivePoints = Math.min(
+    Math.max(Number(deliveryIncentivePoints) || 0, 0),
+    8,
+  );
+  const percentage = ((kpiPoints + incentivePoints) / 14) * 100;
+  return Math.round((percentage + Number.EPSILON) * 100) / 100;
+};
+
 export const calculateSmeSupervision = (completedTeamScores) => {
   const completedScores = Array.isArray(completedTeamScores)
     ? completedTeamScores

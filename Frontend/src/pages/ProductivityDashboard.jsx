@@ -15,6 +15,7 @@ import {
 
 import { can } from "../features/authSlice";
 import { DEPARTMENTS } from "../constants/departments";
+import { getSmeDeliveryPercentage } from "../utils/productivity";
 
 import {
   archiveMonthlyProductivityScores,
@@ -760,7 +761,10 @@ function EmployeePerformanceCard({
                     },
                     {
                       label: "Deliveries",
-                      value: formatPointsPercentage(record.deliveryKpiPoints, 6),
+                      value:
+                        getSmeDeliveryPercentage(record) == null
+                          ? "N/A"
+                          : `${formatNumber(getSmeDeliveryPercentage(record))}%`,
                     },
                     {
                       label: "Ad-hoc tasks",
@@ -1016,7 +1020,7 @@ function EmployeePerformanceCard({
                     ],
                     [
                       "Deliveries",
-                      `${formatPointsPercentage(record.incentiveDeliveryPoints, 8)} (${formatNumber(record.incentiveDeliveryPoints)} / 8 points)`,
+                      `${getSmeDeliveryPercentage(record) == null ? "N/A" : `${formatNumber(getSmeDeliveryPercentage(record))}%`} (${formatNumber(record.incentiveDeliveryPoints)} / 8 points)`,
                     ],
                   ]
                 : []),

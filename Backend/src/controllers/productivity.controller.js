@@ -1,5 +1,7 @@
 import ExcelJS from "exceljs";
+import { access, unlink } from "node:fs/promises";
 import mongoose from "mongoose";
+import path from "node:path";
 import ProductivityMonthlyApproval from "../models/ProductivityMonthlyApproval.js";
 import ProductivityMonthlyAdjustment from "../models/ProductivityMonthlyAdjustment.js";
 import ProductivityMonthlyScore from "../models/ProductivityMonthlyScore.js";
@@ -19,10 +21,12 @@ import { parseAttendanceCsv } from "../utils/attendanceImport.js";
 import { emitAdjustmentNotification } from "../utils/adjustmentNotifications.js";
 import { isResearchDesignation } from "../utils/researchKpi.js";
 import {
+  calculateSmeDeliveryPercentage,
   isEligibleSmeTeamMember,
   isSmeDesignation,
 } from "../utils/smeKpi.js";
 import { getCompletedMonths } from "../utils/productivityIncentive.js";
+import { SME_TASK_UPLOAD_DIRECTORY } from "../middleware/smeTaskUpload.js";
 
 const isAdmin = (user) =>
   String(user?.role?.name || "").toLowerCase() === "admin";
@@ -669,34 +673,148 @@ export const getSmeAdhocTasks = withErrorHandling(async (req, res) => {
 });
 
 export const createSmeAdhocTask = withErrorHandling(async (req, res) => {
-  requireSmeEmployee(req.user);
-  const { date, month, year } = parseSmeTaskDate(req.body?.taskDate);
-  const taskName = String(req.body?.taskName || "").trim();
-  const status = String(req.body?.status || "");
-  if (!taskName || taskName.length > 300) {
-    const error = new Error("Task name is required and must be 300 characters or fewer.");
-    error.status = 400;
+  let task;
+  let month;
+  let year;
+  try {
+    requireSmeEmployee(req.user);
+    const parsedDate = parseSmeTaskDate(req.body?.taskDate);
+    month = parsedDate.month;
+    year = parsedDate.year;
+    const taskName = String(req.body?.taskName || "").trim();
+    const status = String(req.body?.status || "");
+    if (!taskName || taskName.length > 300) {
+      const error = new Error("Task name is required and must be 300 characters or fewer.");
+      error.status = 400;
+      throw error;
+    }
+    if (!["On-time", "Delay"].includes(status)) {
+      const error = new Error("Task status must be On-time or Delay.");
+      error.status = 400;
+      throw error;
+    }
+    const fileName = req.file?.originalname
+      ? req.file.originalname
+          .replace(/\\/g, "/")
+          .split("/")
+          .pop()
+          .replace(/[\u0000-\u001f\u007f]/g, "_")
+          .slice(0, 255)
+      : "";
+    task = await SmeAdhocTask.create({
+      employeeId: req.user._id,
+      taskDate: parsedDate.date,
+      month,
+      year,
+      taskName,
+      status,
+      ...(req.file
+        ? {
+            document: {
+              storageKey: req.file.filename,
+              fileName: fileName || "task-document",
+              size: req.file.size,
+            },
+          }
+        : {}),
+    });
+  } catch (error) {
+    if (req.file?.path) {
+      try {
+        await unlink(req.file.path);
+      } catch (cleanupError) {
+        if (cleanupError.code !== "ENOENT") {
+          console.error("Could not remove an unclaimed SME task upload.", cleanupError);
+        }
+      }
+    }
     throw error;
   }
-  if (!["On-time", "Delay"].includes(status)) {
-    const error = new Error("Task status must be On-time or Delay.");
-    error.status = 400;
-    throw error;
-  }
-  const task = await SmeAdhocTask.create({
-    employeeId: req.user._id,
-    taskDate: date,
-    month,
-    year,
-    taskName,
-    status,
-  });
   await productivityScores.refreshMonthlyProductivityScores({
     users: [req.user],
     month,
     year,
   });
   res.status(201).json(task);
+});
+
+export const getSmeAdhocTaskDocument = withErrorHandling(async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    const error = new Error("Task ID is invalid.");
+    error.status = 400;
+    throw error;
+  }
+  const task = await SmeAdhocTask.findById(req.params.id).lean();
+  if (!task) {
+    const error = new Error("SME task not found.");
+    error.status = 404;
+    throw error;
+  }
+  if (isSmeDesignation(req.user?.designation)) {
+    if (String(task.employeeId) !== String(req.user._id)) {
+      const error = new Error("You can only view documents attached to your own tasks.");
+      error.status = 403;
+      throw error;
+    }
+  } else if (hasTeamAccess(req.user)) {
+    await visibleUsers(req, String(task.employeeId));
+  } else {
+    const error = new Error("Manager access is required to view SME task documents.");
+    error.status = 403;
+    throw error;
+  }
+
+  const document = task.document;
+  if (!document?.storageKey || !/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(document.storageKey)) {
+    const error = new Error("No document is attached to this task.");
+    error.status = 404;
+    throw error;
+  }
+  const filePath = path.join(SME_TASK_UPLOAD_DIRECTORY, document.storageKey);
+  try {
+    await access(filePath);
+  } catch (error) {
+    if (error.code === "ENOENT") {
+      error.status = 404;
+      error.message = "The attached task document is unavailable.";
+    }
+    throw error;
+  }
+
+  const fileName = String(document.fileName || "task-document")
+    .replace(/[\\/\r\n\u0000]/g, "_")
+    .slice(0, 255);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Cache-Control", "private, no-store");
+  const inlineTypes = new Map([
+    [".pdf", "application/pdf"],
+    [".jpg", "image/jpeg"],
+    [".jpeg", "image/jpeg"],
+    [".png", "image/png"],
+    [".webp", "image/webp"],
+    [".txt", "text/plain; charset=utf-8"],
+  ]);
+  const inlineType = inlineTypes.get(path.extname(fileName).toLowerCase());
+  if (inlineType) {
+    const safeHeaderName = fileName.replace(/[^a-zA-Z0-9._-]/g, "_");
+    res.setHeader("Content-Type", inlineType);
+    res.setHeader("Content-Disposition", `inline; filename="${safeHeaderName}"`);
+    res.sendFile(filePath, (error) => {
+      if (error && !res.headersSent) {
+        res.status(error.status || 500).json({
+          message: error.message || "Could not open the attached task document.",
+        });
+      }
+    });
+    return;
+  }
+  res.download(filePath, fileName || "task-document", (error) => {
+    if (error && !res.headersSent) {
+      res.status(error.status || 500).json({
+        message: error.message || "Could not download the attached task document.",
+      });
+    }
+  });
 });
 
 export const updateSmeAdhocTask = withErrorHandling(async (req, res) => {
@@ -1288,6 +1406,7 @@ export const exportKpiReport = withErrorHandling(async (req, res) => {
       "Productivity %",
       "Quality %",
       "Supervision %",
+      "Deliveries %",
       "Attendance %",
       "Productivity / 30",
       "Quality / 40",
@@ -1308,6 +1427,8 @@ export const exportKpiReport = withErrorHandling(async (req, res) => {
         score.productivityPercentage,
         score.qualityPercentage,
         score.supervisionPercentage,
+        score.deliveryPercentage ??
+          calculateSmeDeliveryPercentage(score),
         score.attendancePercentage,
         score.productivityPoints,
         score.qualityPoints,
@@ -1321,10 +1442,10 @@ export const exportKpiReport = withErrorHandling(async (req, res) => {
     }
     styleReportSheet(sheet);
     sheet.getColumn(3).numFmt = "dd-mmm-yyyy";
-    [5, 6, 7, 8].forEach((column) => {
+    [5, 6, 7, 8, 9].forEach((column) => {
       sheet.getColumn(column).numFmt = '0.00"%"';
     });
-    for (let column = 9; column <= 16; column += 1) {
+    for (let column = 10; column <= 17; column += 1) {
       sheet.getColumn(column).numFmt = "0.00";
     }
   }
@@ -1348,6 +1469,7 @@ export const exportIncentiveReport = withErrorHandling(async (req, res) => {
     "Tenure",
     "Productivity %",
     "Quality %",
+    "Delivery %",
     "PL",
     "UPL",
     "Attendance %",
@@ -1384,6 +1506,10 @@ export const exportIncentiveReport = withErrorHandling(async (req, res) => {
         getTenureLabel(score),
         score.productivityPercentage,
         score.qualityPercentage,
+        isSmeDesignation(score.designation)
+          ? score.deliveryPercentage ??
+            calculateSmeDeliveryPercentage(score)
+          : "-",
         score.paidLeaveDays ?? "Not tracked",
         score.unpaidLeaveDays ?? "Not tracked",
         score.attendancePercentage,
@@ -1400,13 +1526,13 @@ export const exportIncentiveReport = withErrorHandling(async (req, res) => {
     }
     styleReportSheet(sheet);
     sheet.getColumn(3).numFmt = "dd-mmm-yyyy";
-    [5, 6, 9].forEach((column) => {
+    [5, 6, 7, 10].forEach((column) => {
       sheet.getColumn(column).numFmt = '0.00"%"';
     });
-    [11, 12, 13, 14, 15, 16].forEach((column) => {
+    [12, 13, 14, 15, 16, 17].forEach((column) => {
       sheet.getColumn(column).numFmt = "0.00";
     });
-    [17, 18].forEach((column) => {
+    [18, 19].forEach((column) => {
       sheet.getColumn(column).numFmt = "#,##0.00";
     });
   }

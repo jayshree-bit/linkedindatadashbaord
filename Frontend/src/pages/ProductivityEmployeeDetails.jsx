@@ -5,6 +5,7 @@ import {
   getProductivityTargets,
   recalculateMonthlyProductivityScores,
 } from "../services/productivityService";
+import { getSmeDeliveryPercentage } from "../utils/productivity";
 
 const getCurrentIstPeriod = () => {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -119,6 +120,7 @@ export default function ProductivityEmployeeDetails() {
     String(monthlyScore?.designation || employeeReport?.designation || "")
       .trim()
       .toLowerCase() === "subject matter expert (sme)";
+  const deliveryPercentage = getSmeDeliveryPercentage(monthlyScore);
   const netWorkingDays =
     getFiniteNumber(monthlyScore?.netDays) ??
     (isArchived
@@ -383,15 +385,15 @@ export default function ProductivityEmployeeDetails() {
                   </article>
                 ))}
                 {[
-                  ["Delivery KPI", monthlyScore?.deliveryKpiPoints, 6],
+                  ["Delivery KPI", monthlyScore?.deliveryKpiPoints, 6, deliveryPercentage],
                   ["Ad-hoc tasks", monthlyScore?.adhocTaskPoints, 8],
                   ["Manager", monthlyScore?.managerPoints, 5],
-                  ["Delivery incentive", monthlyScore?.deliveryIncentivePoints, 8],
+                  ["Delivery incentive", monthlyScore?.deliveryIncentivePoints, 8, deliveryPercentage],
                   ["Incentive productivity", monthlyScore?.incentiveProductivityPoints, 55],
                   ["Incentive quality", monthlyScore?.incentiveQualityPoints, 20],
                   ["Incentive supervision", monthlyScore?.incentiveSupervisionPoints, 16],
                   ["Incentive attendance", monthlyScore?.incentiveAttendancePoints, 1],
-                ].map(([label, points, maximum]) => (
+                ].map(([label, points, maximum, percentage]) => (
                   <article
                     key={label}
                     className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800"
@@ -402,6 +404,11 @@ export default function ProductivityEmployeeDetails() {
                     <p className="mt-2 text-xl font-bold text-slate-900 dark:text-white">
                       {formatNumber(points)} / {maximum} points
                     </p>
+                    {percentage != null && (
+                      <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                        {formatNumber(percentage)}% delivery rating
+                      </p>
+                    )}
                   </article>
                 ))}
                 <article className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 dark:border-indigo-500/30 dark:bg-indigo-500/10">

@@ -1,6 +1,7 @@
 import { Router } from "express";
 import multer from "multer";
 import { authenticate, authorize } from "../middleware/auth.js";
+import { uploadSmeTaskDocument } from "../middleware/smeTaskUpload.js";
 import * as productivity from "../controllers/productivity.controller.js";
 
 const router = Router();
@@ -22,7 +23,13 @@ router.post("/scores/archive", authorize("productivity", "team"), productivity.a
 router.put("/scores/:id/manager-points", authorize("productivity", "team"), productivity.updateMonthlyManagerPoints);
 router.get("/sme/team", authorize("productivity", "view"), productivity.getSmeTeam);
 router.get("/sme/tasks", authorize("productivity", "view"), productivity.getSmeAdhocTasks);
-router.post("/sme/tasks", authorize("productivity", "view"), productivity.createSmeAdhocTask);
+router.get("/sme/tasks/:id/document", authorize("productivity", "view"), productivity.getSmeAdhocTaskDocument);
+router.post(
+  "/sme/tasks",
+  authorize("productivity", "view"),
+  uploadSmeTaskDocument,
+  productivity.createSmeAdhocTask,
+);
 router.put("/sme/tasks/:id", authorize("productivity", "view"), productivity.updateSmeAdhocTask);
 router.put("/sme/tasks/:id/review", authorize("productivity", "team"), productivity.reviewSmeAdhocTask);
 router.put("/sme/deliveries", authorize("productivity", "team"), productivity.updateSmeDeliveryPoints);

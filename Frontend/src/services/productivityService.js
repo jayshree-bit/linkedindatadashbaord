@@ -88,8 +88,21 @@ export const getSmeAdhocTasks = (params) =>
 export const getSmeTeam = (params) =>
   api.get(`${ROOT}/sme/team`, { params }).then((response) => response.data);
 
-export const createSmeAdhocTask = (task) =>
-  api.post(`${ROOT}/sme/tasks`, task).then((response) => response.data);
+export const createSmeAdhocTask = (task) => {
+  const formData = new FormData();
+  formData.append("taskDate", task.taskDate);
+  formData.append("taskName", task.taskName);
+  formData.append("status", task.status);
+  if (task.document) formData.append("document", task.document);
+  return api
+    .post(`${ROOT}/sme/tasks`, formData)
+    .then((response) => response.data);
+};
+
+export const downloadSmeAdhocTaskDocument = (id) =>
+  api
+    .get(`${ROOT}/sme/tasks/${id}/document`, { responseType: "blob" })
+    .then((response) => response.data);
 
 export const updateSmeAdhocTask = (id, task) =>
   api.put(`${ROOT}/sme/tasks/${id}`, task).then((response) => response.data);

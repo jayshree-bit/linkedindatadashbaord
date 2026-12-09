@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import { useSearchParams } from "react-router-dom";
 import { can } from "../features/authSlice";
 import {
   createSmeAdhocTask,
+  downloadSmeAdhocTaskDocument,
   getSmeAdhocTasks,
   recalculateMonthlyProductivityScores,
   reviewSmeAdhocTask,
@@ -54,6 +55,9 @@ export default function SmeProductivity() {
   const [taskDate, setTaskDate] = useState("");
   const [taskName, setTaskName] = useState("");
   const [taskStatus, setTaskStatus] = useState("On-time");
+  const [taskDocument, setTaskDocument] = useState(null);
+  const taskFormRef = useRef(null);
+  const [downloadingDocumentId, setDownloadingDocumentId] = useState("");
   const [deliveryKpiPoints, setDeliveryKpiPoints] = useState("0");
   const [deliveryIncentivePoints, setDeliveryIncentivePoints] = useState("0");
   const [loading, setLoading] = useState(true);
@@ -154,18 +158,74 @@ export default function SmeProductivity() {
 
   const submitTask = async (event) => {
     event.preventDefault();
+    if (taskDocument && taskDocument.size > 20 * 1024 * 1024) {
+      setError("Task documents must be 20 MB or smaller.");
+      return;
+    }
     setSaving(true);
     setError("");
     setNotice("");
     try {
-      await createSmeAdhocTask({ taskDate, taskName, status: taskStatus });
+      await createSmeAdhocTask({
+        taskDate,
+        taskName,
+        status: taskStatus,
+        document: taskDocument,
+      });
       setTaskName("");
+      setTaskDocument(null);
+      taskFormRef.current?.reset();
       await refreshSelectedEmployee();
       setNotice("Task added to the selected month.");
     } catch (requestError) {
       setError(getErrorMessage(requestError));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const downloadTaskDocument = async (task) => {
+    setDownloadingDocumentId(task._id);
+    setError("");
+    const extension = task.document?.fileName?.split(".").pop()?.toLowerCase();
+    const previewableExtensions = new Set([
+      "pdf",
+      "jpg",
+      "jpeg",
+      "png",
+      "webp",
+      "txt",
+    ]);
+    const previewWindow = previewableExtensions.has(extension)
+      ? window.open("about:blank", "_blank")
+      : null;
+    if (previewWindow) previewWindow.opener = null;
+    try {
+      const blob = await downloadSmeAdhocTaskDocument(task._id);
+      const url = window.URL.createObjectURL(blob);
+      if (
+        previewWindow &&
+        (blob.type === "application/pdf" ||
+          blob.type.startsWith("image/") ||
+          blob.type.startsWith("text/plain"))
+      ) {
+        previewWindow.location.replace(url);
+        window.setTimeout(() => window.URL.revokeObjectURL(url), 60000);
+        return;
+      }
+      previewWindow?.close();
+      const link = window.document.createElement("a");
+      link.href = url;
+      link.download = task.document?.fileName || "task-document";
+      window.document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => window.URL.revokeObjectURL(url), 60000);
+    } catch (requestError) {
+      previewWindow?.close();
+      setError(getErrorMessage(requestError));
+    } finally {
+      setDownloadingDocumentId("");
     }
   };
 
@@ -315,7 +375,7 @@ export default function SmeProductivity() {
                 ["Quality", `${formatNumber(score.qualityPercentage)}%`, `${formatNumber(score.qualityPoints)} / 40 KPI · ${formatNumber(score.incentiveQualityPoints)} / 20 incentive`],
                 ["Supervision", `${formatNumber(score.supervisionPercentage)}%`, `${formatNumber(score.supervisionPoints)} / 10 KPI · ${formatNumber(score.incentiveSupervisionPoints)} / 16 incentive`],
                 ["Attendance", `${formatNumber(score.attendancePercentage)}%`, `${formatNumber(score.attendancePoints)} / 1 point`],
-                ["Deliveries", "Manager rated", `${formatNumber(score.deliveryKpiPoints)} / 6 KPI · ${formatNumber(score.deliveryIncentivePoints)} / 8 incentive`],
+                ["Deliveries", `${formatNumber(score.deliveryPercentage)}%`, `${formatNumber(score.deliveryKpiPoints)} / 6 KPI · ${formatNumber(score.deliveryIncentivePoints)} / 8 incentive`],
                 ["Ad-hoc tasks", `${formatNumber(score.adhocTaskPoints)} / 8 points`, `${formatNumber(score.adhocTaskCount)} task(s) this month`],
                 ["KPI final points", formatNumber(score.totalScore), "Includes up to 5 manager points"],
                 ["Incentive final points", formatNumber(score.finalPoints), `${formatNumber(score.incentiveAmount)} monthly incentive`],
@@ -330,7 +390,7 @@ export default function SmeProductivity() {
           )}
 
           {isSme ? (
-            <form onSubmit={submitTask} className={`${cardClass} grid gap-3 sm:grid-cols-2 lg:grid-cols-4`}>
+            <form ref={taskFormRef} onSubmit={submitTask} className={`${cardClass} grid gap-3 sm:grid-cols-2 lg:grid-cols-4`}>
               <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
                 Task date
                 <input required type="date" min={taskDateMin} max={taskDateMax} className={inputClass} value={taskDate} onChange={(event) => setTaskDate(event.target.value)} />
@@ -345,6 +405,19 @@ export default function SmeProductivity() {
                   <option value="On-time">On-time</option>
                   <option value="Delay">Delay</option>
                 </select>
+              </label>
+              <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300 sm:col-span-2">
+                Attach document (optional, max 20 MB)
+                <input
+                  type="file"
+                  className={inputClass}
+                  onChange={(event) => setTaskDocument(event.target.files?.[0] || null)}
+                />
+                {taskDocument && (
+                  <span className="font-normal">
+                    {taskDocument.name} · {formatNumber(taskDocument.size / (1024 * 1024))} MB
+                  </span>
+                )}
               </label>
               <button disabled={saving} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50 sm:col-span-2 lg:col-span-4">
                 {saving ? "Saving..." : "Add monthly task"}
@@ -382,6 +455,7 @@ export default function SmeProductivity() {
                   <th className="px-3 py-2">Status</th>
                   <th className="px-3 py-2">Manager review</th>
                   <th className="px-3 py-2">Point</th>
+                  <th className="px-3 py-2">Document</th>
                   {isSme && <th className="px-3 py-2">Update</th>}
                   {canManageTeam && <th className="px-3 py-2">Action</th>}
                 </tr>
@@ -394,14 +468,16 @@ export default function SmeProductivity() {
                     canManageTeam={canManageTeam}
                     isSme={isSme}
                     saving={saving}
+                    downloadingDocument={downloadingDocumentId === task._id}
                     taskDateMin={taskDateMin}
                     taskDateMax={taskDateMax}
                     onUpdate={updateTask}
                     onReview={reviewTask}
+                    onDownloadDocument={downloadTaskDocument}
                   />
                 ))}
                 {!tasks.length && (
-                  <tr><td className="px-3 py-5 text-center text-slate-500" colSpan={canManageTeam ? 7 : 6}>No tasks recorded for this month.</td></tr>
+                  <tr><td className="px-3 py-5 text-center text-slate-500" colSpan={canManageTeam ? 8 : 7}>No tasks recorded for this month.</td></tr>
                 )}
               </tbody>
             </table>
@@ -412,7 +488,7 @@ export default function SmeProductivity() {
   );
 }
 
-function TaskRow({ task, canManageTeam, isSme, saving, taskDateMin, taskDateMax, onUpdate, onReview }) {
+function TaskRow({ task, canManageTeam, isSme, saving, downloadingDocument, taskDateMin, taskDateMax, onUpdate, onReview, onDownloadDocument }) {
   const [status, setStatus] = useState(task.status);
   const [taskDate, setTaskDate] = useState(task.taskDate.slice(0, 10));
   const [taskName, setTaskName] = useState(task.taskName);
@@ -441,6 +517,25 @@ function TaskRow({ task, canManageTeam, isSme, saving, taskDateMin, taskDateMax,
       </td>
       <td className="px-3 py-2">{reviewed ? "Approved" : "Pending review"}</td>
       <td className="px-3 py-2">{formatNumber(task.points || 0)} / 1</td>
+      <td className="px-3 py-2">
+        {task.document ? (
+          <div className="grid gap-1">
+            <span className="block max-w-48 truncate" title={task.document.fileName}>
+              {task.document.fileName}
+            </span>
+            <button
+              type="button"
+              disabled={downloadingDocument}
+              onClick={() => void onDownloadDocument(task)}
+              className="w-fit font-semibold text-indigo-600 disabled:opacity-50"
+            >
+              {downloadingDocument ? "Loading..." : "View / download"}
+            </button>
+          </div>
+        ) : (
+          <span className="text-slate-400">—</span>
+        )}
+      </td>
       {isSme && <td className="px-3 py-2">{!reviewed && <button type="button" disabled={saving} onClick={() => void onUpdate(task, { taskDate, taskName, status })} className="font-semibold text-indigo-600 disabled:opacity-50">Save</button>}</td>}
       {canManageTeam && (
         <td className="px-3 py-2">
