@@ -21,6 +21,7 @@ import {
 import { getMonthLifecycle } from "../utils/productivityReview.js";
 import { getIstCalendarMonthRange } from "../utils/recordUpdates.js";
 import { isResearchKpiDesignation } from "../utils/researchKpi.js";
+import { isEmailMarketingDesignation } from "../utils/emailMarketing.js";
 
 export { getIstParts, getShiftDate } from "../utils/shiftDate.js";
 const SOURCE_MODELS = [
@@ -99,6 +100,8 @@ const collectUploadsFromDatabase = async (users, range) => {
   const userIds = users.map((user) => user._id);
   const names = [...new Set(users.flatMap((user) => [user.name, user.username, user.email]).filter(Boolean))];
   const codes = [...new Set(users.map((user) => user.employeeCode).filter(Boolean))];
+  const seenLeadIdentities = new Set();
+  const seenAbmIdentities = new Set();
 
   for (const { key, Model, identityFields } of SOURCE_MODELS) {
     const legacyConditions = [];
@@ -119,7 +122,8 @@ const collectUploadsFromDatabase = async (users, range) => {
       "companyName",
       "domain",
     ];
-    const seenIdentities = new Set();
+    const seenIdentities =
+      key === "abm" ? seenAbmIdentities : seenLeadIdentities;
     const cursor = Model.find(query)
       .select(fields.join(" "))
       .sort({ createdAt: 1, _id: 1 })
@@ -134,7 +138,17 @@ const collectUploadsFromDatabase = async (users, range) => {
       if (!shiftDate) continue;
 
       const identityValues = identityFields
-        .map((field) => normalize(record[field] || (field === "companyNameKey" ? record.companyName : field === "domainKey" ? record.domain : "")))
+        .map((field) => {
+          const value =
+            record[field] ||
+            (field === "companyNameKey"
+              ? record.companyName
+              : field === "domainKey"
+                ? record.domain
+                : "");
+          const normalized = normalize(value);
+          return normalized ? `${field}:${normalized}` : "";
+        })
         .filter(Boolean);
       if (identityValues.some((value) => seenIdentities.has(value))) continue;
       identityValues.forEach((value) => seenIdentities.add(value));
@@ -337,6 +351,7 @@ const buildEmployeeReport = (
     month,
     year,
     monthlyTarget: target?.monthlyTarget ?? null,
+    emailPromotionTarget: target?.emailPromotionTarget ?? null,
     workingDaysExceptPaidLeaves: target?.workingDaysExceptPaidLeaves ?? null,
     companyHolidays: target?.companyHolidays ?? null,
     netDays: target?.netDays ?? null,
@@ -681,6 +696,9 @@ export const saveMonthlyTarget = async ({ input, actorId, existingTarget, target
     month: input.month,
     year: input.year,
     monthlyTarget: input.monthlyTarget,
+    ...(input.emailPromotionTarget == null
+      ? {}
+      : { emailPromotionTarget: input.emailPromotionTarget }),
     workingDaysExceptPaidLeaves: input.workingDaysExceptPaidLeaves,
     companyHolidays: input.companyHolidays,
     netDays,
@@ -698,6 +716,7 @@ export const saveMonthlyTarget = async ({ input, actorId, existingTarget, target
 
   existingTarget.changeHistory.push({
     monthlyTarget: existingTarget.monthlyTarget,
+    emailPromotionTarget: existingTarget.emailPromotionTarget,
     workingDaysExceptPaidLeaves: existingTarget.workingDaysExceptPaidLeaves,
     companyHolidays: existingTarget.companyHolidays,
     netDays: existingTarget.netDays,
@@ -728,6 +747,15 @@ export const saveMonthlyTargetForAllUsers = async ({ input, actorId }) => {
   const result = { appliedCount: 0, createdCount: 0, updatedCount: 0, failures: [] };
   for (const user of users) {
     try {
+      if (
+        isEmailMarketingDesignation(user.designation) &&
+        input.emailPromotionTarget == null &&
+        targetsByEmployee.get(idOf(user._id))?.emailPromotionTarget == null
+      ) {
+        throw new Error(
+          "Email Promotion target must be set separately for this employee.",
+        );
+      }
       const existingTarget = targetsByEmployee.get(idOf(user._id));
       await saveMonthlyTarget({
         input: { ...input, employeeId: user._id },

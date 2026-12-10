@@ -1,7 +1,11 @@
 import ExcelJS from "exceljs";
-import { access, unlink } from "node:fs/promises";
+import { createHash, randomUUID } from "node:crypto";
+import { access, mkdir, unlink, writeFile } from "node:fs/promises";
 import mongoose from "mongoose";
 import path from "node:path";
+import EmailMarketingEvidence from "../models/EmailMarketingEvidence.js";
+import EmailPromotionImport from "../models/EmailPromotionImport.js";
+import EmailPromotionRecord from "../models/EmailPromotionRecord.js";
 import ProductivityMonthlyApproval from "../models/ProductivityMonthlyApproval.js";
 import ProductivityMonthlyAdjustment from "../models/ProductivityMonthlyAdjustment.js";
 import ProductivityMonthlyScore from "../models/ProductivityMonthlyScore.js";
@@ -30,11 +34,77 @@ import {
 } from "../utils/smeKpi.js";
 import { getCompletedMonths } from "../utils/productivityIncentive.js";
 import { SME_TASK_UPLOAD_DIRECTORY } from "../middleware/smeTaskUpload.js";
+import { isEmailMarketingDesignation } from "../utils/emailMarketing.js";
+import {
+  createEvidenceStorageKey,
+  EMAIL_MARKETING_EVIDENCE_DIRECTORY,
+} from "../middleware/emailMarketingUpload.js";
+import { parseEmailPromotionWorkbook } from "../utils/emailPromotionImport.js";
 
 const isAdmin = (user) =>
   String(user?.role?.name || "").toLowerCase() === "admin";
 const hasTeamAccess = (user) =>
   hasPermission(user, "productivity", "team");
+
+const saveEmailPromotionRecords = async ({
+  importId,
+  employeeId,
+  month,
+  year,
+  shiftDate,
+  records,
+}) => {
+  for (let offset = 0; offset < records.length; offset += 1000) {
+    await EmailPromotionRecord.insertMany(
+      records.slice(offset, offset + 1000).map((promotionRecord) => ({
+        importId,
+        employeeId,
+        month,
+        year,
+        shiftDate,
+        rowNumber: promotionRecord.rowNumber,
+        emailAddress: promotionRecord.emailAddress,
+        values: promotionRecord.values,
+      })),
+    );
+  }
+};
+
+const ensureNoPreviouslyImportedPromotionEmails = async ({
+  employeeId,
+  records,
+}) => {
+  const rowsByEmail = new Map();
+  for (const record of records) {
+    const rowNumbers = rowsByEmail.get(record.emailAddress) || [];
+    rowNumbers.push(record.rowNumber);
+    rowsByEmail.set(record.emailAddress, rowNumbers);
+  }
+  const emails = [...rowsByEmail.keys()];
+  const duplicateEmails = new Set();
+  for (let offset = 0; offset < emails.length; offset += 1000) {
+    const matches = await EmailPromotionRecord.distinct("emailAddress", {
+      employeeId,
+      emailAddress: { $in: emails.slice(offset, offset + 1000) },
+    });
+    matches.forEach((email) => duplicateEmails.add(email));
+  }
+  if (duplicateEmails.size) {
+    const examples = [...duplicateEmails]
+      .slice(0, 5)
+      .map(
+        (email) =>
+          `${email} (workbook row${rowsByEmail.get(email).length > 1 ? "s" : ""} ${rowsByEmail.get(email).join(", ")})`,
+      )
+      .join("; ");
+    const remaining = duplicateEmails.size - 5;
+    const error = new Error(
+      `Email Address values already imported for this employee: ${examples}${remaining > 0 ? `; and ${remaining} more` : ""}.`,
+    );
+    error.status = 409;
+    throw error;
+  }
+};
 
 const withErrorHandling = (handler) => async (req, res, next) => {
   try {
@@ -60,6 +130,64 @@ const readMonthYear = (req) => {
     throw error;
   }
   return { month, year };
+};
+
+const parseMonthYear = (monthValue, yearValue) => {
+  const month = Number(monthValue);
+  const year = Number(yearValue);
+  if (!Number.isInteger(month) || month < 1 || month > 12) {
+    const error = new Error("Month must be a number from 1 to 12.");
+    error.status = 400;
+    throw error;
+  }
+  if (!Number.isInteger(year) || year < 2000 || year > 2100) {
+    const error = new Error("Year must be between 2000 and 2100.");
+    error.status = 400;
+    throw error;
+  }
+  return { month, year };
+};
+
+const getEmailMarketingUsers = async (req, employeeId) => {
+  if (!hasTeamAccess(req.user)) {
+    if (!isEmailMarketingDesignation(req.user.designation)) {
+      const error = new Error("Email Marketing access is required.");
+      error.status = 403;
+      throw error;
+    }
+    if (employeeId && String(employeeId) !== String(req.user._id)) {
+      const error = new Error("You can only view your own Email Marketing data.");
+      error.status = 403;
+      throw error;
+    }
+    return [req.user];
+  }
+
+  const users = await visibleUsers(req, employeeId);
+  return users.filter((user) =>
+    isEmailMarketingDesignation(user.designation),
+  );
+};
+
+const getEmailMarketingUploadTarget = async (req, employeeId) => {
+  if (
+    isEmailMarketingDesignation(req.user.designation) &&
+    (!employeeId || String(employeeId) === String(req.user._id))
+  ) {
+    return req.user;
+  }
+  if (!hasTeamAccess(req.user) || !employeeId) {
+    const error = new Error("Select an Email Marketing employee to upload for.");
+    error.status = 403;
+    throw error;
+  }
+  const [employee] = await visibleUsers(req, employeeId);
+  if (!isEmailMarketingDesignation(employee.designation)) {
+    const error = new Error("Promotion workbooks are only available for Email Marketing employees.");
+    error.status = 400;
+    throw error;
+  }
+  return employee;
 };
 
 const visibleUsers = async (req, employeeId) => {
@@ -239,6 +367,9 @@ const validateTargetInput = (body, { requireEmployee = true } = {}) => {
     month: integer("month", 1, 12),
     year: integer("year", 2000, 2100),
     monthlyTarget: integer("monthlyTarget", 0),
+    ...(body.emailPromotionTarget == null || body.emailPromotionTarget === ""
+      ? {}
+      : { emailPromotionTarget: integer("emailPromotionTarget", 0) }),
     workingDaysExceptPaidLeaves: integer("workingDaysExceptPaidLeaves", 0),
     companyHolidays: integer("companyHolidays", 0),
   };
@@ -284,8 +415,555 @@ export const employees = withErrorHandling(async (req, res) => {
   res.json(await visibleUsers(req));
 });
 
+export const downloadEmailPromotionTemplate = withErrorHandling(
+  async (_req, res) => {
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = "Email Marketing Productivity";
+    const sheet = workbook.addWorksheet("Email Promotion");
+    sheet.addRow([
+      "Date",
+      "First Name",
+      "Last Name",
+      "Company Name",
+      "Job Title",
+      "Job Level",
+      "Email Address",
+      "Phone Number",
+      "Address 1",
+      "City",
+      "State",
+      "Zipcode",
+      "Country",
+      "Industry",
+      "Employee Size",
+      "Company Revenue",
+      "Lead Source",
+    ]);
+    sheet.views = [{ state: "frozen", ySplit: 1 }];
+    sheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
+    sheet.getRow(1).fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: "FF0EA5E9" },
+    };
+    sheet.columns.forEach((column) => {
+      column.width = Math.max(String(column.header || "").length + 2, 14);
+    });
+    const instructions = workbook.addWorksheet("Instructions");
+    instructions.addRows([
+      ["Email Promotion workbook instructions"],
+      ["Enter one promotion lead per row in the Email Promotion worksheet."],
+      [
+        "Include Date and Email Address headers; every non-empty row must have a valid Date and Email Address.",
+      ],
+      [
+        "Each Date must match the current CDQA shift date in Asia/Kolkata; mismatched dates are rejected.",
+      ],
+      [
+        "Email Address must be unique within the workbook and all previous Email Promotion imports for this employee.",
+      ],
+      ["The selected month and year must also match that shift date."],
+      ["Blank rows are ignored. Each non-empty row counts as one promotion."],
+    ]);
+    instructions.getColumn(1).width = 100;
+    instructions.getRow(1).font = { bold: true };
+    await finishReportDownload(
+      workbook,
+      res,
+      "Email_Marketing_Promotion_Sample.xlsx",
+    );
+  },
+);
+
+export const getEmailPromotionImports = withErrorHandling(async (req, res) => {
+  const { month, year } = parseMonthYear(req.query.month, req.query.year);
+  const users = await getEmailMarketingUsers(req, req.query.employeeId);
+  const imports = await EmailPromotionImport.find({
+    employeeId: { $in: users.map((user) => user._id) },
+    month,
+    year,
+  })
+    .sort({ createdAt: -1 })
+    .lean();
+  res.json({
+    month,
+    year,
+    monthlyCount: imports.reduce(
+      (total, record) => total + Number(record.rowCount || 0),
+      0,
+    ),
+    imports,
+  });
+});
+
+const parseEmailPromotionFilters = (value) => {
+  if (!value) return {};
+  try {
+    const filters = typeof value === "string" ? JSON.parse(value) : value;
+    if (!filters || typeof filters !== "object" || Array.isArray(filters)) {
+      throw new Error("Filters must be an object.");
+    }
+    return filters;
+  } catch {
+    const error = new Error("Email Promotion filters are invalid.");
+    error.status = 400;
+    throw error;
+  }
+};
+
+const getPromotionColumnIndex = (key, columns) => {
+  const match = /^column-(\d+)$/.exec(String(key));
+  const index = match ? Number(match[1]) : -1;
+  if (!Number.isInteger(index) || index < 0 || index >= columns.length) {
+    const error = new Error("Email Promotion grid column is invalid.");
+    error.status = 400;
+    throw error;
+  }
+  return index;
+};
+
+const buildEmailPromotionRecordFilter = ({
+  importId,
+  search,
+  filters,
+  columns,
+}) => {
+  const clauses = [];
+  if (search) {
+    const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    clauses.push({
+      values: { $regex: escapedSearch, $options: "i" },
+    });
+  }
+
+  for (const [key, model] of Object.entries(filters)) {
+    if (!model || typeof model !== "object") continue;
+    const index = getPromotionColumnIndex(key, columns);
+    const field = `values.${index}`;
+    const op = String(model.op || "contains");
+    const text = String(model.text || "").trim();
+    const conditions = [];
+
+    if (model.values != null) {
+      if (!Array.isArray(model.values)) {
+        const error = new Error("Email Promotion filter values are invalid.");
+        error.status = 400;
+        throw error;
+      }
+      conditions.push({
+        [field]: { $in: model.values.map((value) => String(value ?? "")) },
+      });
+    }
+
+    if (op === "dateRange") {
+      if (model.from) conditions.push({ [field]: { $gte: String(model.from) } });
+      if (model.to) conditions.push({ [field]: { $lte: String(model.to) } });
+    } else if (op === "blank") {
+      conditions.push({ [field]: { $in: ["", null] } });
+    } else if (op === "notBlank") {
+      conditions.push(
+        { [field]: { $exists: true } },
+        { [field]: { $nin: ["", null] } },
+      );
+    } else if (text) {
+      const escapedText = text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const patterns = {
+        contains: escapedText,
+        notContains: escapedText,
+        equals: `^${escapedText}$`,
+        notEqual: `^${escapedText}$`,
+        startsWith: `^${escapedText}`,
+        endsWith: `${escapedText}$`,
+      };
+      if (!Object.prototype.hasOwnProperty.call(patterns, op)) {
+        const error = new Error("Email Promotion filter operator is invalid.");
+        error.status = 400;
+        throw error;
+      }
+      const regex = new RegExp(patterns[op], "i");
+      conditions.push(
+        op === "notContains" || op === "notEqual"
+          ? { [field]: { $not: regex } }
+          : { [field]: regex },
+      );
+    }
+
+    if (conditions.length) clauses.push(...conditions);
+  }
+
+  return {
+    importId,
+    ...(clauses.length ? { $and: clauses } : {}),
+  };
+};
+
+export const getEmailPromotionRecords = withErrorHandling(async (req, res) => {
+  const { month, year } = parseMonthYear(req.query.month, req.query.year);
+  const importId = String(req.query.importId || "");
+  if (!mongoose.isValidObjectId(importId)) {
+    const error = new Error("Select a valid Email Promotion workbook.");
+    error.status = 400;
+    throw error;
+  }
+  const page = Number(req.query.page ?? 1);
+  const limit = Number(req.query.limit ?? 50);
+  if (!Number.isInteger(page) || page < 1) {
+    const error = new Error("Page must be a positive integer.");
+    error.status = 400;
+    throw error;
+  }
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+    const error = new Error("Page size must be from 1 to 100.");
+    error.status = 400;
+    throw error;
+  }
+  const users = await getEmailMarketingUsers(req, req.query.employeeId);
+  const importRecord = await EmailPromotionImport.findOne({
+    _id: importId,
+    employeeId: { $in: users.map((user) => user._id) },
+    month,
+    year,
+  }).lean();
+  if (!importRecord) {
+    const error = new Error("Email Promotion workbook was not found.");
+    error.status = 404;
+    throw error;
+  }
+  const search = String(req.query.search || "").trim().slice(0, 100);
+  const filters = parseEmailPromotionFilters(req.query.filters);
+  const filter = buildEmailPromotionRecordFilter({
+    importId: importRecord._id,
+    search,
+    filters,
+    columns: importRecord.columns || [],
+  });
+  const distinctKey = String(req.query.distinctKey || "");
+  if (distinctKey) {
+    const index = getPromotionColumnIndex(
+      distinctKey,
+      importRecord.columns || [],
+    );
+    const valueSearch = String(req.query.valueSearch || "")
+      .trim()
+      .slice(0, 100)
+      .toLowerCase();
+    const values = await EmailPromotionRecord.distinct(
+      `values.${index}`,
+      filter,
+    );
+    const matches = values
+      .filter((value) => !valueSearch || String(value ?? "").toLowerCase().includes(valueSearch))
+      .sort((left, right) => String(left ?? "").localeCompare(String(right ?? "")));
+    return res.json({
+      values: matches.slice(0, 100),
+      hasMore: matches.length > 100,
+    });
+  }
+  const sortBy = String(req.query.sortBy || "");
+  const sortOrder = String(req.query.sortOrder || "").toLowerCase() === "desc" ? -1 : 1;
+  const sortMatch = /^column-(\d+)$/.exec(sortBy);
+  const sortField = sortMatch
+    ? `values.${getPromotionColumnIndex(sortBy, importRecord.columns || [])}`
+    : sortBy === "__index"
+      ? "rowNumber"
+      : "rowNumber";
+  const [records, total] = await Promise.all([
+    EmailPromotionRecord.find(filter)
+      .sort({ [sortField]: sortOrder, _id: 1 })
+      .skip((page - 1) * limit)
+      .limit(limit)
+      .lean(),
+    EmailPromotionRecord.countDocuments(filter),
+  ]);
+  res.json({
+    import: {
+      _id: importRecord._id,
+      fileName: importRecord.fileName,
+      columns: importRecord.columns || [],
+      shiftDate: importRecord.shiftDate || null,
+    },
+    records,
+    page,
+    limit,
+    total,
+    totalPages: Math.ceil(total / limit),
+    hasNextPage: page * limit < total,
+    hasPrevPage: page > 1,
+  });
+});
+
+export const uploadEmailPromotionWorkbook = withErrorHandling(
+  async (req, res) => {
+    if (!req.file?.buffer) {
+      const error = new Error("Choose a promotion workbook to upload.");
+      error.status = 400;
+      throw error;
+    }
+    const { month, year } = parseMonthYear(req.body?.month, req.body?.year);
+    const uploadedAt = new Date();
+    const currentShiftDate = productivity.getShiftDate(uploadedAt);
+    const employee = await getEmailMarketingUploadTarget(
+      req,
+      req.body?.employeeId,
+    );
+    const fileHash = createHash("sha256").update(req.file.buffer).digest("hex");
+    const duplicate = await EmailPromotionImport.findOne({
+      employeeId: employee._id,
+      month,
+      year,
+      fileHash,
+    }).lean();
+    const existingRows = duplicate
+      ? await EmailPromotionRecord.countDocuments({ importId: duplicate._id })
+      : 0;
+    if (duplicate && existingRows) {
+      const error = new Error(
+        "This promotion workbook has already been imported for the selected month.",
+      );
+      error.status = 409;
+      throw error;
+    }
+    const shiftDate = duplicate
+      ? duplicate.shiftDate ||
+        productivity.getShiftDate(duplicate.createdAt || uploadedAt)
+      : currentShiftDate;
+    const [shiftYear, shiftMonth] = shiftDate.split("-").map(Number);
+    if (month !== shiftMonth || year !== shiftYear) {
+      const expectedLabel = duplicate
+        ? "the workbook's original CDQA shift date"
+        : "the current CDQA shift date";
+      const error = new Error(
+        `The selected month and year must match ${expectedLabel} ${shiftDate} (Asia/Kolkata).`,
+      );
+      error.status = 400;
+      throw error;
+    }
+    const { columns, records, rowCount } = parseEmailPromotionWorkbook(
+      req.file.buffer,
+      shiftDate,
+    );
+    if (duplicate) {
+      try {
+        await saveEmailPromotionRecords({
+          importId: duplicate._id,
+          employeeId: employee._id,
+          month,
+          year,
+          shiftDate,
+          records,
+        });
+        const updatedRecord = await EmailPromotionImport.findByIdAndUpdate(
+          duplicate._id,
+          { $set: { columns, rowCount, shiftDate } },
+          { new: true, runValidators: true },
+        );
+        if (!updatedRecord) {
+          const error = new Error("Email Promotion workbook was not found.");
+          error.status = 404;
+          throw error;
+        }
+        return res.status(200).json(updatedRecord);
+      } catch (error) {
+        try {
+          await EmailPromotionRecord.deleteMany({ importId: duplicate._id });
+        } catch (cleanupError) {
+          console.error(
+            "Could not roll back Email Promotion row-data backfill:",
+            cleanupError,
+          );
+        }
+        throw error;
+      }
+    }
+
+    await ensureNoPreviouslyImportedPromotionEmails({
+      employeeId: employee._id,
+      records,
+    });
+    const uploadedByName =
+      req.user.name || req.user.username || req.user.email || "Unknown";
+    const importId = new mongoose.Types.ObjectId();
+    let record;
+    try {
+      await saveEmailPromotionRecords({
+        importId,
+        employeeId: employee._id,
+        month,
+        year,
+        shiftDate,
+        records,
+      });
+      record = await EmailPromotionImport.create({
+        _id: importId,
+        employeeId: employee._id,
+        employeeName: employee.name || employee.username || employee.email,
+        employeeCode: employee.employeeCode || "",
+        month,
+        year,
+        shiftDate,
+        columns,
+        fileName: path.basename(req.file.originalname).slice(0, 255),
+        fileHash,
+        rowCount,
+        uploadedBy: req.user._id,
+        uploadedByName,
+      });
+    } catch (error) {
+      try {
+        await EmailPromotionRecord.deleteMany({ importId });
+        await EmailPromotionImport.deleteOne({ _id: importId });
+      } catch (cleanupError) {
+        console.error(
+          "Could not roll back an incomplete Email Promotion import:",
+          cleanupError,
+        );
+      }
+      throw error;
+    }
+    res.status(201).json(record);
+  },
+);
+
+export const getEmailMarketingEvidence = withErrorHandling(
+  async (req, res) => {
+    const { month, year } = parseMonthYear(req.query.month, req.query.year);
+    const users = await getEmailMarketingUsers(req, req.query.employeeId);
+    const evidence = await EmailMarketingEvidence.find({
+      employeeId: { $in: users.map((user) => user._id) },
+      month,
+      year,
+    })
+      .sort({ taskDate: -1, createdAt: -1 })
+      .lean();
+    res.json(evidence);
+  },
+);
+
+export const uploadEmailMarketingEvidence = withErrorHandling(
+  async (req, res) => {
+    if (!isEmailMarketingDesignation(req.user.designation)) {
+      const error = new Error("Only Email Marketing employees can upload activity evidence.");
+      error.status = 403;
+      throw error;
+    }
+    if (!req.file?.buffer) {
+      const error = new Error("Choose an activity evidence file to upload.");
+      error.status = 400;
+      throw error;
+    }
+    const category = String(req.body?.category || "");
+    const allowedCategories = new Set([
+      "HTML Testing on V-Mail",
+      "File Corrections & Updates",
+      "Content Creation & Optimization",
+      "Client Content & Updates",
+    ]);
+    if (!allowedCategories.has(category)) {
+      const error = new Error("Select a valid Email Marketing activity category.");
+      error.status = 400;
+      throw error;
+    }
+    const taskDateText = String(req.body?.taskDate || "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(taskDateText)) {
+      const error = new Error("Activity date must use YYYY-MM-DD format.");
+      error.status = 400;
+      throw error;
+    }
+    const taskDate = new Date(`${taskDateText}T00:00:00.000Z`);
+    if (
+      Number.isNaN(taskDate.getTime()) ||
+      taskDate.toISOString().slice(0, 10) !== taskDateText
+    ) {
+      const error = new Error("Activity date must be a valid calendar date.");
+      error.status = 400;
+      throw error;
+    }
+
+    const storageKey = createEvidenceStorageKey();
+    const fileName = path
+      .basename(req.file.originalname)
+      .replace(/[\u0000-\u001f]/g, "")
+      .slice(0, 255);
+    const filePath = path.join(EMAIL_MARKETING_EVIDENCE_DIRECTORY, storageKey);
+    await mkdir(EMAIL_MARKETING_EVIDENCE_DIRECTORY, { recursive: true });
+    await writeFile(filePath, req.file.buffer, { flag: "wx" });
+    try {
+      const evidence = await EmailMarketingEvidence.create({
+        employeeId: req.user._id,
+        employeeName: req.user.name || req.user.username || req.user.email,
+        employeeCode: req.user.employeeCode || "",
+        taskDate,
+        month: taskDate.getUTCMonth() + 1,
+        year: taskDate.getUTCFullYear(),
+        category,
+        file: {
+          storageKey,
+          fileName: fileName || "evidence",
+          mimeType: req.file.mimetype,
+          size: req.file.size,
+        },
+        uploadedBy: req.user._id,
+      });
+      return res.status(201).json(evidence);
+    } catch (error) {
+      await unlink(filePath).catch((cleanupError) => {
+        console.error(
+          "Could not remove unreferenced Email Marketing evidence:",
+          cleanupError,
+        );
+      });
+      throw error;
+    }
+  },
+);
+
+export const getEmailMarketingEvidenceFile = withErrorHandling(
+  async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+      const error = new Error("Evidence ID is invalid.");
+      error.status = 400;
+      throw error;
+    }
+    const evidence = await EmailMarketingEvidence.findById(req.params.id).lean();
+    if (!evidence) {
+      const error = new Error("Evidence file was not found.");
+      error.status = 404;
+      throw error;
+    }
+    const users = await getEmailMarketingUsers(
+      req,
+      String(evidence.employeeId),
+    );
+    if (!users.some((user) => String(user._id) === String(evidence.employeeId))) {
+      const error = new Error("You do not have access to this evidence file.");
+      error.status = 403;
+      throw error;
+    }
+    const filePath = path.join(
+      EMAIL_MARKETING_EVIDENCE_DIRECTORY,
+      evidence.file.storageKey,
+    );
+    await access(filePath);
+    res.setHeader("Content-Type", evidence.file.mimeType);
+    res.setHeader(
+      "Content-Disposition",
+      `inline; filename="${evidence.file.fileName.replace(/["\\]/g, "_")}"`,
+    );
+    res.sendFile(filePath);
+  },
+);
+
 export const createTarget = withErrorHandling(async (req, res) => {
   const input = validateTargetInput(req.body || {});
+  const [employee] = await visibleUsers(req, input.employeeId);
+  if (
+    isEmailMarketingDesignation(employee.designation) &&
+    input.emailPromotionTarget == null
+  ) {
+    const error = new Error("Email Promotion target is required for Email Marketing employees.");
+    error.status = 400;
+    throw error;
+  }
   const existing = await productivity.findMonthlyTarget(
     input.employeeId,
     input.month,
@@ -329,6 +1007,15 @@ export const updateTarget = withErrorHandling(async (req, res) => {
     return res.status(400).json({ message: "Target ID is invalid." });
   }
   const input = validateTargetInput(req.body || {});
+  const [employee] = await visibleUsers(req, input.employeeId);
+  if (
+    isEmailMarketingDesignation(employee.designation) &&
+    input.emailPromotionTarget == null
+  ) {
+    const error = new Error("Email Promotion target is required for Email Marketing employees.");
+    error.status = 400;
+    throw error;
+  }
   const current = await productivity.getTargetById(req.params.id);
   if (!current) return res.status(404).json({ message: "Monthly target not found." });
   if (
@@ -487,6 +1174,7 @@ export const updateMonthlyManagerPoints = withErrorHandling(async (req, res) => 
   }
   if (
     (isResearchKpiDesignation(record.designation) ||
+      isEmailMarketingDesignation(record.designation) ||
       isSmeDesignation(record.designation)) &&
     (managerPoints > 5 ||
       (isResearchKpiDesignation(record.designation) && learningPoints > 4))
@@ -1257,14 +1945,19 @@ export const approveMonthlyReview = withErrorHandling(async (req, res) => {
 
   const [employee] = await visibleUsers(req, employeeId);
   const isResearchKpi = isResearchKpiDesignation(employee.designation);
+  const isEmailMarketing = isEmailMarketingDesignation(employee.designation);
+  const isSme = isSmeDesignation(employee.designation);
   if (
-    (isResearchKpi && (managerPoints > 5 || learningPoints > 4)) ||
+    ((isResearchKpi || isEmailMarketing || isSme) && managerPoints > 5) ||
+    (isResearchKpi && learningPoints > 4) ||
     (!isResearchKpi && learningPoints !== 0)
   ) {
     const error = new Error(
       isResearchKpi
         ? "Research KPI points cannot exceed 5 manager points or 4 learning points."
-        : "Learning points are only available for Research and Lead Generation roles.",
+        : isEmailMarketing || isSme
+          ? "Manager points cannot exceed 5; learning points are only available for Research and Lead Generation roles."
+          : "Learning points are only available for Research and Lead Generation roles.",
     );
     error.status = 400;
     throw error;
@@ -1326,6 +2019,9 @@ export const exportKpiReport = withErrorHandling(async (req, res) => {
   const smeReports = report.employeeReports.filter((employee) =>
     isSmeDesignation(employee.designation),
   );
+  const emailMarketingReports = report.employeeReports.filter((employee) =>
+    isEmailMarketingDesignation(employee.designation),
+  );
   const workbook = new ExcelJS.Workbook();
   workbook.creator = "KPI Reports";
   workbook.created = new Date();
@@ -1357,7 +2053,9 @@ export const exportKpiReport = withErrorHandling(async (req, res) => {
   }
   const groups = byDesignation.size
     ? [...byDesignation]
-    : [["KPI Report", []]];
+    : emailMarketingReports.length
+      ? []
+      : [["KPI Report", []]];
   const usedNames = new Set();
   for (const [designation, employees] of groups) {
     const sheet = createDesignationWorksheet(workbook, designation, usedNames);
@@ -1452,6 +2150,65 @@ export const exportKpiReport = withErrorHandling(async (req, res) => {
       sheet.getColumn(column).numFmt = "0.00";
     }
   }
+  if (emailMarketingReports.length) {
+    const sheet = workbook.addWorksheet("Email Marketing KPI");
+    sheet.addRow([
+      "Emp ID",
+      "Name",
+      "DOJ",
+      "Tenure",
+      "Data Promotion %",
+      "CDQA (Ad-Hoc) %",
+      "Quality %",
+      "PL",
+      "UPL",
+      "Attendance",
+      "Late",
+      "Data Promotion / 40",
+      "CDQA (Ad-Hoc) / 30",
+      "Quality / 24",
+      "Attendance & Latemark / 1",
+      "Manager Points",
+      "Total Points",
+      "Final Points",
+    ]);
+    for (const employee of emailMarketingReports) {
+      const score = scoreByEmployeeId.get(employee.employeeId);
+      const totalPoints =
+        Number(score.dataPromotionPoints || 0) +
+        Number(score.productivityPoints || 0) +
+        Number(score.qualityPoints || 0) +
+        Number(score.attendancePoints || 0);
+      sheet.addRow([
+        score.employeeCode,
+        score.employeeName,
+        score.dateOfJoining ? new Date(score.dateOfJoining) : "Not set",
+        getTenureLabel(score),
+        score.emailPromotionPercentage,
+        score.productivityPercentage,
+        score.qualityPercentage,
+        score.paidLeaveDays ?? "Not tracked",
+        score.unpaidLeaveDays ?? "Not tracked",
+        score.attendancePercentage,
+        score.lateCount ?? "Not tracked",
+        score.dataPromotionPoints,
+        score.productivityPoints,
+        score.qualityPoints,
+        score.attendancePoints,
+        score.managerPoints,
+        totalPoints,
+        score.totalScore,
+      ]);
+    }
+    styleReportSheet(sheet);
+    sheet.getColumn(3).numFmt = "dd-mmm-yyyy";
+    [5, 6, 7, 10].forEach((column) => {
+      sheet.getColumn(column).numFmt = '0.00"%"';
+    });
+    for (let column = 12; column <= 18; column += 1) {
+      sheet.getColumn(column).numFmt = "0.00";
+    }
+  }
   await finishReportDownload(
     workbook,
     res,
@@ -1486,8 +2243,12 @@ export const exportIncentiveReport = withErrorHandling(async (req, res) => {
     "Monthly Incentive",
     "Incentive",
   ];
+  const emailMarketingReports = report.employeeReports.filter((employee) =>
+    isEmailMarketingDesignation(employee.designation),
+  );
   const byDesignation = new Map();
   for (const employee of report.employeeReports) {
+    if (isEmailMarketingDesignation(employee.designation)) continue;
     const designation = employee.designation || "Designation not set";
     const group = byDesignation.get(designation) || [];
     group.push(employee);
@@ -1495,7 +2256,9 @@ export const exportIncentiveReport = withErrorHandling(async (req, res) => {
   }
   const groups = byDesignation.size
     ? [...byDesignation]
-    : [["Incentive Report", []]];
+    : emailMarketingReports.length
+      ? []
+      : [["Incentive Report", []]];
   const usedNames = new Set();
   for (const [designation, employees] of groups) {
     const sheet = createDesignationWorksheet(workbook, designation, usedNames);
@@ -1536,6 +2299,63 @@ export const exportIncentiveReport = withErrorHandling(async (req, res) => {
       sheet.getColumn(column).numFmt = "0.00";
     });
     [18, 19].forEach((column) => {
+      sheet.getColumn(column).numFmt = "#,##0.00";
+    });
+  }
+  if (emailMarketingReports.length) {
+    const sheet = workbook.addWorksheet("Email Marketing Incentive");
+    sheet.addRow([
+      "Emp ID",
+      "Name",
+      "DOJ",
+      "Tenure",
+      "Data Promotion %",
+      "CDQA (Ad-Hoc) %",
+      "Quality %",
+      "PL",
+      "UPL",
+      "Attendance",
+      "Late",
+      "Data Promotion / 40",
+      "CDQA (Ad-Hoc) / 30",
+      "Quality / 29",
+      "Attendance & Latemark / 1",
+      "Final Points",
+      "Monthly Incentive",
+      "Incentive",
+    ]);
+    for (const employee of emailMarketingReports) {
+      const score = scoreByEmployeeId.get(employee.employeeId);
+      sheet.addRow([
+        score.employeeCode,
+        score.employeeName,
+        score.dateOfJoining ? new Date(score.dateOfJoining) : "Not set",
+        getTenureLabel(score),
+        score.emailPromotionPercentage,
+        score.productivityPercentage,
+        score.qualityPercentage,
+        score.paidLeaveDays ?? "Not tracked",
+        score.unpaidLeaveDays ?? "Not tracked",
+        score.attendancePercentage,
+        score.lateCount ?? "Not tracked",
+        score.incentiveDataPromotionPoints,
+        score.incentiveProductivityPoints,
+        score.incentiveQualityPoints,
+        score.incentiveAttendancePoints,
+        score.finalPoints,
+        score.monthlyIncentive,
+        score.incentiveAmount,
+      ]);
+    }
+    styleReportSheet(sheet);
+    sheet.getColumn(3).numFmt = "dd-mmm-yyyy";
+    [5, 6, 7, 10].forEach((column) => {
+      sheet.getColumn(column).numFmt = '0.00"%"';
+    });
+    for (let column = 12; column <= 16; column += 1) {
+      sheet.getColumn(column).numFmt = "0.00";
+    }
+    [17, 18].forEach((column) => {
       sheet.getColumn(column).numFmt = "#,##0.00";
     });
   }

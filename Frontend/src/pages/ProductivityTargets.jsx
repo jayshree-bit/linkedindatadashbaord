@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useSelector } from "react-redux";
 import { can } from "../features/authSlice";
+import { isEmailMarketingDesignation } from "../utils/emailMarketing";
 import { useConfirm, useToast } from "../components/Feedbackprovider";
 import {
   getProductivityEmployees,
@@ -45,6 +46,7 @@ export default function ProductivityTargets() {
   const [targets, setTargets] = useState([]);
   const [form, setForm] = useState({
     monthlyTarget: "",
+    emailPromotionTarget: "",
     workingDaysExceptPaidLeaves: "",
     companyHolidays: "0",
   });
@@ -99,6 +101,12 @@ export default function ProductivityTargets() {
   }, [month, year, employeeId, applyToAll]);
 
   const selectedTarget = targets.find((target) => target.employeeId === employeeId);
+  const selectedEmployee = employees.find(
+    (employee) => String(employee._id) === String(employeeId),
+  );
+  const selectedIsEmailMarketing = isEmailMarketingDesignation(
+    selectedEmployee?.designation,
+  );
   const configuredEmployeeIds = new Set(
     targets.map((target) => String(target.employeeId)),
   );
@@ -117,6 +125,7 @@ export default function ProductivityTargets() {
     if (!selectedTarget) {
       setForm({
         monthlyTarget: "",
+        emailPromotionTarget: "",
         workingDaysExceptPaidLeaves: "",
         companyHolidays: "0",
       });
@@ -124,6 +133,10 @@ export default function ProductivityTargets() {
     }
     setForm({
       monthlyTarget: String(selectedTarget.monthlyTarget),
+      emailPromotionTarget:
+        selectedTarget.emailPromotionTarget == null
+          ? ""
+          : String(selectedTarget.emailPromotionTarget),
       workingDaysExceptPaidLeaves: String(selectedTarget.workingDaysExceptPaidLeaves),
       companyHolidays: String(selectedTarget.companyHolidays),
     });
@@ -135,6 +148,10 @@ export default function ProductivityTargets() {
     setEditingId(target._id);
     setForm({
       monthlyTarget: String(target.monthlyTarget),
+      emailPromotionTarget:
+        target.emailPromotionTarget == null
+          ? ""
+          : String(target.emailPromotionTarget),
       workingDaysExceptPaidLeaves: String(target.workingDaysExceptPaidLeaves),
       companyHolidays: String(target.companyHolidays),
     });
@@ -147,6 +164,7 @@ export default function ProductivityTargets() {
     setEditingId("");
     setForm({
       monthlyTarget: "",
+      emailPromotionTarget: "",
       workingDaysExceptPaidLeaves: "",
       companyHolidays: "0",
     });
@@ -164,6 +182,9 @@ export default function ProductivityTargets() {
           month,
           year,
           monthlyTarget: Number(form.monthlyTarget),
+          ...(selectedIsEmailMarketing && !applyToAll
+            ? { emailPromotionTarget: Number(form.emailPromotionTarget) }
+            : {}),
           workingDaysExceptPaidLeaves: Number(form.workingDaysExceptPaidLeaves),
           companyHolidays: Number(form.companyHolidays),
         };
@@ -222,6 +243,7 @@ export default function ProductivityTargets() {
         setEditingId("");
         setForm({
           monthlyTarget: "",
+          emailPromotionTarget: "",
           workingDaysExceptPaidLeaves: "",
           companyHolidays: "0",
         });
@@ -291,9 +313,25 @@ export default function ProductivityTargets() {
       {canEdit && (
         <form onSubmit={submit} className={`${cardClass} grid gap-4 sm:grid-cols-2 xl:grid-cols-4`}>
           <label className="grid gap-1 text-sm font-semibold text-slate-700 dark:text-slate-200">
-            Monthly target
+            {selectedIsEmailMarketing ? "Monthly CDQA target" : "Monthly target"}
             <input className={inputClass} type="number" min="0" step="1" value={form.monthlyTarget} onChange={(event) => setForm({ ...form, monthlyTarget: event.target.value })} required />
           </label>
+          {selectedIsEmailMarketing && !applyToAll && (
+            <label className="grid gap-1 text-sm font-semibold text-slate-700 dark:text-slate-200">
+              Monthly Email Promotion target
+              <input
+                className={inputClass}
+                type="number"
+                min="0"
+                step="1"
+                value={form.emailPromotionTarget}
+                onChange={(event) =>
+                  setForm({ ...form, emailPromotionTarget: event.target.value })
+                }
+                required
+              />
+            </label>
+          )}
           <label className="grid gap-1 text-sm font-semibold text-slate-700 dark:text-slate-200">
             Working days excluding paid leave
             <input className={inputClass} type="number" min="0" step="1" value={form.workingDaysExceptPaidLeaves} onChange={(event) => setForm({ ...form, workingDaysExceptPaidLeaves: event.target.value })} required />
@@ -365,7 +403,7 @@ export default function ProductivityTargets() {
         {loading ? <p className="p-5 text-sm text-slate-500">Loading targets...</p> : (
           <table className="mt-4 min-w-full text-left text-sm">
             <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-800 dark:text-slate-400">
-              <tr>{["Employee", "Code", "Monthly target", "Working days", "Holidays", "Net days", "Daily target", "Last updated", ...(canEdit ? ["Action"] : [])].map((heading) => <th key={heading} className="px-4 py-3">{heading}</th>)}</tr>
+              <tr>{["Employee", "Code", "Monthly target", "Email Promotion target", "Working days", "Holidays", "Net days", "Daily target", "Last updated", ...(canEdit ? ["Action"] : [])].map((heading) => <th key={heading} className="px-4 py-3">{heading}</th>)}</tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {targets.map((target) => (
@@ -373,6 +411,7 @@ export default function ProductivityTargets() {
                   <td className="px-4 py-3 font-medium">{target.employeeName}</td>
                   <td className="px-4 py-3">{target.employeeCode || "N/A"}</td>
                   <td className="px-4 py-3">{target.monthlyTarget}</td>
+                  <td className="px-4 py-3">{target.emailPromotionTarget ?? "—"}</td>
                   <td className="px-4 py-3">{target.workingDaysExceptPaidLeaves}</td>
                   <td className="px-4 py-3">{target.companyHolidays}</td>
                   <td className="px-4 py-3">{target.netDays}</td>
@@ -402,7 +441,7 @@ export default function ProductivityTargets() {
                   )}
                 </tr>
               ))}
-              {!targets.length && <tr><td className="px-4 py-8 text-center text-slate-500" colSpan={canEdit ? 9 : 8}>No monthly target configured for this selection.</td></tr>}
+              {!targets.length && <tr><td className="px-4 py-8 text-center text-slate-500" colSpan={canEdit ? 10 : 9}>No monthly target configured for this selection.</td></tr>}
             </tbody>
           </table>
         )}

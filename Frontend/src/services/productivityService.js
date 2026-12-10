@@ -11,6 +11,59 @@ export const getProductivityEmployees = () =>
 export const getProductivityTargets = (params) =>
   api.get(`${ROOT}/targets`, { params }).then((response) => response.data);
 
+export const getEmailPromotionImports = (params) =>
+  api
+    .get(`${ROOT}/email-marketing/promotions`, { params })
+    .then((response) => response.data);
+
+export const getEmailPromotionRecords = (params) =>
+  api
+    .get(`${ROOT}/email-marketing/promotions/records`, { params })
+    .then((response) => response.data);
+
+export const uploadEmailPromotionWorkbook = (
+  file,
+  { month, year, employeeId },
+) => {
+  const formData = new FormData();
+  formData.append("month", String(month));
+  formData.append("year", String(year));
+  if (employeeId) formData.append("employeeId", employeeId);
+  formData.append("file", file);
+  return api
+    .post(`${ROOT}/email-marketing/promotions`, formData)
+    .then((response) => response.data);
+};
+
+export const downloadEmailPromotionTemplate = () =>
+  api
+    .get(`${ROOT}/email-marketing/promotions/template`, {
+      responseType: "blob",
+    })
+    .then((response) => response.data);
+
+export const getEmailMarketingEvidence = (params) =>
+  api
+    .get(`${ROOT}/email-marketing/evidence`, { params })
+    .then((response) => response.data);
+
+export const uploadEmailMarketingEvidence = (input) => {
+  const formData = new FormData();
+  formData.append("taskDate", input.taskDate);
+  formData.append("category", input.category);
+  formData.append("file", input.file);
+  return api
+    .post(`${ROOT}/email-marketing/evidence`, formData)
+    .then((response) => response.data);
+};
+
+export const downloadEmailMarketingEvidence = (id) =>
+  api
+    .get(`${ROOT}/email-marketing/evidence/${id}/file`, {
+      responseType: "blob",
+    })
+    .then((response) => response.data);
+
 export const saveProductivityTarget = (target, id) =>
   id
     ? api.put(`${ROOT}/targets/${id}`, target).then((response) => response.data)

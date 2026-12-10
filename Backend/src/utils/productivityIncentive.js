@@ -7,6 +7,7 @@ const INCENTIVE_AMOUNTS_BY_DESIGNATION = new Map([
 ]);
 const INCENTIVE_THRESHOLD = 79.99;
 import { isSmeDesignation } from "./smeKpi.js";
+import { isEmailMarketingDesignation } from "./emailMarketing.js";
 
 const roundCurrency = (value) =>
   Math.round((value + Number.EPSILON) * 100) / 100;
@@ -15,12 +16,38 @@ export const calculateIncentivePoints = ({
   productivityPercentage,
   qualityPercentage,
   attendancePercentage,
+  emailPromotionPercentage,
   supervisionPercentage,
   deliveryIncentivePoints,
 }) => {
   const productivity = Number(productivityPercentage);
   const quality = Number(qualityPercentage);
   const attendance = Number(attendancePercentage);
+  if (isEmailMarketingDesignation(designation)) {
+    const promotion = Number(emailPromotionPercentage);
+    const incentiveProductivityPoints = Number.isFinite(productivity)
+      ? Math.min(Math.max(productivity, 0), 100) * 0.3
+      : 0;
+    const incentiveDataPromotionPoints = Number.isFinite(promotion)
+      ? Math.min(Math.max(promotion, 0), 100) * 0.4
+      : 0;
+    const incentiveQualityPoints = Number.isFinite(quality)
+      ? Math.min(Math.max(quality, 0), 100) * 0.29
+      : 0;
+    const incentiveAttendancePoints =
+      Number.isFinite(attendance) && attendance >= 90 ? 1 : 0;
+    return {
+      incentiveProductivityPoints,
+      incentiveDataPromotionPoints,
+      incentiveQualityPoints,
+      incentiveAttendancePoints,
+      finalPoints:
+        incentiveProductivityPoints +
+        incentiveDataPromotionPoints +
+        incentiveQualityPoints +
+        incentiveAttendancePoints,
+    };
+  }
   if (isSmeDesignation(designation)) {
     const supervision = Number(supervisionPercentage);
     const delivery = Number(deliveryIncentivePoints);

@@ -29,6 +29,7 @@ import ProductivityApprovals from "./pages/ProductivityApprovals";
 import ProductivityAdjustmentRequests from "./pages/ProductivityAdjustmentRequests";
 import SmeProductivity from "./pages/SmeProductivity";
 import SmeTeam from "./pages/SmeTeam";
+import EmailMarketingProductivity from "./pages/EmailMarketingProductivity";
 import QualityConsolePage from "./pages/QualityConsolePage";
 
 const getLandingPath = (user) => {
@@ -214,6 +215,14 @@ export default function App() {
           element={
             <ProtectedRoute resource="productivity">
               <ProductivityTargets />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/productivity/email-marketing"
+          element={
+            <ProtectedRoute resource="productivity">
+              <EmailMarketingProductivity />
             </ProtectedRoute>
           }
         />

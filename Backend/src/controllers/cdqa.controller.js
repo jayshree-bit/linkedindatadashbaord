@@ -80,20 +80,28 @@ const CDQA_CONFIG = {
   label: "CDQA",
   notificationType: "cdqa",
   requireCallVerified: true,
+  requireImportIdentity: true,
 };
 const CD_CONFIG = {
   Model: Cd,
   label: "CD",
   notificationType: "cd",
   requireCallVerified: false,
+  requireImportIdentity: true,
 };
 
-const normalizeEmail = (value) => String(value ?? "").trim().toLowerCase();
-const normalizeLinkedIn = (value) =>
-  String(value ?? "")
+const EMPTY_IDENTITY_VALUES = new Set(["-", "na", "n/a", "null", "none"]);
+const normalizeEmail = (value) => {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  return EMPTY_IDENTITY_VALUES.has(normalized) ? "" : normalized;
+};
+const normalizeLinkedIn = (value) => {
+  const normalized = String(value ?? "")
     .trim()
     .toLowerCase()
     .replace(/\/+$/, "");
+  return EMPTY_IDENTITY_VALUES.has(normalized) ? "" : normalized;
+};
 const normalizeHeader = (value) =>
   String(value ?? "")
     .trim()
@@ -491,6 +499,17 @@ const importExcel = async (config, req, res, next) => {
         return;
       }
       record.call_verified = verified;
+      if (
+        config.requireImportIdentity &&
+        !normalizeEmail(record.emailAddress) &&
+        !normalizeLinkedIn(record.linkedinProfileLink)
+      ) {
+        invalidRows.push({
+          rowNumber,
+          message: "Email Address or LinkedIn Profile Link is required for duplicate checking.",
+        });
+        return;
+      }
       parsedRows.push({ record, updatePatch, rowNumber });
     } catch (error) {
       invalidRows.push({ rowNumber, message: error.message });
@@ -505,9 +524,16 @@ const importExcel = async (config, req, res, next) => {
   }
 
   try {
-    const existing = await findExistingByKeys(
-      config.Model,
-      parsedRows.map(({ record }) => record),
+    const records = parsedRows.map(({ record }) => record);
+    const otherLeadModel = config.Model === Cdqa ? Cd : Cdqa;
+    const [existing, crossModuleExisting] = await Promise.all([
+      findExistingByKeys(config.Model, records),
+      findExistingByKeys(otherLeadModel, records),
+    ]);
+    const crossModuleDuplicateRows = new Set(
+      findDuplicateKeys(parsedRows, crossModuleExisting)
+        .filter((duplicate) => duplicate.reason.includes("already exists"))
+        .map((duplicate) => duplicate.rowNumber),
     );
     const seenKeys = new Set();
     const usedRecords = new Set();
@@ -528,7 +554,9 @@ const importExcel = async (config, req, res, next) => {
       const resolved = resolveUniqueMatch(matches);
       let reason = "";
 
-      if (repeatedInFile) {
+      if (crossModuleDuplicateRows.has(row.rowNumber)) {
+        reason = `Email or LinkedIn profile already exists in ${config.Model === Cdqa ? "CD" : "CDQA"}`;
+      } else if (repeatedInFile) {
         reason = "Email or LinkedIn profile repeats in this file";
       } else if (resolved.ambiguous) {
         reason = "Email and LinkedIn identifiers match different records";
@@ -661,7 +689,10 @@ const downloadImportTemplate = async (config, req, res, next) => {
           : "Include the Call Verified column. Its values may be blank or NA.",
       ],
       [
-        "A matching Email Address or LinkedIn Profile Link updates your own record from the current IST month. Other users' records and records from past months are skipped and reported.",
+        "Each row must include an Email Address or LinkedIn Profile Link. Matching identifiers found in either CDQA or CD, across any month, are skipped and reported as duplicates.",
+      ],
+      [
+        "A matching identifier in your own records for the current IST month may be updated. Other users' records and records from past months are skipped and reported.",
       ],
       ["Only provided, nonblank fields are updated; blank cells leave existing values unchanged."],
     ]);

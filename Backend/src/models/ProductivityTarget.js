@@ -3,6 +3,7 @@ import mongoose from "mongoose";
 const targetHistorySchema = new mongoose.Schema(
   {
     monthlyTarget: { type: Number, required: true },
+    emailPromotionTarget: { type: Number, min: 0 },
     workingDaysExceptPaidLeaves: { type: Number, required: true },
     companyHolidays: { type: Number, required: true },
     netDays: { type: Number, required: true },
@@ -25,6 +26,7 @@ const productivityTargetSchema = new mongoose.Schema(
     month: { type: Number, required: true, min: 1, max: 12 },
     year: { type: Number, required: true, min: 2000, max: 2100 },
     monthlyTarget: { type: Number, required: true, min: 0 },
+    emailPromotionTarget: { type: Number, min: 0 },
     workingDaysExceptPaidLeaves: { type: Number, required: true, min: 0 },
     companyHolidays: { type: Number, required: true, min: 0 },
     netDays: { type: Number, required: true, min: 1 },

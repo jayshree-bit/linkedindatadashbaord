@@ -9,6 +9,7 @@ import {
   getSmeDeliveryPercentage,
   isResearchKpiDesignation,
 } from "../utils/productivity";
+import { isEmailMarketingDesignation } from "../utils/emailMarketing";
 
 const getCurrentIstPeriod = () => {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -116,6 +117,9 @@ export default function ProductivityEmployeeDetails() {
     String(monthlyScore?.designation || employeeReport?.designation || "")
       .trim()
       .toLowerCase() === "subject matter expert (sme)";
+  const isEmailMarketingKpi = isEmailMarketingDesignation(
+    monthlyScore?.designation || employeeReport?.designation,
+  );
   const deliveryPercentage = getSmeDeliveryPercentage(monthlyScore);
   const netWorkingDays =
     getFiniteNumber(monthlyScore?.netDays) ??
@@ -146,6 +150,12 @@ export default function ProductivityEmployeeDetails() {
       ? archivedMonthlyTarget
       : getFiniteNumber(employeeReport?.monthlyTarget) ??
         getFiniteNumber(configuredTarget?.monthlyTarget));
+  const emailPromotionTarget =
+    getFiniteNumber(monthlyScore?.emailPromotionTarget) ??
+    getFiniteNumber(employeeReport?.emailPromotionTarget) ??
+    getFiniteNumber(configuredTarget?.emailPromotionTarget);
+  const emailPromotionCount =
+    getFiniteNumber(monthlyScore?.emailPromotionCount) ?? 0;
   const totals = dailyRows.reduce(
     (result, row) => {
       const conversions = getConversions(row);
@@ -279,6 +289,18 @@ export default function ProductivityEmployeeDetails() {
               ["Daily target", formatNumber(dailyTarget)],
               ["Net working days", formatNumber(netWorkingDays)],
               ["Score status", isArchived ? "Archived" : monthlyScore ? "Live — not archived" : "Unavailable"],
+              ...(isEmailMarketingKpi
+                ? [
+                    ["Email promotions", formatNumber(emailPromotionCount)],
+                    ["Email Promotion target", formatNumber(emailPromotionTarget)],
+                    [
+                      "Data Promotion %",
+                      monthlyScore?.emailPromotionPercentage == null
+                        ? "N/A"
+                        : `${formatNumber(monthlyScore.emailPromotionPercentage)}%`,
+                    ],
+                  ]
+                : []),
             ].map(([label, value]) => (
               <article key={label} className={cardClass}>
                 <p className="text-sm font-medium text-slate-500 dark:text-slate-400">
@@ -347,6 +369,78 @@ export default function ProductivityEmployeeDetails() {
                   </div>
                 </div>
               )}
+            </section>
+          )}
+
+          {isEmailMarketingKpi && (
+            <section className={cardClass}>
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                Email Marketing KPI and incentive · {month}/{year}
+              </h2>
+              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                Data Promotion points use the monthly promotion target. Activity evidence files do not count as promoted leads.
+              </p>
+              <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {[
+                  ["Data Promotion", monthlyScore?.emailPromotionPercentage, monthlyScore?.dataPromotionPoints, 40],
+                  ["CDQA Productivity", monthlyScore?.productivityPercentage, monthlyScore?.productivityPoints, 30],
+                  ["Quality", monthlyScore?.qualityPercentage, monthlyScore?.qualityPoints, 24],
+                  ["Attendance", monthlyScore?.attendancePercentage, monthlyScore?.attendancePoints, 1],
+                ].map(([label, percentage, points, maximum]) => (
+                  <article
+                    key={label}
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      {label}
+                    </p>
+                    <p className="mt-2 text-xl font-bold text-slate-900 dark:text-white">
+                      {percentage == null ? "N/A" : `${formatNumber(percentage)}%`}
+                    </p>
+                    <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      {formatNumber(points)} / {maximum} KPI points
+                    </p>
+                  </article>
+                ))}
+                {[
+                  ["Manager", monthlyScore?.managerPoints, 5],
+                  ["Incentive Data Promotion", monthlyScore?.incentiveDataPromotionPoints, 40],
+                  ["Incentive CDQA", monthlyScore?.incentiveProductivityPoints, 30],
+                  ["Incentive Quality", monthlyScore?.incentiveQualityPoints, 29],
+                  ["Incentive Attendance", monthlyScore?.incentiveAttendancePoints, 1],
+                ].map(([label, points, maximum]) => (
+                  <article
+                    key={label}
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800"
+                  >
+                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                      {label}
+                    </p>
+                    <p className="mt-2 text-xl font-bold text-slate-900 dark:text-white">
+                      {formatNumber(points)} / {maximum} points
+                    </p>
+                  </article>
+                ))}
+                <article className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 dark:border-indigo-500/30 dark:bg-indigo-500/10">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600 dark:text-indigo-300">
+                    Final KPI
+                  </p>
+                  <p className="mt-2 text-xl font-bold text-slate-900 dark:text-white">
+                    {formatNumber(monthlyScore?.totalScore)} / 100
+                  </p>
+                </article>
+                <article className="rounded-xl border border-indigo-200 bg-indigo-50 p-4 dark:border-indigo-500/30 dark:bg-indigo-500/10">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-indigo-600 dark:text-indigo-300">
+                    Final incentive
+                  </p>
+                  <p className="mt-2 text-xl font-bold text-slate-900 dark:text-white">
+                    {formatNumber(monthlyScore?.finalPoints)} / 100
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    Amount: {formatNumber(monthlyScore?.incentiveAmount)}
+                  </p>
+                </article>
+              </div>
             </section>
           )}
 

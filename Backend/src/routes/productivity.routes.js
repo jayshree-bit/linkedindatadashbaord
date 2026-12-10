@@ -1,6 +1,10 @@
 import { Router } from "express";
 import multer from "multer";
 import { authenticate, authorize } from "../middleware/auth.js";
+import {
+  uploadEmailMarketingEvidence,
+  uploadEmailPromotionWorkbook,
+} from "../middleware/emailMarketingUpload.js";
 import { uploadSmeTaskDocument } from "../middleware/smeTaskUpload.js";
 import * as productivity from "../controllers/productivity.controller.js";
 
@@ -13,6 +17,43 @@ router.use(authenticate);
 router.get("/employees", authorize("productivity", "view"), productivity.employees);
 router.get("/overview", authorize("productivity", "view"), productivity.overview);
 router.get("/targets", authorize("productivity", "view"), productivity.targets);
+router.get(
+  "/email-marketing/promotions/template",
+  authorize("productivity", "view"),
+  productivity.downloadEmailPromotionTemplate,
+);
+router.get(
+  "/email-marketing/promotions",
+  authorize("productivity", "view"),
+  productivity.getEmailPromotionImports,
+);
+router.get(
+  "/email-marketing/promotions/records",
+  authorize("productivity", "view"),
+  productivity.getEmailPromotionRecords,
+);
+router.post(
+  "/email-marketing/promotions",
+  authorize("productivity", "view"),
+  uploadEmailPromotionWorkbook,
+  productivity.uploadEmailPromotionWorkbook,
+);
+router.get(
+  "/email-marketing/evidence",
+  authorize("productivity", "view"),
+  productivity.getEmailMarketingEvidence,
+);
+router.get(
+  "/email-marketing/evidence/:id/file",
+  authorize("productivity", "view"),
+  productivity.getEmailMarketingEvidenceFile,
+);
+router.post(
+  "/email-marketing/evidence",
+  authorize("productivity", "view"),
+  uploadEmailMarketingEvidence,
+  productivity.uploadEmailMarketingEvidence,
+);
 router.post("/targets/bulk", authorize("productivity", "edit"), productivity.createTargetsForAll);
 router.post("/targets", authorize("productivity", "edit"), productivity.createTarget);
 router.put("/targets/:id", authorize("productivity", "edit"), productivity.updateTarget);

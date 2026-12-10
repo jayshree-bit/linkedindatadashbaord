@@ -13,6 +13,7 @@ import {
   FileText,
   History,
   LayoutDashboard,
+  Mail,
   Settings,
   Target,
   UserRound,
@@ -168,6 +169,14 @@ const navigation = [
   {
     label: "Data entry",
     items: [
+      {
+        name: "Email Promotion",
+        path: "/productivity/email-marketing",
+        icon: Mail,
+        resource: "productivity",
+        designation: "Email Marketing Executive",
+        teamOverride: true,
+      },
       { name: "CDQA", path: "/cdqa", icon: ClipboardList, resource: "cdqa" },
       { name: "CD", path: "/cd", icon: FileBarChart, resource: "cd" },
       { name: "ABM", path: "/abm", icon: Target, resource: "abm" },
@@ -323,7 +332,8 @@ export default function Sidebar({
                   if (
                     child.designation &&
                     String(user?.designation || "").trim().toLowerCase() !==
-                      child.designation.toLowerCase()
+                      child.designation.toLowerCase() &&
+                    !(child.teamOverride && can(user, child.resource, "team"))
                   ) {
                     return false;
                   }
@@ -340,6 +350,11 @@ export default function Sidebar({
               }))
               .filter(
                 (item) =>
+                  (!item.designation ||
+                    String(user?.designation || "").trim().toLowerCase() ===
+                      item.designation.toLowerCase() ||
+                    (item.teamOverride &&
+                      can(user, item.resource, "team"))) &&
                   (!item.resource ||
                     can(user, item.resource, item.action || "view")) &&
                   (!item.children || item.children.length > 0),

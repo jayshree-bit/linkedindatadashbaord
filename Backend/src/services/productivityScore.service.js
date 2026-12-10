@@ -1,4 +1,5 @@
 import ProductivityMonthlyScore from "../models/ProductivityMonthlyScore.js";
+import EmailPromotionImport from "../models/EmailPromotionImport.js";
 import SmeAdhocTask from "../models/SmeAdhocTask.js";
 import User from "../models/User.js";
 import { getIstParts, getMonthlyOverview } from "./productivity.service.js";
@@ -6,6 +7,7 @@ import { calculateMonthlyScore, calculateTenure } from "../utils/productivitySco
 import { getAttendanceDayUnits } from "../utils/attendance.js";
 import { getMonthLifecycle } from "../utils/productivityReview.js";
 import { isResearchDesignation } from "../utils/researchKpi.js";
+import { isEmailMarketingDesignation } from "../utils/emailMarketing.js";
 import {
   calculateSmeDeliveryPercentage,
   calculateSmeSupervision,
@@ -20,6 +22,31 @@ import {
 import { getMonthlyQualityPercentages } from "./researchQuality.service.js";
 
 const idOf = (value) => (value == null ? "" : String(value));
+
+const getEmailPromotionCounts = async (users, month, year) => {
+  const employees = users.filter((user) =>
+    isEmailMarketingDesignation(user.designation),
+  );
+  if (!employees.length) return new Map();
+  const rows = await EmailPromotionImport.aggregate([
+    {
+      $match: {
+        employeeId: { $in: employees.map((user) => user._id) },
+        month,
+        year,
+      },
+    },
+    {
+      $group: {
+        _id: "$employeeId",
+        count: { $sum: "$rowCount" },
+      },
+    },
+  ]);
+  return new Map(
+    rows.map((row) => [idOf(row._id), Number(row.count) || 0]),
+  );
+};
 
 const getSmeMonthlyInputs = async (users, month, year) => {
   const smeUsers = users.filter((user) => isSmeDesignation(user.designation));
@@ -152,6 +179,7 @@ const getScoreSnapshot = (
   existing = null,
   monthlyQualityPercentage = null,
   smeInputs = {},
+  emailPromotionCount = 0,
 ) => {
   const attendanceRows = report.dailyRows || [];
   const { presentDays, absentDays } = attendanceRows.reduce(
@@ -173,6 +201,10 @@ const getScoreSnapshot = (
       ? Math.min((presentDays / totalWorkingDays) * 100, 100)
       : null;
   const target = report.monthlyTarget == null ? null : Number(report.monthlyTarget);
+  const promotionTarget = report.emailPromotionTarget == null
+    ? null
+    : Number(report.emailPromotionTarget);
+  const promotionCount = Number(emailPromotionCount) || 0;
   const qualityPercentage = monthlyQualityPercentage;
   const qualityPoints = existing?.qualityPoints ?? 0;
   const managerPoints =
@@ -184,12 +216,17 @@ const getScoreSnapshot = (
       ? Number(report.learningPoints)
       : existing?.learningPoints ?? 0;
   const isSme = isSmeDesignation(user.designation);
+  const isEmailMarketing = isEmailMarketingDesignation(user.designation);
   const attendancePoints = isSme
     ? report.attendancePointEligible &&
       Number(report.attendancePercentage) >= 90
       ? 1
       : 0
-    : Number(report.attendanceBonus) || 0;
+    : isEmailMarketing
+      ? Number(attendancePercentage) >= 90
+        ? 1
+        : 0
+      : Number(report.attendanceBonus) || 0;
   const deliveryKpiPoints = Number(existing?.deliveryKpiPoints) || 0;
   const deliveryIncentivePoints =
     Number(existing?.deliveryIncentivePoints) || 0;
@@ -202,6 +239,8 @@ const getScoreSnapshot = (
     qualityPoints,
     attendancePoints,
     attendancePercentage,
+    emailPromotionCount: promotionCount,
+    emailPromotionTarget: promotionTarget,
     qualityPercentage,
     learningPoints,
     managerPoints,
@@ -213,6 +252,7 @@ const getScoreSnapshot = (
   const incentivePoints = calculateIncentivePoints({
     designation: user.designation,
     productivityPercentage: score.productivityPercentage,
+    emailPromotionPercentage: score.emailPromotionPercentage,
     qualityPercentage,
     attendancePercentage,
     supervisionPercentage: smeInputs.supervisionPercentage,
@@ -242,6 +282,10 @@ const getScoreSnapshot = (
     month,
     year,
     monthlyTarget: target,
+    emailPromotionTarget: promotionTarget,
+    emailPromotionCount: promotionCount,
+    emailPromotionPercentage: score.emailPromotionPercentage ?? null,
+    dataPromotionPoints: score.dataPromotionPoints || 0,
     dailyTarget:
       report.dailyTarget == null ? null : Number(report.dailyTarget),
     netDays: report.netDays == null ? null : Number(report.netDays),
@@ -300,17 +344,29 @@ const persistLiveScore = async ({
   year,
   qualityPercentage,
   smeInputs = {},
+  emailPromotionCount = 0,
 }) => {
   const key = { employeeId: user._id, month, year };
   const existing = await ProductivityMonthlyScore.findOne(key);
   if (existing?.isFinalized) {
     const overallCDQA =
       Number(report.overallCDQA ?? report.convertedProductivity) || 0;
+    const isEmailMarketing = isEmailMarketingDesignation(existing.designation);
+    const promotionTarget =
+      isEmailMarketing && existing.emailPromotionTarget == null
+        ? report.emailPromotionTarget
+        : existing.emailPromotionTarget;
+    const promotionCount =
+      isEmailMarketing && existing.emailPromotionTarget == null
+        ? emailPromotionCount
+        : existing.emailPromotionCount;
     const score = calculateMonthlyScore({
       designation: existing.designation,
       cdqaCount: overallCDQA,
       monthlyTarget:
         existing.monthlyTarget == null ? null : Number(existing.monthlyTarget),
+      emailPromotionCount: promotionCount,
+      emailPromotionTarget: promotionTarget,
       qualityPoints: existing.qualityPoints,
       qualityPercentage: existing.qualityPercentage,
       attendancePoints: existing.attendancePoints,
@@ -325,6 +381,7 @@ const persistLiveScore = async ({
     const incentivePoints = calculateIncentivePoints({
       designation: existing.designation,
       productivityPercentage: score.productivityPercentage,
+      emailPromotionPercentage: score.emailPromotionPercentage,
       qualityPercentage: existing.qualityPercentage,
       attendancePercentage: existing.attendancePercentage,
       supervisionPercentage: smeInputs.supervisionPercentage,
@@ -336,6 +393,10 @@ const persistLiveScore = async ({
       productivityPercentage: score.productivityPercentage,
       productivityPoints: score.productivityPoints,
       qualityPoints: score.qualityPoints,
+      emailPromotionTarget: promotionTarget,
+      emailPromotionCount: promotionCount,
+      emailPromotionPercentage: score.emailPromotionPercentage ?? null,
+      dataPromotionPoints: score.dataPromotionPoints || 0,
       totalScore,
       ...(isSmeDesignation(existing.designation)
         ? {
@@ -373,6 +434,7 @@ const persistLiveScore = async ({
     existing,
     qualityPercentage,
     smeInputs,
+    emailPromotionCount,
   );
   if (existing) {
     Object.assign(existing, snapshot);
@@ -398,6 +460,7 @@ const persistLiveScore = async ({
           latest,
           qualityPercentage,
           smeInputs,
+          emailPromotionCount,
         ),
       );
       await latest.save();
@@ -411,6 +474,7 @@ const ensureArchivedIncentive = async (record) => {
   const incentivePoints = calculateIncentivePoints({
     designation: record.designation,
     productivityPercentage: record.productivityPercentage,
+    emailPromotionPercentage: record.emailPromotionPercentage,
     qualityPercentage: record.qualityPercentage,
     attendancePercentage: record.attendancePercentage,
     supervisionPercentage: record.supervisionPercentage,
@@ -428,6 +492,8 @@ const ensureArchivedIncentive = async (record) => {
     record.finalPoints === incentive.finalPoints &&
     record.incentiveProductivityPoints ===
       incentivePoints.incentiveProductivityPoints &&
+    record.incentiveDataPromotionPoints ===
+      incentivePoints.incentiveDataPromotionPoints &&
     record.incentiveQualityPoints === incentivePoints.incentiveQualityPoints &&
     record.incentiveAttendancePoints ===
       incentivePoints.incentiveAttendancePoints &&
@@ -454,6 +520,7 @@ export const refreshMonthlyProductivityScores = async ({
 }) => {
   const reports = await getMonthlyReportsByEmployee(users, month, year);
   const smeInputsByEmployeeId = await getSmeMonthlyInputs(users, month, year);
+  const emailPromotionCounts = await getEmailPromotionCounts(users, month, year);
   const qualityByEmployeeId = await getMonthlyQualityPercentages(
     users,
     month,
@@ -472,6 +539,7 @@ export const refreshMonthlyProductivityScores = async ({
         year,
         qualityPercentage: qualityByEmployeeId.get(idOf(user._id)) ?? null,
         smeInputs: smeInputsByEmployeeId.get(idOf(user._id)) || {},
+        emailPromotionCount: emailPromotionCounts.get(idOf(user._id)) || 0,
       }),
     );
   }
@@ -530,6 +598,8 @@ export const refreshMonthlyAttendanceSnapshots = async ({
         record.convertedProductivity ??
         record.cdqaCount,
       monthlyTarget: record.monthlyTarget,
+      emailPromotionCount: record.emailPromotionCount,
+      emailPromotionTarget: record.emailPromotionTarget,
       qualityPoints: record.qualityPoints,
       qualityPercentage: record.qualityPercentage,
       attendancePoints: record.attendancePoints,
@@ -541,9 +611,15 @@ export const refreshMonthlyAttendanceSnapshots = async ({
       adhocTaskPoints: record.adhocTaskPoints,
     });
     record.totalScore = score.totalScore;
+    record.attendancePoints = score.attendancePoints;
+    record.productivityPoints = score.productivityPoints;
+    record.dataPromotionPoints = score.dataPromotionPoints || 0;
+    record.emailPromotionPercentage =
+      score.emailPromotionPercentage ?? record.emailPromotionPercentage;
     const incentivePoints = calculateIncentivePoints({
       designation: record.designation,
       productivityPercentage: score.productivityPercentage,
+      emailPromotionPercentage: score.emailPromotionPercentage,
       qualityPercentage: record.qualityPercentage,
       attendancePercentage: record.attendancePercentage,
       supervisionPercentage: record.supervisionPercentage,
@@ -642,6 +718,8 @@ export const updateMonthlyManagerPoints = async ({
       record.convertedProductivity ??
       record.cdqaCount,
     monthlyTarget: record.monthlyTarget,
+    emailPromotionCount: record.emailPromotionCount,
+    emailPromotionTarget: record.emailPromotionTarget,
     qualityPoints: record.qualityPoints,
     qualityPercentage: record.qualityPercentage,
     attendancePoints: record.attendancePoints,
@@ -653,9 +731,14 @@ export const updateMonthlyManagerPoints = async ({
     adhocTaskPoints: record.adhocTaskPoints,
   });
   record.totalScore = score.totalScore;
+  record.productivityPoints = score.productivityPoints;
+  record.dataPromotionPoints = score.dataPromotionPoints || 0;
+  record.emailPromotionPercentage =
+    score.emailPromotionPercentage ?? record.emailPromotionPercentage;
   const incentivePoints = calculateIncentivePoints({
     designation: record.designation,
     productivityPercentage: score.productivityPercentage,
+    emailPromotionPercentage: score.emailPromotionPercentage,
     qualityPercentage: record.qualityPercentage,
     attendancePercentage: record.attendancePercentage,
     supervisionPercentage: record.supervisionPercentage,
@@ -709,6 +792,10 @@ export const updateSmeDeliveryPoints = async ({
     adhocTaskPoints: record.adhocTaskPoints,
   });
   record.totalScore = score.totalScore;
+  record.productivityPoints = score.productivityPoints;
+  record.dataPromotionPoints = score.dataPromotionPoints || 0;
+  record.emailPromotionPercentage =
+    score.emailPromotionPercentage ?? record.emailPromotionPercentage;
   const incentivePoints = calculateIncentivePoints({
     designation: record.designation,
     productivityPercentage: record.productivityPercentage,

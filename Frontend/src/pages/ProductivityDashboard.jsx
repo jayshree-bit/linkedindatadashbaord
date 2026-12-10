@@ -19,6 +19,7 @@ import {
   getSmeDeliveryPercentage,
   isResearchKpiDesignation,
 } from "../utils/productivity";
+import { isEmailMarketingDesignation } from "../utils/emailMarketing";
 
 import {
   archiveMonthlyProductivityScores,
@@ -528,6 +529,7 @@ function EmployeePerformanceCard({
   const designation =
     record.designation || employee?.designation || "Designation not set";
   const isResearchKpi = isResearchKpiDesignation(designation);
+  const isEmailMarketingKpi = isEmailMarketingDesignation(designation);
   const isSmeKpi =
     String(designation).trim().toLowerCase() ===
     "subject matter expert (sme)";
@@ -719,6 +721,28 @@ function EmployeePerformanceCard({
                 label: "Monthly target",
                 value: formatNumber(monthlyTarget),
               },
+              ...(isEmailMarketingKpi
+                ? [
+                    {
+                      label: "Email Promotion target",
+                      value: formatNumber(
+                        record.emailPromotionTarget ??
+                          configuredTarget?.emailPromotionTarget,
+                      ),
+                    },
+                    {
+                      label: "Email Promotions",
+                      value: formatNumber(record.emailPromotionCount),
+                    },
+                    {
+                      label: "Email Promotion",
+                      value:
+                        record.emailPromotionPercentage == null
+                          ? "N/A"
+                          : `${formatNumber(record.emailPromotionPercentage)}%`,
+                    },
+                  ]
+                : []),
               {
                 label: "Net working days",
                 value: formatNumber(netDays),
@@ -771,12 +795,15 @@ function EmployeePerformanceCard({
                       value: formatPointsPercentage(record.adhocTaskPoints, 8),
                     },
                   ]
-                : [
+                : []),
+              ...(isResearchKpi
+                ? [
                     {
                       label: "Learning points",
                       value: formatNumber(record.learningPoints ?? 0),
                     },
-                  ]),
+                  ]
+                : []),
               {
                 label: "Manager points",
                 value: formatNumber(record.managerPoints ?? 0),
@@ -872,14 +899,14 @@ function EmployeePerformanceCard({
           {canViewTeam && record.isFinalized && (
             <div className="mt-4 flex flex-wrap items-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
               <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                {isResearchKpi || isSmeKpi
+                {isResearchKpi || isSmeKpi || isEmailMarketingKpi
                   ? "Manager points (max 5)"
                   : "Manager points"}
                 <input
                   className={`${selectClass} w-32`}
                   type="number"
                   min="0"
-                  max={isResearchKpi || isSmeKpi ? "5" : undefined}
+                  max={isResearchKpi || isSmeKpi || isEmailMarketingKpi ? "5" : undefined}
                   step="0.01"
                   value={
                     managerPointDraft[record._id] ??
@@ -1010,6 +1037,16 @@ function EmployeePerformanceCard({
                   ? "N/A"
                   : `${formatNumber(record.qualityPercentage)}%`,
               ],
+              ...(isEmailMarketingKpi
+                ? [
+                    [
+                      "Email Promotion",
+                      record.emailPromotionPercentage == null
+                        ? "N/A"
+                        : `${formatNumber(record.emailPromotionPercentage)}%`,
+                    ],
+                  ]
+                : []),
               ...(isSmeKpi
                 ? [
                     [
@@ -1556,6 +1593,9 @@ export function ProductivityDashboard() {
     const isSmeKpi =
       String(record.designation || "").trim().toLowerCase() ===
       "subject matter expert (sme)";
+    const isEmailMarketingKpi = isEmailMarketingDesignation(
+      record.designation,
+    );
     const managerPoints = Number(
       managerPointDraft[record._id] ??
         record.managerPoints ??
@@ -1570,17 +1610,20 @@ export function ProductivityDashboard() {
     if (
       !Number.isFinite(managerPoints) ||
       managerPoints < 0 ||
-      ((isResearchKpi || isSmeKpi) &&
+      ((isResearchKpi || isSmeKpi || isEmailMarketingKpi) &&
+        managerPoints > 5) ||
+      (isResearchKpi &&
         (!Number.isFinite(learningPoints) ||
           learningPoints < 0 ||
-          managerPoints > 5 ||
-          (isResearchKpi && learningPoints > 4)))
+          learningPoints > 4))
     ) {
       setScoreError(
         isResearchKpi
           ? "Research and Lead Generation points must be between 0 and 5 for Manager and 0 and 4 for Learning."
           : isSmeKpi
             ? "SME manager points must be between 0 and 5."
+            : isEmailMarketingKpi
+              ? "Email Marketing manager points must be between 0 and 5."
             : "Manager points must be a non-negative number."
       );
       return;
@@ -2141,6 +2184,14 @@ export function ProductivityDashboard() {
 
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                     {filteredScoreRows.map((record) => {
+                      const isResearchKpi = isResearchKpiDesignation(
+                        record.designation,
+                      );
+                      const isSmeKpi =
+                        String(record.designation || "").trim().toLowerCase() ===
+                        "subject matter expert (sme)";
+                      const isEmailMarketingKpi =
+                        isEmailMarketingDesignation(record.designation);
                       const target = targetsByEmployeeId.get(
                         String(record.employeeId)
                       );
@@ -2229,7 +2280,7 @@ export function ProductivityDashboard() {
 
                           <td className="px-3 py-3">
                             {canViewTeam && record.isFinalized ? (
-                              isSmeKpi ? (
+                              isSmeKpi || isEmailMarketingKpi ? (
                                 <input
                                   aria-label={`${record.employeeName} manager KPI points`}
                                   className={`${selectClass} w-24 !px-2 !py-1`}
