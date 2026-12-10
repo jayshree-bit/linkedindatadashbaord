@@ -9,6 +9,7 @@ import EmailPromotionRecord from "../models/EmailPromotionRecord.js";
 import ProductivityMonthlyApproval from "../models/ProductivityMonthlyApproval.js";
 import ProductivityMonthlyAdjustment from "../models/ProductivityMonthlyAdjustment.js";
 import ProductivityMonthlyScore from "../models/ProductivityMonthlyScore.js";
+import ProductivityPointSetting from "../models/ProductivityPointSetting.js";
 import SmeAdhocTask from "../models/SmeAdhocTask.js";
 import ProductivityAttendanceRecord from "../models/ProductivityAttendanceRecord.js";
 import User from "../models/User.js";
@@ -32,7 +33,16 @@ import {
   isEligibleSmeTeamMember,
   isSmeDesignation,
 } from "../utils/smeKpi.js";
-import { getCompletedMonths } from "../utils/productivityIncentive.js";
+import {
+  calculateIncentivePoints,
+  getCompletedMonths,
+} from "../utils/productivityIncentive.js";
+import { calculateMonthlyScore } from "../utils/productivityScore.js";
+import {
+  getDefaultPointSetting,
+  resolvePointSetting,
+  validatePointSetting,
+} from "../utils/productivityPointSettings.js";
 import { SME_TASK_UPLOAD_DIRECTORY } from "../middleware/smeTaskUpload.js";
 import { isEmailMarketingDesignation } from "../utils/emailMarketing.js";
 import {
@@ -45,6 +55,10 @@ const isAdmin = (user) =>
   String(user?.role?.name || "").toLowerCase() === "admin";
 const hasTeamAccess = (user) =>
   hasPermission(user, "productivity", "team");
+const hasPointSettingsAccess = (user) =>
+  isAdmin(user) ||
+  hasPermission(user, "productivity", "edit") ||
+  hasTeamAccess(user);
 
 const saveEmailPromotionRecords = async ({
   importId,
@@ -379,6 +393,217 @@ export const employees = withErrorHandling(async (req, res) => {
   res.json(await visibleUsers(req));
 });
 
+export const getProductivityPointSettings = withErrorHandling(
+  async (req, res) => {
+    if (!hasPointSettingsAccess(req.user)) {
+      const error = new Error("Productivity edit access is required.");
+      error.status = 403;
+      throw error;
+    }
+    const designations = User.schema
+      .path("designation")
+      .enumValues.filter(Boolean);
+    const savedSettings = await ProductivityPointSetting.find({
+      designation: { $in: designations },
+    }).lean();
+    const savedByDesignation = new Map(
+      savedSettings.map((setting) => [setting.designation, setting]),
+    );
+    res.json({
+      settings: designations.map((designation) => {
+        const defaults = getDefaultPointSetting(designation);
+        const saved = savedByDesignation.get(designation);
+        return {
+          ...defaults,
+          ...(saved
+            ? {
+                kpiPoints: {
+                  ...defaults.kpiPoints,
+                  ...saved.kpiPoints,
+                },
+                incentivePoints: {
+                  ...defaults.incentivePoints,
+                  ...saved.incentivePoints,
+                },
+                updatedAt: saved.updatedAt,
+                customized: true,
+              }
+            : { customized: false }),
+        };
+      }),
+    });
+  },
+);
+
+export const saveProductivityPointSettings = withErrorHandling(
+  async (req, res) => {
+    if (!hasPointSettingsAccess(req.user)) {
+      const error = new Error("Productivity edit access is required.");
+      error.status = 403;
+      throw error;
+    }
+    const designation = String(req.body?.designation || "").trim();
+    const allowedDesignations = User.schema
+      .path("designation")
+      .enumValues.filter(Boolean);
+    if (!allowedDesignations.includes(designation)) {
+      const error = new Error("Select a valid employee designation.");
+      error.status = 400;
+      throw error;
+    }
+    const setting = validatePointSetting(designation, req.body);
+    const saved = await ProductivityPointSetting.findOneAndUpdate(
+      { designation },
+      {
+        $set: {
+          kpiPoints: setting.kpiPoints,
+          incentivePoints: setting.incentivePoints,
+          updatedBy: req.user._id,
+        },
+        $setOnInsert: { designation },
+      },
+      { new: true, upsert: true, runValidators: true },
+    ).lean();
+    res.json({
+      setting: {
+        ...setting,
+        customized: true,
+        updatedAt: saved.updatedAt,
+      },
+    });
+  },
+);
+
+const readPreviewMetric = (metrics, key, { max = Infinity, defaultValue = 0 } = {}) => {
+  const raw = metrics[key];
+  const value = raw == null || raw === "" ? defaultValue : Number(raw);
+  if (!Number.isFinite(value) || value < 0 || value > max) {
+    const error = new Error(`${key} must be a number from 0 to ${max}.`);
+    error.status = 400;
+    throw error;
+  }
+  return value;
+};
+
+export const previewProductivityPointSettings = withErrorHandling(
+  async (req, res) => {
+    if (!hasPointSettingsAccess(req.user)) {
+      const error = new Error("Productivity edit access is required.");
+      error.status = 403;
+      throw error;
+    }
+    const designation = String(req.body?.designation || "").trim();
+    const allowedDesignations = User.schema
+      .path("designation")
+      .enumValues.filter(Boolean);
+    if (!allowedDesignations.includes(designation)) {
+      const error = new Error("Select a valid employee designation.");
+      error.status = 400;
+      throw error;
+    }
+    const pointSetting = validatePointSetting(designation, req.body);
+    const metrics = req.body?.metrics;
+    if (!metrics || typeof metrics !== "object" || Array.isArray(metrics)) {
+      const error = new Error("Preview metrics are required.");
+      error.status = 400;
+      throw error;
+    }
+    const managerPoints = readPreviewMetric(metrics, "managerPoints", {
+      max: pointSetting.kpiPoints.manager ?? 0,
+    });
+    const learningPoints = readPreviewMetric(metrics, "learningPoints", {
+      max: pointSetting.kpiPoints.learning ?? 0,
+    });
+    const qualityPercentage = readPreviewMetric(
+      metrics,
+      "qualityPercentage",
+      { max: 100 },
+    );
+    const attendancePercentage = readPreviewMetric(
+      metrics,
+      "attendancePercentage",
+      { max: 100 },
+    );
+    const monthlyTarget = readPreviewMetric(metrics, "monthlyTarget");
+    const cdqaCount = readPreviewMetric(metrics, "cdqaCount");
+    const emailPromotionTarget = readPreviewMetric(
+      metrics,
+      "emailPromotionTarget",
+    );
+    const emailPromotionCount = readPreviewMetric(
+      metrics,
+      "emailPromotionCount",
+    );
+    const supervisionPoints = readPreviewMetric(metrics, "supervisionPoints", {
+      max: 10,
+    });
+    const deliveryKpiPoints = readPreviewMetric(
+      metrics,
+      "deliveryKpiPoints",
+      { max: 6 },
+    );
+    const adhocTaskPoints = readPreviewMetric(metrics, "adhocTaskPoints", {
+      max: 8,
+    });
+    const deliveryIncentivePoints = readPreviewMetric(
+      metrics,
+      "deliveryIncentivePoints",
+      { max: 8 },
+    );
+    const score = calculateMonthlyScore({
+      designation,
+      cdqaCount,
+      monthlyTarget,
+      emailPromotionCount,
+      emailPromotionTarget,
+      qualityPercentage,
+      attendancePercentage,
+      attendancePoints: attendancePercentage >= 90 ? 1 : 0,
+      managerPoints,
+      learningPoints,
+      supervisionPoints,
+      deliveryKpiPoints,
+      adhocTaskPoints,
+      pointSetting,
+    });
+    const incentive = calculateIncentivePoints({
+      designation,
+      productivityPercentage: score.productivityPercentage,
+      emailPromotionPercentage: score.emailPromotionPercentage,
+      qualityPercentage,
+      attendancePercentage,
+      supervisionPercentage: supervisionPoints * 10,
+      deliveryIncentivePoints,
+      pointSetting,
+    });
+    const kpiCategories = pointSetting.kpiCategories.map(({ key }) => key);
+    const incentiveCategories = pointSetting.incentiveCategories.map(
+      ({ key }) => key,
+    );
+    res.json({
+      kpi: {
+        breakdown: Object.fromEntries(
+          kpiCategories.map((key) => [key, score.kpiBreakdown[key]]),
+        ),
+        totalPoints: score.totalScore,
+        percentage: score.totalScore,
+      },
+      incentive: {
+        breakdown: Object.fromEntries(
+          incentiveCategories.map((key) => [
+            key,
+            incentive.incentiveBreakdown[key],
+          ]),
+        ),
+        totalPoints:
+          Math.round((incentive.finalPoints + Number.EPSILON) * 100) / 100,
+        percentage:
+          Math.round((incentive.finalPoints + Number.EPSILON) * 100) / 100,
+      },
+    });
+  },
+);
+
 export const downloadEmailPromotionTemplate = withErrorHandling(
   async (_req, res) => {
     const workbook = new ExcelJS.Workbook();
@@ -695,7 +920,7 @@ export const uploadEmailPromotionWorkbook = withErrorHandling(
       error.status = 400;
       throw error;
     }
-    if (duplicate) {
+    if (duplicate && !existingRows) {
       try {
         await saveEmailPromotionRecords({
           importId: duplicate._id,
@@ -1121,15 +1346,20 @@ export const updateMonthlyManagerPoints = withErrorHandling(async (req, res) => 
     error.status = 400;
     throw error;
   }
+  const recordPointSetting = record.isFinalized
+    ? resolvePointSetting(record.designation, record.pointSetting)
+    : resolvePointSetting(
+        record.designation,
+        await ProductivityPointSetting.findOne({
+          designation: record.designation,
+        }).lean(),
+      );
   if (
-    (isResearchKpiDesignation(record.designation) ||
-      isEmailMarketingDesignation(record.designation) ||
-      isSmeDesignation(record.designation)) &&
-    (managerPoints > 5 ||
-      (isResearchKpiDesignation(record.designation) && learningPoints > 4))
+    managerPoints > (recordPointSetting.kpiPoints.manager ?? 0) ||
+    learningPoints > (recordPointSetting.kpiPoints.learning ?? 0)
   ) {
     const error = new Error(
-      "Manager points cannot exceed 5; Research and Lead Generation learning points cannot exceed 4.",
+      `Manager points cannot exceed ${recordPointSetting.kpiPoints.manager ?? 0}; learning points cannot exceed ${recordPointSetting.kpiPoints.learning ?? 0}.`,
     );
     error.status = 400;
     throw error;
@@ -1896,16 +2126,22 @@ export const approveMonthlyReview = withErrorHandling(async (req, res) => {
   const isResearchKpi = isResearchKpiDesignation(employee.designation);
   const isEmailMarketing = isEmailMarketingDesignation(employee.designation);
   const isSme = isSmeDesignation(employee.designation);
+  const pointSetting = resolvePointSetting(
+    employee.designation,
+    await ProductivityPointSetting.findOne({
+      designation: employee.designation,
+    }).lean(),
+  );
   if (
-    ((isResearchKpi || isEmailMarketing || isSme) && managerPoints > 5) ||
-    (isResearchKpi && learningPoints > 4) ||
+    managerPoints > (pointSetting.kpiPoints.manager ?? 0) ||
+    learningPoints > (pointSetting.kpiPoints.learning ?? 0) ||
     (!isResearchKpi && learningPoints !== 0)
   ) {
     const error = new Error(
       isResearchKpi
-        ? "Research KPI points cannot exceed 5 manager points or 4 learning points."
+        ? `Research KPI points cannot exceed ${pointSetting.kpiPoints.manager ?? 0} manager points or ${pointSetting.kpiPoints.learning ?? 0} learning points.`
         : isEmailMarketing || isSme
-          ? "Manager points cannot exceed 5; learning points are only available for Research and Lead Generation roles."
+          ? `Manager points cannot exceed ${pointSetting.kpiPoints.manager ?? 0}; learning points are only available for Research and Lead Generation roles.`
           : "Learning points are only available for Research and Lead Generation roles.",
     );
     error.status = 400;

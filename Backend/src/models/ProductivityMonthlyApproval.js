@@ -15,7 +15,7 @@ const productivityMonthlyApprovalSchema = new mongoose.Schema(
       required: true,
     },
     managerPoints: { type: Number, default: 0, min: 0 },
-    learningPoints: { type: Number, default: 0, min: 0, max: 4 },
+    learningPoints: { type: Number, default: 0, min: 0, max: 100 },
     absentDays: { type: Number, required: true, min: 0 },
     attendancePoint: { type: Number, required: true, min: 0, max: 1 },
     convertedProductivity: { type: Number, required: true, min: 0 },

@@ -6,6 +6,7 @@ import {
   approveProductivityMonth,
   getProductivityEmployees,
   getProductivityOverview,
+  getProductivityPointSettings,
 } from "../services/productivityService";
 import { isResearchKpiDesignation } from "../utils/productivity";
 
@@ -60,6 +61,7 @@ export default function ProductivityApprovals() {
   const [year, setYear] = useState(previousYear);
   const [employeeId, setEmployeeId] = useState("");
   const [employees, setEmployees] = useState([]);
+  const [pointSettings, setPointSettings] = useState([]);
   const [report, setReport] = useState(null);
   const [loadingEmployees, setLoadingEmployees] = useState(true);
   const [loadingReport, setLoadingReport] = useState(false);
@@ -93,6 +95,23 @@ export default function ProductivityApprovals() {
       })
       .finally(() => {
         if (active) setLoadingEmployees(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [canReview]);
+
+  useEffect(() => {
+    if (!canReview) return undefined;
+    let active = true;
+    getProductivityPointSettings()
+      .then((result) => {
+        if (active) setPointSettings(result.settings || []);
+      })
+      .catch((requestError) => {
+        if (active) {
+          setError(requestError.response?.data?.message || requestError.message);
+        }
       });
     return () => {
       active = false;
@@ -134,6 +153,11 @@ export default function ProductivityApprovals() {
   const isResearchKpi = isResearchKpiDesignation(
     employeeReport?.designation,
   );
+  const pointSetting = pointSettings.find(
+    (item) => item.designation === employeeReport?.designation,
+  );
+  const managerPointMaximum = pointSetting?.kpiPoints?.manager ?? 5;
+  const learningPointMaximum = pointSetting?.kpiPoints?.learning ?? 4;
   const monthlyTarget =
     employeeReport?.monthlyTarget == null
       ? null
@@ -168,10 +192,16 @@ export default function ProductivityApprovals() {
       (!learningPoints.trim() ||
         !Number.isFinite(learning) ||
         learning < 0 ||
-        points > 5 ||
-        learning > 4)
+        points > managerPointMaximum ||
+        learning > learningPointMaximum)
     ) {
-      setError("Research and Lead Generation points must be between 0 and 5 for Manager and 0 and 4 for Learning.");
+      setError(
+        `Research and Lead Generation points cannot exceed ${managerPointMaximum} manager points or ${learningPointMaximum} learning points.`,
+      );
+      return;
+    }
+    if (points > managerPointMaximum) {
+      setError(`Manager points cannot exceed ${managerPointMaximum}.`);
       return;
     }
     setApproving(true);
@@ -343,7 +373,7 @@ export default function ProductivityApprovals() {
                     className={inputClass}
                     type="number"
                     min="0"
-                    max={isResearchKpi ? "5" : undefined}
+                    max={managerPointMaximum}
                     step="0.01"
                     value={managerPoints}
                     onChange={(event) => setManagerPoints(event.target.value)}
@@ -351,7 +381,7 @@ export default function ProductivityApprovals() {
                   />
                   <span className="font-normal">
                     {isResearchKpi
-                      ? "Research/Lead Generation manager KPI · maximum 5 points."
+                      ? `Research/Lead Generation manager KPI · maximum ${managerPointMaximum} points.`
                       : "Added separately from the attendance point."}
                   </span>
                 </label>
@@ -362,7 +392,7 @@ export default function ProductivityApprovals() {
                       className={inputClass}
                       type="number"
                       min="0"
-                      max="4"
+                      max={learningPointMaximum}
                       step="0.01"
                       value={learningPoints}
                       onChange={(event) =>
@@ -371,7 +401,7 @@ export default function ProductivityApprovals() {
                       disabled={approving}
                     />
                     <span className="font-normal">
-                      Research/Lead Generation learning KPI · maximum 4 points.
+                      Research/Lead Generation learning KPI · maximum {learningPointMaximum} points.
                     </span>
                   </label>
                 )}

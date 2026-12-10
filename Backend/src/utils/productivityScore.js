@@ -2,6 +2,7 @@ const round = (value) => Math.round((value + Number.EPSILON) * 100) / 100;
 import { isResearchKpiDesignation } from "./researchKpi.js";
 import { isEmailMarketingDesignation } from "./emailMarketing.js";
 import { isSmeDesignation } from "./smeKpi.js";
+import { resolvePointSetting } from "./productivityPointSettings.js";
 
 export const calculateTenure = (dateOfJoining, referenceDate = new Date()) => {
   if (!dateOfJoining) return { years: null, months: null };
@@ -41,6 +42,7 @@ export const calculateMonthlyScore = ({
   supervisionPoints = 0,
   deliveryKpiPoints = 0,
   adhocTaskPoints = 0,
+  pointSetting = null,
 }) => {
   const count = Number(cdqaCount) || 0;
   const target = Number(monthlyTarget) || 0;
@@ -49,68 +51,98 @@ export const calculateMonthlyScore = ({
   const smeKpi = isSmeDesignation(designation);
   const promotionCount = Number(emailPromotionCount) || 0;
   const promotionTarget = Number(emailPromotionTarget) || 0;
+  const resolvedPoints = resolvePointSetting(designation, pointSetting);
+  const kpiWeights = resolvedPoints.kpiPoints;
   const productivityPercentage =
     target > 0 ? round((count / target) * 100) : null;
   const emailPromotionPercentage =
     promotionTarget > 0
       ? round((promotionCount / promotionTarget) * 100)
       : null;
-  const productivityPoints = target > 0
-    ? smeKpi
-      ? round(Math.min(count / target, 1) * 30)
-      : researchKpi
-        ? round(Math.min(count / target, 1) * 45)
-        : emailMarketingKpi
-          ? round(Math.min(count / target, 1) * 30)
-          : round((count / target) * 49)
-    : 0;
+  const productivityPoints =
+    target > 0
+      ? round(
+          Math.min(Math.max(productivityPercentage || 0, 0), 100) *
+            (kpiWeights.productivity / 100),
+        )
+      : 0;
   const dataPromotionPoints =
     emailMarketingKpi && promotionTarget > 0
-      ? round(Math.min(promotionCount / promotionTarget, 1) * 40)
+      ? round(
+          Math.min(Math.max(emailPromotionPercentage || 0, 0), 100) *
+            (kpiWeights.dataPromotion / 100),
+        )
       : 0;
-  const qualityPercent = Number(qualityPercentage);
-  const quality = emailMarketingKpi
-    ? Number.isFinite(qualityPercent)
-      ? round(Math.min(Math.max(qualityPercent, 0), 100) * 0.24)
-      : 0
-    : smeKpi
-    ? Number.isFinite(qualityPercent)
-      ? round(Math.min(Math.max(qualityPercent, 0), 100) * 0.4)
-      : 0
-    : researchKpi
-      ? Number.isFinite(qualityPercent)
-        ? round(Math.min(Math.max(qualityPercent, 0), 100) * 0.45)
-        : 0
-      : Number(qualityPoints) || 0;
-  const attendance = emailMarketingKpi
+  const qualityPercent =
+    qualityPercentage == null || qualityPercentage === ""
+      ? Number.NaN
+      : Number(qualityPercentage);
+  const quality =
+    Number.isFinite(qualityPercent) && kpiWeights.quality > 0
+      ? round(
+          Math.min(Math.max(qualityPercent, 0), 100) *
+            (kpiWeights.quality / 100),
+        )
+      : !researchKpi && !emailMarketingKpi && !smeKpi
+        ? round(
+            Math.min(
+              Math.max(Number(qualityPoints) || 0, 0),
+              kpiWeights.quality,
+            ),
+          )
+        : 0;
+  const attendanceEligible = emailMarketingKpi || researchKpi
     ? Number(attendancePercentage ?? 0) >= 90
-      ? 1
-      : 0
     : smeKpi
-    ? Number(attendancePercentage ?? 0) >= 90 &&
-      Number(attendancePoints) >= 1
-      ? 1
-      : 0
-    : researchKpi
-      ? Number(attendancePercentage ?? attendancePoints) >= 90
-        ? 1
-        : 0
-      : Number(attendancePoints) || 0;
+      ? Number(attendancePercentage ?? 0) >= 90 &&
+        Number(attendancePoints) >= 1
+      : Number(attendancePoints) > 0;
+  const attendance = attendanceEligible ? kpiWeights.attendance : 0;
   const learning = researchKpi
-    ? round(Math.min(Math.max(Number(learningPoints) || 0, 0), 4))
+    ? round(
+        Math.min(
+          Math.max(Number(learningPoints) || 0, 0),
+          kpiWeights.learning || 0,
+        ),
+      )
     : 0;
-  const manager = smeKpi || researchKpi || emailMarketingKpi
-    ? round(Math.min(Math.max(Number(managerPoints) || 0, 0), 5))
-    : Number(managerPoints) || 0;
-  const smeSupervision = smeKpi
-    ? round(Math.min(Math.max(Number(supervisionPoints) || 0, 0), 10))
+  const manager = kpiWeights.manager == null
+    ? 0
+    : round(
+        Math.min(
+          Math.max(Number(managerPoints) || 0, 0),
+          kpiWeights.manager,
+        ),
+      );
+  const supervisionContribution = smeKpi
+    ? round(
+        (Math.min(Math.max(Number(supervisionPoints) || 0, 0), 10) / 10) *
+          kpiWeights.supervision,
+      )
     : 0;
-  const smeDelivery = smeKpi
-    ? round(Math.min(Math.max(Number(deliveryKpiPoints) || 0, 0), 6))
+  const deliveryContribution = smeKpi
+    ? round(
+        (Math.min(Math.max(Number(deliveryKpiPoints) || 0, 0), 6) / 6) *
+          kpiWeights.delivery,
+      )
     : 0;
-  const smeAdhoc = smeKpi
-    ? round(Math.min(Math.max(Number(adhocTaskPoints) || 0, 0), 8))
+  const adhocContribution = smeKpi
+    ? round(
+        (Math.min(Math.max(Number(adhocTaskPoints) || 0, 0), 8) / 8) *
+          kpiWeights.adhoc,
+      )
     : 0;
+  const kpiBreakdown = {
+    productivity: productivityPoints,
+    dataPromotion: dataPromotionPoints,
+    quality,
+    attendance,
+    learning,
+    manager,
+    supervision: supervisionContribution,
+    delivery: deliveryContribution,
+    adhoc: adhocContribution,
+  };
 
   const result = {
     productivityPercentage,
@@ -120,21 +152,23 @@ export const calculateMonthlyScore = ({
     learningPoints: learning,
     managerPoints: manager,
     totalScore: round(
-      productivityPoints +
-      dataPromotionPoints +
-        quality +
-        attendance +
-        learning +
-        manager +
-        smeSupervision +
-        smeDelivery +
-        smeAdhoc,
+      Object.values(kpiBreakdown).reduce((total, points) => total + points, 0),
     ),
+    kpiBreakdown,
   };
   if (smeKpi) {
-    result.supervisionPoints = smeSupervision;
-    result.deliveryKpiPoints = smeDelivery;
-    result.adhocTaskPoints = smeAdhoc;
+    result.supervisionPoints = Math.min(
+      Math.max(Number(supervisionPoints) || 0, 0),
+      10,
+    );
+    result.deliveryKpiPoints = Math.min(
+      Math.max(Number(deliveryKpiPoints) || 0, 0),
+      6,
+    );
+    result.adhocTaskPoints = Math.min(
+      Math.max(Number(adhocTaskPoints) || 0, 0),
+      8,
+    );
   }
   if (emailMarketingKpi) {
     result.emailPromotionPercentage = emailPromotionPercentage;

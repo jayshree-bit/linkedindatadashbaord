@@ -23,6 +23,7 @@ import { ProductivityDashboard } from "./pages/ProductivityDashboard";
 import ProductivityEmployeeDetails from "./pages/ProductivityEmployeeDetails";
 import ProductivityAttendance from "./pages/ProductivityAttendance";
 import ProductivityTargets from "./pages/ProductivityTargets";
+import ProductivityPointSettings from "./pages/ProductivityPointSettings";
 import ProductivityReports from "./pages/ProductivityReports";
 import ProductivityDownloadReports from "./pages/ProductivityDownloadReports";
 import ProductivityApprovals from "./pages/ProductivityApprovals";
@@ -215,6 +216,14 @@ export default function App() {
           element={
             <ProtectedRoute resource="productivity">
               <ProductivityTargets />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/productivity/point-settings"
+          element={
+            <ProtectedRoute resource="productivity">
+              <ProductivityPointSettings />
             </ProtectedRoute>
           }
         />

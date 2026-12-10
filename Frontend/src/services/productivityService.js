@@ -11,6 +11,17 @@ export const getProductivityEmployees = () =>
 export const getProductivityTargets = (params) =>
   api.get(`${ROOT}/targets`, { params }).then((response) => response.data);
 
+export const getProductivityPointSettings = () =>
+  api.get(`${ROOT}/point-settings`).then((response) => response.data);
+
+export const saveProductivityPointSettings = (setting) =>
+  api.put(`${ROOT}/point-settings`, setting).then((response) => response.data);
+
+export const previewProductivityPointSettings = (input) =>
+  api
+    .post(`${ROOT}/point-settings/preview`, input)
+    .then((response) => response.data);
+
 export const getEmailPromotionImports = (params) =>
   api
     .get(`${ROOT}/email-marketing/promotions`, { params })

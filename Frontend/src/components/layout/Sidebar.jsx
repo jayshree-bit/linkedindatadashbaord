@@ -162,6 +162,12 @@ const navigation = [
             resource: "productivity",
             action: "edit",
           },
+          {
+            name: "KPI & Incentive points",
+            path: "/productivity/point-settings",
+            resource: "productivity",
+            actions: ["edit", "team"],
+          },
         ],
       },
     ],

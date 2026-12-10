@@ -8,8 +8,11 @@ const INCENTIVE_AMOUNTS_BY_DESIGNATION = new Map([
 const INCENTIVE_THRESHOLD = 79.99;
 import { isSmeDesignation } from "./smeKpi.js";
 import { isEmailMarketingDesignation } from "./emailMarketing.js";
+import { resolvePointSetting } from "./productivityPointSettings.js";
 
 const roundCurrency = (value) =>
+  Math.round((value + Number.EPSILON) * 100) / 100;
+const roundPoints = (value) =>
   Math.round((value + Number.EPSILON) * 100) / 100;
 export const calculateIncentivePoints = ({
   designation = "",
@@ -19,52 +22,72 @@ export const calculateIncentivePoints = ({
   emailPromotionPercentage,
   supervisionPercentage,
   deliveryIncentivePoints,
+  pointSetting = null,
 }) => {
   const productivity = Number(productivityPercentage);
   const quality = Number(qualityPercentage);
   const attendance = Number(attendancePercentage);
+  const weights = resolvePointSetting(designation, pointSetting).incentivePoints;
+  const asWeightedPoints = (percentage, weight) =>
+    Number.isFinite(percentage)
+      ? roundPoints((Math.min(Math.max(percentage, 0), 100) * weight) / 100)
+      : 0;
+  const incentiveAttendancePoints =
+    Number.isFinite(attendance) && attendance >= 90 ? weights.attendance : 0;
   if (isEmailMarketingDesignation(designation)) {
     const promotion = Number(emailPromotionPercentage);
-    const incentiveProductivityPoints = Number.isFinite(productivity)
-      ? Math.min(Math.max(productivity, 0), 100) * 0.3
-      : 0;
-    const incentiveDataPromotionPoints = Number.isFinite(promotion)
-      ? Math.min(Math.max(promotion, 0), 100) * 0.4
-      : 0;
-    const incentiveQualityPoints = Number.isFinite(quality)
-      ? Math.min(Math.max(quality, 0), 100) * 0.29
-      : 0;
-    const incentiveAttendancePoints =
-      Number.isFinite(attendance) && attendance >= 90 ? 1 : 0;
+    const incentiveProductivityPoints = asWeightedPoints(
+      productivity,
+      weights.productivity,
+    );
+    const incentiveDataPromotionPoints = asWeightedPoints(
+      promotion,
+      weights.dataPromotion,
+    );
+    const incentiveQualityPoints = asWeightedPoints(quality, weights.quality);
+    const incentiveBreakdown = {
+      productivity: incentiveProductivityPoints,
+      dataPromotion: incentiveDataPromotionPoints,
+      quality: incentiveQualityPoints,
+      attendance: incentiveAttendancePoints,
+    };
     return {
       incentiveProductivityPoints,
       incentiveDataPromotionPoints,
       incentiveQualityPoints,
       incentiveAttendancePoints,
-      finalPoints:
-        incentiveProductivityPoints +
-        incentiveDataPromotionPoints +
-        incentiveQualityPoints +
-        incentiveAttendancePoints,
+      incentiveBreakdown,
+      finalPoints: roundPoints(
+        Object.values(incentiveBreakdown).reduce(
+          (total, points) => total + points,
+          0,
+        ),
+      ),
     };
   }
   if (isSmeDesignation(designation)) {
     const supervision = Number(supervisionPercentage);
     const delivery = Number(deliveryIncentivePoints);
-    const incentiveProductivityPoints = Number.isFinite(productivity)
-      ? Math.min(Math.max(productivity, 0), 100) * 0.55
-      : 0;
-    const incentiveQualityPoints = Number.isFinite(quality)
-      ? Math.min(Math.max(quality, 0), 100) * 0.2
-      : 0;
-    const incentiveSupervisionPoints = Number.isFinite(supervision)
-      ? Math.min(Math.max(supervision, 0), 100) * 0.16
-      : 0;
-    const incentiveDeliveryPoints = Number.isFinite(delivery)
-      ? Math.min(Math.max(delivery, 0), 8)
-      : 0;
-    const incentiveAttendancePoints =
-      Number.isFinite(attendance) && attendance >= 90 ? 1 : 0;
+    const incentiveProductivityPoints = asWeightedPoints(
+      productivity,
+      weights.productivity,
+    );
+    const incentiveQualityPoints = asWeightedPoints(quality, weights.quality);
+    const incentiveSupervisionPoints = asWeightedPoints(
+      supervision,
+      weights.supervision,
+    );
+    const incentiveDeliveryPoints =
+      Number.isFinite(delivery) && weights.delivery > 0
+        ? (Math.min(Math.max(delivery, 0), 8) / 8) * weights.delivery
+        : 0;
+    const incentiveBreakdown = {
+      productivity: incentiveProductivityPoints,
+      quality: incentiveQualityPoints,
+      supervision: incentiveSupervisionPoints,
+      delivery: incentiveDeliveryPoints,
+      attendance: incentiveAttendancePoints,
+    };
 
     return {
       incentiveProductivityPoints,
@@ -72,28 +95,37 @@ export const calculateIncentivePoints = ({
       incentiveSupervisionPoints,
       incentiveDeliveryPoints,
       incentiveAttendancePoints,
-      finalPoints:
-        incentiveProductivityPoints +
-        incentiveQualityPoints +
-        incentiveSupervisionPoints +
-        incentiveDeliveryPoints +
-        incentiveAttendancePoints,
+      incentiveBreakdown,
+      finalPoints: roundPoints(
+        Object.values(incentiveBreakdown).reduce(
+          (total, points) => total + points,
+          0,
+        ),
+      ),
     };
   }
-  const productivityPoints = Number.isFinite(productivity)
-    ? Math.min(Math.max(productivity, 0), 100) * 0.59
-    : 0;
-  const qualityPoints = Number.isFinite(quality)
-    ? Math.min(Math.max(quality, 0), 100) * 0.4
-    : 0;
-  const attendancePoints =
-    Number.isFinite(attendance) && attendance >= 90 ? 1 : 0;
+  const productivityPoints = asWeightedPoints(
+    productivity,
+    weights.productivity,
+  );
+  const qualityPoints = asWeightedPoints(quality, weights.quality);
+  const incentiveBreakdown = {
+    productivity: productivityPoints,
+    quality: qualityPoints,
+    attendance: incentiveAttendancePoints,
+  };
 
   return {
     incentiveProductivityPoints: productivityPoints,
     incentiveQualityPoints: qualityPoints,
-    incentiveAttendancePoints: attendancePoints,
-    finalPoints: productivityPoints + qualityPoints + attendancePoints,
+    incentiveAttendancePoints,
+    incentiveBreakdown,
+    finalPoints: roundPoints(
+      Object.values(incentiveBreakdown).reduce(
+        (total, points) => total + points,
+        0,
+      ),
+    ),
   };
 };
 

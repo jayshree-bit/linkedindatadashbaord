@@ -17,6 +17,12 @@ router.use(authenticate);
 router.get("/employees", authorize("productivity", "view"), productivity.employees);
 router.get("/overview", authorize("productivity", "view"), productivity.overview);
 router.get("/targets", authorize("productivity", "view"), productivity.targets);
+router.get("/point-settings", productivity.getProductivityPointSettings);
+router.put("/point-settings", productivity.saveProductivityPointSettings);
+router.post(
+  "/point-settings/preview",
+  productivity.previewProductivityPointSettings,
+);
 router.get(
   "/email-marketing/promotions/template",
   authorize("productivity", "view"),

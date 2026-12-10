@@ -533,6 +533,10 @@ function EmployeePerformanceCard({
   const isSmeKpi =
     String(designation).trim().toLowerCase() ===
     "subject matter expert (sme)";
+  const managerPointMaximum =
+    Number(record.pointSetting?.kpiPoints?.manager ?? 5);
+  const learningPointMaximum =
+    Number(record.pointSetting?.kpiPoints?.learning ?? 4);
 
   const department =
     record.department || employee?.department || "Department not set";
@@ -900,13 +904,13 @@ function EmployeePerformanceCard({
             <div className="mt-4 flex flex-wrap items-end gap-2 border-t border-slate-100 pt-4 dark:border-slate-800">
               <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
                 {isResearchKpi || isSmeKpi || isEmailMarketingKpi
-                  ? "Manager points (max 5)"
+                  ? `Manager points (max ${managerPointMaximum})`
                   : "Manager points"}
                 <input
                   className={`${selectClass} w-32`}
                   type="number"
                   min="0"
-                  max={isResearchKpi || isSmeKpi || isEmailMarketingKpi ? "5" : undefined}
+                  max={managerPointMaximum}
                   step="0.01"
                   value={
                     managerPointDraft[record._id] ??
@@ -923,12 +927,12 @@ function EmployeePerformanceCard({
               </label>
               {isResearchKpi && (
                 <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  Learning points (max 4)
+                  Learning points (max {learningPointMaximum})
                   <input
                     className={`${selectClass} w-32`}
                     type="number"
                     min="0"
-                    max="4"
+                    max={learningPointMaximum}
                     step="0.01"
                     value={
                       learningPointDraft[record._id] ??
@@ -1590,12 +1594,10 @@ export function ProductivityDashboard() {
 
   const saveManagerPoints = async (record) => {
     const isResearchKpi = isResearchKpiDesignation(record.designation);
-    const isSmeKpi =
-      String(record.designation || "").trim().toLowerCase() ===
-      "subject matter expert (sme)";
-    const isEmailMarketingKpi = isEmailMarketingDesignation(
-      record.designation,
-    );
+    const managerPointMaximum =
+      Number(record.pointSetting?.kpiPoints?.manager) || 0;
+    const learningPointMaximum =
+      Number(record.pointSetting?.kpiPoints?.learning) || 0;
     const managerPoints = Number(
       managerPointDraft[record._id] ??
         record.managerPoints ??
@@ -1610,21 +1612,16 @@ export function ProductivityDashboard() {
     if (
       !Number.isFinite(managerPoints) ||
       managerPoints < 0 ||
-      ((isResearchKpi || isSmeKpi || isEmailMarketingKpi) &&
-        managerPoints > 5) ||
+      managerPoints > managerPointMaximum ||
       (isResearchKpi &&
         (!Number.isFinite(learningPoints) ||
           learningPoints < 0 ||
-          learningPoints > 4))
+          learningPoints > learningPointMaximum))
     ) {
       setScoreError(
         isResearchKpi
-          ? "Research and Lead Generation points must be between 0 and 5 for Manager and 0 and 4 for Learning."
-          : isSmeKpi
-            ? "SME manager points must be between 0 and 5."
-            : isEmailMarketingKpi
-              ? "Email Marketing manager points must be between 0 and 5."
-            : "Manager points must be a non-negative number."
+          ? `Research and Lead Generation points cannot exceed ${managerPointMaximum} manager points or ${learningPointMaximum} learning points.`
+          : `Manager points must be between 0 and ${managerPointMaximum}.`
       );
       return;
     }
@@ -2286,7 +2283,7 @@ export function ProductivityDashboard() {
                                   className={`${selectClass} w-24 !px-2 !py-1`}
                                   type="number"
                                   min="0"
-                                  max="5"
+                                  max={Number(record.pointSetting?.kpiPoints?.manager ?? 5)}
                                   step="0.01"
                                   value={
                                     managerPointDraft[record._id] ??
@@ -2307,7 +2304,7 @@ export function ProductivityDashboard() {
                                     className={`${selectClass} w-24 !px-2 !py-1`}
                                     type="number"
                                     min="0"
-                                    max="5"
+                                    max={Number(record.pointSetting?.kpiPoints?.manager ?? 5)}
                                     step="0.01"
                                     value={
                                       managerPointDraft[record._id] ??
@@ -2326,7 +2323,7 @@ export function ProductivityDashboard() {
                                     className={`${selectClass} w-24 !px-2 !py-1`}
                                     type="number"
                                     min="0"
-                                    max="4"
+                                    max={Number(record.pointSetting?.kpiPoints?.learning ?? 4)}
                                     step="0.01"
                                     value={
                                       learningPointDraft[record._id] ??
