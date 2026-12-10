@@ -674,16 +674,16 @@ export default function EmailMarketingProductivity() {
                     Re-importing the same workbook is prevented.
                   </p>
                   <p>
-                    Every non-empty row must have a Date matching the current
-                    CDQA shift date (Asia/Kolkata).
+                    The Date in the first non-empty row sets the workbook
+                    shift date and is applied to every imported row.
                   </p>
                   <p>
-                    Email Address is required and must be unique in this
-                    workbook and all previous Email Promotion imports for this
-                    employee.
+                    Email Address is required, but may repeat in this workbook
+                    or previous imports.
                   </p>
                   <p>
-                    The selected month and year must match the shift date.
+                    The selected month and year must match the Date in the
+                    workbook.
                   </p>
                 </div>
                 <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed border-indigo-200 px-3 py-2 dark:border-indigo-500/30">
@@ -904,7 +904,7 @@ export default function EmailMarketingProductivity() {
             <p className="text-sm text-slate-500">
               {!selectedImportId
                 ? "Select a workbook to view its data rows."
-                : "This older import has no saved rows. Re-upload the same workbook to populate its grid without double-counting; its Dates must match the original shift date."}
+                : "This older import has no saved rows. Re-upload the same workbook to populate its grid without double-counting; the first non-empty row Date sets its shift date."}
             </p>
           </div>
         )}

@@ -72,7 +72,7 @@ const cellDisplayValue = (value) => {
   return String(normalized).trim();
 };
 
-export const parseEmailPromotionWorkbook = (buffer, expectedShiftDate) => {
+export const parseEmailPromotionWorkbook = (buffer) => {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
     const error = new Error("The uploaded promotion workbook is empty or invalid.");
     error.status = 400;
@@ -137,43 +137,43 @@ export const parseEmailPromotionWorkbook = (buffer, expectedShiftDate) => {
   const records = [];
   const dateErrors = [];
   const emailErrors = [];
-  const seenEmails = new Set();
+  let shiftDate = null;
+  let firstNonEmptyRowSeen = false;
   dataRows.forEach((row, index) => {
     if (!isNonEmptyRow(row)) return;
     const rowNumber = index + 2;
+    const date = parseDateValue(row[dateIndex]);
+    if (!firstNonEmptyRowSeen) {
+      firstNonEmptyRowSeen = true;
+      if (!date) {
+        dateErrors.push(
+          `row ${rowNumber} must have a valid Date to set the workbook shift date`,
+        );
+      } else {
+        shiftDate = date;
+      }
+    }
+
     const emailAddress = cellDisplayValue(row[emailIndex]).toLowerCase();
     if (!emailAddress) {
       emailErrors.push(`row ${rowNumber} is missing Email Address`);
-    } else if (seenEmails.has(emailAddress)) {
-      emailErrors.push(`row ${rowNumber} repeats Email Address ${emailAddress}`);
-    } else {
-      seenEmails.add(emailAddress);
     }
 
-    const date = parseDateValue(row[dateIndex]);
-    if (!date) {
-      dateErrors.push(`row ${rowNumber} has a missing or invalid Date`);
-      return;
-    }
-    if (date !== expectedShiftDate) {
-      dateErrors.push(`row ${rowNumber} has Date ${date}`);
-      return;
-    }
     records.push({
       rowNumber,
       emailAddress,
+      shiftDate,
       values: rows[0].map((_, columnIndex) =>
         columnIndex === dateIndex
-          ? date
+          ? shiftDate || ""
           : cellDisplayValue(row[columnIndex]),
       ),
     });
   });
   if (dateErrors.length) {
     const examples = dateErrors.slice(0, 5).join("; ");
-    const remaining = dateErrors.length - 5;
     const error = new Error(
-      `Every non-empty row must have Date ${expectedShiftDate}, matching the required CDQA shift date (Asia/Kolkata). ${examples}${remaining > 0 ? `; and ${remaining} more row(s)` : ""}.`,
+      `The first non-empty row must have a valid Date to set the workbook shift date. ${examples}.`,
     );
     error.status = 400;
     throw error;
@@ -182,7 +182,7 @@ export const parseEmailPromotionWorkbook = (buffer, expectedShiftDate) => {
     const examples = emailErrors.slice(0, 5).join("; ");
     const remaining = emailErrors.length - 5;
     const error = new Error(
-      `Every non-empty row must have a unique Email Address within the workbook. ${examples}${remaining > 0 ? `; and ${remaining} more row(s)` : ""}.`,
+      `Every non-empty row must have an Email Address. ${examples}${remaining > 0 ? `; and ${remaining} more row(s)` : ""}.`,
     );
     error.status = 400;
     throw error;
@@ -197,5 +197,6 @@ export const parseEmailPromotionWorkbook = (buffer, expectedShiftDate) => {
     columns: rows[0].map((header) => String(cellValue(header) ?? "").trim()),
     records,
     rowCount: records.length,
+    shiftDate,
   };
 };

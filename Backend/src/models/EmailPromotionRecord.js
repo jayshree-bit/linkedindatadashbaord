@@ -24,9 +24,5 @@ const emailPromotionRecordSchema = new mongoose.Schema(
 
 emailPromotionRecordSchema.index({ importId: 1, rowNumber: 1 }, { unique: true });
 emailPromotionRecordSchema.index({ employeeId: 1, month: 1, year: 1, shiftDate: -1 });
-emailPromotionRecordSchema.index(
-  { employeeId: 1, month: 1, year: 1, emailAddress: 1 },
-  { unique: true },
-);
 
 export default mongoose.model("EmailPromotionRecord", emailPromotionRecordSchema);

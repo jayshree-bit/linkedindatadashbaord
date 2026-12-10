@@ -61,48 +61,12 @@ const saveEmailPromotionRecords = async ({
         employeeId,
         month,
         year,
-        shiftDate,
+        shiftDate: promotionRecord.shiftDate || shiftDate,
         rowNumber: promotionRecord.rowNumber,
         emailAddress: promotionRecord.emailAddress,
         values: promotionRecord.values,
       })),
     );
-  }
-};
-
-const ensureNoPreviouslyImportedPromotionEmails = async ({
-  employeeId,
-  records,
-}) => {
-  const rowsByEmail = new Map();
-  for (const record of records) {
-    const rowNumbers = rowsByEmail.get(record.emailAddress) || [];
-    rowNumbers.push(record.rowNumber);
-    rowsByEmail.set(record.emailAddress, rowNumbers);
-  }
-  const emails = [...rowsByEmail.keys()];
-  const duplicateEmails = new Set();
-  for (let offset = 0; offset < emails.length; offset += 1000) {
-    const matches = await EmailPromotionRecord.distinct("emailAddress", {
-      employeeId,
-      emailAddress: { $in: emails.slice(offset, offset + 1000) },
-    });
-    matches.forEach((email) => duplicateEmails.add(email));
-  }
-  if (duplicateEmails.size) {
-    const examples = [...duplicateEmails]
-      .slice(0, 5)
-      .map(
-        (email) =>
-          `${email} (workbook row${rowsByEmail.get(email).length > 1 ? "s" : ""} ${rowsByEmail.get(email).join(", ")})`,
-      )
-      .join("; ");
-    const remaining = duplicateEmails.size - 5;
-    const error = new Error(
-      `Email Address values already imported for this employee: ${examples}${remaining > 0 ? `; and ${remaining} more` : ""}.`,
-    );
-    error.status = 409;
-    throw error;
   }
 };
 
@@ -457,12 +421,12 @@ export const downloadEmailPromotionTemplate = withErrorHandling(
         "Include Date and Email Address headers; every non-empty row must have a valid Date and Email Address.",
       ],
       [
-        "Each Date must match the current CDQA shift date in Asia/Kolkata; mismatched dates are rejected.",
+        "The Date in the first non-empty row determines the workbook shift date. This date is applied to every imported row.",
       ],
       [
-        "Email Address must be unique within the workbook and all previous Email Promotion imports for this employee.",
+        "Email Address is required, but may repeat within this workbook or in previous imports.",
       ],
-      ["The selected month and year must also match that shift date."],
+      ["The selected month and year must match the Date in the workbook."],
       ["Blank rows are ignored. Each non-empty row counts as one promotion."],
     ]);
     instructions.getColumn(1).width = 100;
@@ -700,8 +664,6 @@ export const uploadEmailPromotionWorkbook = withErrorHandling(
       throw error;
     }
     const { month, year } = parseMonthYear(req.body?.month, req.body?.year);
-    const uploadedAt = new Date();
-    const currentShiftDate = productivity.getShiftDate(uploadedAt);
     const employee = await getEmailMarketingUploadTarget(
       req,
       req.body?.employeeId,
@@ -723,25 +685,16 @@ export const uploadEmailPromotionWorkbook = withErrorHandling(
       error.status = 409;
       throw error;
     }
-    const shiftDate = duplicate
-      ? duplicate.shiftDate ||
-        productivity.getShiftDate(duplicate.createdAt || uploadedAt)
-      : currentShiftDate;
+    const { columns, records, rowCount, shiftDate } =
+      parseEmailPromotionWorkbook(req.file.buffer);
     const [shiftYear, shiftMonth] = shiftDate.split("-").map(Number);
     if (month !== shiftMonth || year !== shiftYear) {
-      const expectedLabel = duplicate
-        ? "the workbook's original CDQA shift date"
-        : "the current CDQA shift date";
       const error = new Error(
-        `The selected month and year must match ${expectedLabel} ${shiftDate} (Asia/Kolkata).`,
+        `The selected month and year must match the workbook Date ${shiftDate}.`,
       );
       error.status = 400;
       throw error;
     }
-    const { columns, records, rowCount } = parseEmailPromotionWorkbook(
-      req.file.buffer,
-      shiftDate,
-    );
     if (duplicate) {
       try {
         await saveEmailPromotionRecords({
@@ -776,10 +729,6 @@ export const uploadEmailPromotionWorkbook = withErrorHandling(
       }
     }
 
-    await ensureNoPreviouslyImportedPromotionEmails({
-      employeeId: employee._id,
-      records,
-    });
     const uploadedByName =
       req.user.name || req.user.username || req.user.email || "Unknown";
     const importId = new mongoose.Types.ObjectId();
