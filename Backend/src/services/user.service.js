@@ -17,6 +17,7 @@ const permissionResources = [
   "cd",
   "abm",
   "productivity",
+  "qualityManagement",
   "user",
 ];
 const permissionActions = ["view", "edit", "team"];
@@ -39,9 +40,9 @@ export const normalizePermissionOverrides = (overrides = {}) => {
       if (!permissionActions.includes(action)) {
         fail(`Unknown permission action: ${action}.`);
       }
-      if (action === "team" && resource !== "productivity") {
+      if (action === "team" && !["productivity", "qualityManagement"].includes(resource)) {
         if (value === null) continue;
-        fail("Team access is only available for productivity.");
+        fail("Team access is only available for productivity and quality management.");
       }
       if (value !== null && typeof value !== "boolean") {
         fail(`${resource} ${action} override must be Allow, Deny, or Inherit.`);
@@ -60,7 +61,9 @@ export const normalizePermissionOverrides = (overrides = {}) => {
     }
     if (resourceOverrides.view === false) {
       resourceOverrides.edit = false;
-      if (resource === "productivity") resourceOverrides.team = false;
+      if (["productivity", "qualityManagement"].includes(resource)) {
+        resourceOverrides.team = false;
+      }
     }
     if (Object.keys(resourceOverrides).length) {
       normalized[resource] = resourceOverrides;

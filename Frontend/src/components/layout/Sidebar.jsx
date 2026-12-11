@@ -60,7 +60,7 @@ const navigation = [
     ],
   },
   {
-    label: "Productivity Operations workspace",
+    label: "Productivity ",
     items: [
       {
         name: "Productivity",
@@ -195,6 +195,24 @@ const navigation = [
     ],
   },
   {
+    label: "Quality Operations",
+    items: [
+      {
+        name: "Quality Management",
+        path: "/quality-management",
+        icon: ClipboardCheck,
+        resource: "qualityManagement",
+        designations: [
+          "Assistant Manager – Quality",
+          "Quality Analyst",
+          "Senior Quality Analyst",
+        ],
+        teamPermissionDesignation: "Assistant Manager – Quality",
+        allowedRoles: ["Admin"],
+      },
+    ],
+  },
+  {
     label: "Administration",
     items: [
       { name: "User management", path: "/users", icon: Users, resource: "user" },
@@ -219,6 +237,8 @@ export default function Sidebar({
 
   const workspaceTitle = location.pathname.startsWith("/productivity")
     ? "Productivity"
+    : location.pathname.startsWith("/quality-management")
+      ? "Quality Management"
     : location.pathname.startsWith("/quality-console")
       ? "Quality Console"
     : "MIS Database";
@@ -356,6 +376,13 @@ export default function Sidebar({
               }))
               .filter(
                 (item) =>
+                  (!item.designations ||
+                    item.designations.includes(user?.designation) ||
+                    item.allowedRoles?.includes(user?.role?.name)) &&
+                  (!item.teamPermissionDesignation ||
+                    user?.designation !== item.teamPermissionDesignation ||
+                    can(user, item.resource, "team") ||
+                    item.allowedRoles?.includes(user?.role?.name)) &&
                   (!item.designation ||
                     String(user?.designation || "").trim().toLowerCase() ===
                       item.designation.toLowerCase() ||

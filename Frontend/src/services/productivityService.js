@@ -46,6 +46,25 @@ export const uploadEmailPromotionWorkbook = (
     .then((response) => response.data);
 };
 
+export const getQualityNewsletterHandoffs = () =>
+  api
+    .get(`${ROOT}/email-marketing/newsletter-handoffs`)
+    .then((response) => response.data);
+
+export const getQualityNewsletterHandoffRows = (handoffId, params = {}) =>
+  api
+    .get(`${ROOT}/email-marketing/newsletter-handoffs/${handoffId}/rows`, {
+      params,
+    })
+    .then((response) => response.data);
+
+export const downloadQualityNewsletterHandoff = (handoffId) =>
+  api
+    .get(`${ROOT}/email-marketing/newsletter-handoffs/${handoffId}/download`, {
+      responseType: "blob",
+    })
+    .then((response) => response.data);
+
 export const downloadEmailPromotionTemplate = () =>
   api
     .get(`${ROOT}/email-marketing/promotions/template`, {

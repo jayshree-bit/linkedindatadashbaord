@@ -32,10 +32,18 @@ import SmeProductivity from "./pages/SmeProductivity";
 import SmeTeam from "./pages/SmeTeam";
 import EmailMarketingProductivity from "./pages/EmailMarketingProductivity";
 import QualityConsolePage from "./pages/QualityConsolePage";
+import QualityManagementPage from "./pages/QualityManagementPage";
 
 const getLandingPath = (user) => {
   const isStandardUser = user?.role?.name?.toLowerCase() === "user";
+  const isQualityEmployee = ["Quality Analyst", "Senior Quality Analyst"].includes(
+    user?.designation,
+  ) || (
+    user?.designation === "Assistant Manager – Quality" &&
+    can(user, "qualityManagement", "team")
+  );
   const routes = [
+    ...(isQualityEmployee ? [["qualityManagement", "/quality-management"]] : []),
     ...(isStandardUser ? [["productivity", "/productivity/dashboard"]] : []),
     ["dashboard", "/dashboard"],
     ["prospect", "/prospects/viewall"],
@@ -176,6 +184,23 @@ export default function App() {
           element={
             <ProtectedRoute resource="qualityConsole">
               <QualityConsolePage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/quality-management"
+          element={
+            <ProtectedRoute
+              resource="qualityManagement"
+              designations={[
+                "Assistant Manager – Quality",
+                "Quality Analyst",
+                "Senior Quality Analyst",
+              ]}
+              teamPermissionDesignation="Assistant Manager – Quality"
+              allowedRoles={["Admin"]}
+            >
+              <QualityManagementPage />
             </ProtectedRoute>
           }
         />

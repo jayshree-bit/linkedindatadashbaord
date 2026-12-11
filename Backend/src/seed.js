@@ -6,10 +6,10 @@ import Company from './models/Company.js';
 
 const P = (view, edit) => ({ view, edit });
 const roles = [
-  { name: 'Admin',   permissions: { dashboard: P(true, false), prospect: P(true, true),  company: P(true, true),  cdqa: P(true, true),  cd: P(true, true), qualityConsole: P(true, true), abm: P(true, true),  productivity: { ...P(true, true), team: true }, user: P(true, true) } },
-  { name: 'Manager', permissions: { dashboard: P(true, false), prospect: P(true, true),  company: P(true, true),  cdqa: P(true, true),  cd: P(true, true), qualityConsole: P(true, true), abm: P(true, true),  productivity: { ...P(true, false), team: true }, user: P(false, false) } },
-  { name: 'User',    permissions: { dashboard: P(false, false), prospect: P(true, false), company: P(true, false), cdqa: P(true, false), cd: P(true, false), qualityConsole: P(true, false), abm: P(true, false), productivity: { ...P(true, false), team: false }, user: P(false, false) } },
-  { name: 'Quality', permissions: { dashboard: P(false, false), prospect: P(false, false), company: P(false, false), cdqa: P(false, false), cd: P(false, false), qualityConsole: P(true, true), abm: P(false, false), productivity: { ...P(false, false), team: false }, user: P(false, false) } },
+  { name: 'Admin',   permissions: { dashboard: P(true, false), prospect: P(true, true),  company: P(true, true),  cdqa: P(true, true),  cd: P(true, true), qualityConsole: P(true, true), qualityManagement: { ...P(true, true), team: true }, abm: P(true, true),  productivity: { ...P(true, true), team: true }, user: P(true, true) } },
+  { name: 'Manager', permissions: { dashboard: P(true, false), prospect: P(true, true),  company: P(true, true),  cdqa: P(true, true),  cd: P(true, true), qualityConsole: P(true, true), qualityManagement: { ...P(true, false), team: true }, abm: P(true, true),  productivity: { ...P(true, false), team: true }, user: P(false, false) } },
+  { name: 'User',    permissions: { dashboard: P(false, false), prospect: P(true, false), company: P(true, false), cdqa: P(true, false), cd: P(true, false), qualityConsole: P(true, false), qualityManagement: { ...P(true, false), team: false }, abm: P(true, false), productivity: { ...P(true, false), team: false }, user: P(false, false) } },
+  { name: 'Quality', permissions: { dashboard: P(false, false), prospect: P(false, false), company: P(false, false), cdqa: P(false, false), cd: P(false, false), qualityConsole: P(true, true), qualityManagement: { ...P(true, false), team: false }, abm: P(false, false), productivity: { ...P(false, false), team: false }, user: P(false, false) } },
 ];
 
 export const seed = async () => {
@@ -27,6 +27,14 @@ export const seed = async () => {
     await Role.updateOne(
       { name: r.name, 'permissions.productivity.team': { $exists: false } },
       { $set: { 'permissions.productivity.team': r.permissions.productivity.team } },
+    );
+    await Role.updateOne(
+      { name: r.name, 'permissions.qualityManagement': { $exists: false } },
+      { $set: { 'permissions.qualityManagement': r.permissions.qualityManagement } },
+    );
+    await Role.updateOne(
+      { name: r.name, 'permissions.qualityManagement.team': { $exists: false } },
+      { $set: { 'permissions.qualityManagement.team': r.permissions.qualityManagement.team } },
     );
     await Role.updateOne(
       { name: r.name, 'permissions.cdqa': { $exists: false } },

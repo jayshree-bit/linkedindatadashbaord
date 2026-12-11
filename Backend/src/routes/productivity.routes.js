@@ -38,6 +38,21 @@ router.get(
   authorize("productivity", "view"),
   productivity.getEmailPromotionRecords,
 );
+router.get(
+  "/email-marketing/newsletter-handoffs",
+  authorize("productivity", "view"),
+  productivity.getQualityNewsletterHandoffs,
+);
+router.get(
+  "/email-marketing/newsletter-handoffs/:handoffId/rows",
+  authorize("productivity", "view"),
+  productivity.getQualityNewsletterHandoffRows,
+);
+router.get(
+  "/email-marketing/newsletter-handoffs/:handoffId/download",
+  authorize("productivity", "view"),
+  productivity.downloadQualityNewsletterHandoff,
+);
 router.post(
   "/email-marketing/promotions",
   authorize("productivity", "view"),

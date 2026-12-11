@@ -10,6 +10,7 @@ import {
   isResearchKpiDesignation,
 } from "../utils/productivity";
 import { isEmailMarketingDesignation } from "../utils/emailMarketing";
+import { getQualityMonthlyScores } from "../services/qualityManagementService";
 
 const getCurrentIstPeriod = () => {
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -60,6 +61,7 @@ export default function ProductivityEmployeeDetails() {
   const [yearInput, setYearInput] = useState(String(initialYear));
   const [employeeReport, setEmployeeReport] = useState(null);
   const [monthlyScore, setMonthlyScore] = useState(null);
+  const [qualityScore, setQualityScore] = useState(null);
   const [configuredTarget, setConfiguredTarget] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -70,13 +72,21 @@ export default function ProductivityEmployeeDetails() {
     setError("");
     setEmployeeReport(null);
     setMonthlyScore(null);
+    setQualityScore(null);
     setConfiguredTarget(null);
     Promise.all([
       getProductivityOverview({ employeeId, month, year }),
       recalculateMonthlyProductivityScores({ employeeId, month, year }),
       getProductivityTargets({ employeeId, month, year }),
+      getQualityMonthlyScores({ month, year })
+        .then((rows) =>
+          rows.find((row) =>
+            String(row.employeeId?._id || row.employeeId) === employeeId,
+          ) || null,
+        )
+        .catch(() => null),
     ])
-      .then(([report, scoreReport, targets]) => {
+      .then(([report, scoreReport, targets, qualityMonthlyScore]) => {
         if (!active) return;
         const selected =
           report.employeeReports?.find(
@@ -91,6 +101,7 @@ export default function ProductivityEmployeeDetails() {
             (score) => String(score.employeeId) === employeeId,
           ) || null,
         );
+        setQualityScore(qualityMonthlyScore);
         setConfiguredTarget(targets[0] || null);
       })
       .catch((requestError) => {
@@ -120,6 +131,9 @@ export default function ProductivityEmployeeDetails() {
   const isEmailMarketingKpi = isEmailMarketingDesignation(
     monthlyScore?.designation || employeeReport?.designation,
   );
+  const isQualityAnalyst =
+    String(monthlyScore?.designation || employeeReport?.designation || "")
+      .trim() === "Quality Analyst";
   const deliveryPercentage = getSmeDeliveryPercentage(monthlyScore);
   const netWorkingDays =
     getFiniteNumber(monthlyScore?.netDays) ??
@@ -312,6 +326,37 @@ export default function ProductivityEmployeeDetails() {
               </article>
             ))}
           </section>
+
+          {isQualityAnalyst && (
+            <section className={cardClass}>
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                Quality Analyst KPI and incentive · {month}/{year}
+              </h2>
+              {qualityScore ? (
+                <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {[
+                    ["Quality KPI final points", `${formatNumber(qualityScore.kpiPoints)} / 100`],
+                    ["Quality incentive final points", `${formatNumber(qualityScore.incentivePoints)} / 100`],
+                    ["Calculated incentive", formatNumber(qualityScore.incentiveAmount)],
+                    ["Delivery", `${formatNumber(qualityScore.metrics?.deliveryPercentage)}% · ${formatNumber(qualityScore.metrics?.components?.delivery)} points`],
+                    ["Accuracy", `${formatNumber(qualityScore.metrics?.accuracyPercentage)}% · ${formatNumber(qualityScore.metrics?.components?.accuracy)} points`],
+                    ["Escalations", `${formatNumber(qualityScore.metrics?.confirmedEscalations)} confirmed · ${formatNumber(qualityScore.metrics?.components?.escalation)} points`],
+                    ["Ad-hoc tasks", `${formatNumber(qualityScore.metrics?.completedAdHocTasks)} · ${formatNumber(qualityScore.metrics?.components?.adHocTasks)} points`],
+                    ["File auditing", `${formatNumber(qualityScore.metrics?.auditedLeads)} / ${formatNumber(qualityScore.metrics?.auditTarget)} · ${formatNumber(qualityScore.metrics?.components?.fileAuditing)} points`],
+                    ["Attendance", `${formatNumber(qualityScore.metrics?.attendancePercentage)}% · ${formatNumber(qualityScore.metrics?.components?.attendance)} points`],
+                    ["RA feedback KPI", `${formatNumber(qualityScore.metrics?.feedbackKpi?.points)} / ${formatNumber(qualityScore.metrics?.feedbackKpi?.maxPoints)} points`],
+                  ].map(([label, value]) => (
+                    <article key={label} className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800">
+                      <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">{label}</p>
+                      <p className="mt-2 text-lg font-bold text-slate-900 dark:text-white">{value}</p>
+                    </article>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">No Quality Analyst monthly score is available for this month.</p>
+              )}
+            </section>
+          )}
 
           {isResearchKpi && (
             <section className={cardClass}>

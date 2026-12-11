@@ -1,6 +1,7 @@
 import ExcelJS from "exceljs";
+import XLSX from "@e965/xlsx";
 import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import mongoose from "mongoose";
 import path from "node:path";
 import EmailMarketingEvidence from "../models/EmailMarketingEvidence.js";
@@ -12,6 +13,7 @@ import ProductivityMonthlyScore from "../models/ProductivityMonthlyScore.js";
 import ProductivityPointSetting from "../models/ProductivityPointSetting.js";
 import SmeAdhocTask from "../models/SmeAdhocTask.js";
 import ProductivityAttendanceRecord from "../models/ProductivityAttendanceRecord.js";
+import QualityNewsletterHandoff from "../models/QualityNewsletterHandoff.js";
 import User from "../models/User.js";
 import * as productivity from "../services/productivity.service.js";
 import * as productivityScores from "../services/productivityScore.service.js";
@@ -603,6 +605,128 @@ export const previewProductivityPointSettings = withErrorHandling(
     });
   },
 );
+
+export const getQualityNewsletterHandoffs = withErrorHandling(async (req, res) => {
+  const isRecipient = req.user.designation === "Email Marketing Executive";
+  const isManager = hasTeamAccess(req.user);
+  const query = isRecipient
+    ? { recipientId: req.user._id }
+    : isManager
+      ? {}
+      : { recipientId: req.user._id };
+  const handoffs = await QualityNewsletterHandoff.find(query)
+    .populate("recipientId", "name username email employeeCode designation")
+    .populate("sentBy", "name username email employeeCode designation")
+    .populate("assignmentId")
+    .populate("fileId")
+    .sort("-sentAt")
+    .lean();
+  res.json(handoffs);
+});
+
+export const getQualityNewsletterHandoffRows = withErrorHandling(async (req, res) => {
+  const handoff = await QualityNewsletterHandoff.findById(req.params.handoffId);
+  if (!handoff) {
+    const error = new Error("Newsletter/Data Promotion file not found.");
+    error.status = 404;
+    throw error;
+  }
+  const canView =
+    req.user._id.toString() === handoff.recipientId.toString() ||
+    hasTeamAccess(req.user);
+  if (!canView) {
+    const error = new Error("You can only view files assigned to you.");
+    error.status = 403;
+    throw error;
+  }
+  const storageDir = path.resolve("uploads", "quality-management");
+  const resolvedPath = path.resolve(storageDir, handoff.storageKey);
+  if (path.dirname(resolvedPath) !== storageDir) {
+    const error = new Error("Invalid stored file path.");
+    error.status = 500;
+    throw error;
+  }
+  const buffer = await readFile(resolvedPath);
+  const workbook = XLSX.read(buffer, { type: "buffer", cellDates: false });
+  const sheetName = workbook.SheetNames[0];
+  if (!sheetName) {
+    const error = new Error("The stored workbook has no worksheet.");
+    error.status = 500;
+    throw error;
+  }
+  const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
+    header: 1,
+    blankrows: false,
+    raw: true,
+  });
+  const offset = Math.max(0, Number(req.query.offset) || 0);
+  const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 200));
+  const columnNames = (rows[0] || []).map(
+    (value, index) => String(value || `Column ${index + 1}`).trim(),
+  );
+  const leadRows = rows.slice(1).filter((row) =>
+    Array.isArray(row) &&
+    row.some((value) => value !== null && value !== undefined && String(value).trim() !== ""),
+  );
+  const pageRows = leadRows.slice(offset, offset + limit).map((row, rowIndex) => {
+    const output = { id: offset + rowIndex + 1 };
+    columnNames.forEach((_, columnIndex) => {
+      const value = row[columnIndex];
+      output[`column_${columnIndex}`] =
+        value == null ? "" : typeof value === "object" ? JSON.stringify(value) : value;
+    });
+    return output;
+  });
+  res.json({
+    handoffId: handoff._id,
+    campaignName: handoff.campaignName,
+    offset,
+    limit,
+    columns: columnNames.map((name, index) => ({
+      key: `column_${index}`,
+      name: name || `Column ${index + 1}`,
+      minWidth: 140,
+    })),
+    rows: pageRows,
+    hasMore: offset + pageRows.length < leadRows.length,
+  });
+});
+
+export const downloadQualityNewsletterHandoff = withErrorHandling(async (req, res) => {
+  const handoff = await QualityNewsletterHandoff.findById(req.params.handoffId);
+  if (!handoff) {
+    const error = new Error("Newsletter/Data Promotion file not found.");
+    error.status = 404;
+    throw error;
+  }
+  const canDownload =
+    req.user._id.toString() === handoff.recipientId.toString() ||
+    hasTeamAccess(req.user);
+  if (!canDownload) {
+    const error = new Error("You can only download files assigned to you.");
+    error.status = 403;
+    throw error;
+  }
+  const storageDir = path.resolve("uploads", "quality-management");
+  const resolvedPath = path.resolve(storageDir, handoff.storageKey);
+  if (path.dirname(resolvedPath) !== storageDir) {
+    const error = new Error("Invalid stored file path.");
+    error.status = 500;
+    throw error;
+  }
+  const buffer = await readFile(resolvedPath);
+  const now = new Date();
+  handoff.downloadedAt ||= now;
+  handoff.lastDownloadedAt = now;
+  handoff.downloadCount += 1;
+  await handoff.save();
+  res.setHeader("Content-Type", "application/octet-stream");
+  res.setHeader(
+    "Content-Disposition",
+    `attachment; filename="${handoff.originalName.replace(/["\\]/g, "_")}"`,
+  );
+  res.send(buffer);
+});
 
 export const downloadEmailPromotionTemplate = withErrorHandling(
   async (_req, res) => {

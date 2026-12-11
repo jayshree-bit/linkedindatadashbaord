@@ -9,6 +9,10 @@ const roleSchema = new mongoose.Schema({
     cdqa: perm,
     cd: perm,
     qualityConsole: perm,
+    qualityManagement: {
+      ...perm,
+      team: { type: Boolean, default: false },
+    },
     abm: perm,
     productivity: {
       ...perm,

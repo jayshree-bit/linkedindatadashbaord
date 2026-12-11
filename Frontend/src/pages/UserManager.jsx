@@ -25,6 +25,7 @@ const RESOURCES = [
   "cdqa",
   "cd",
   "qualityConsole",
+  "qualityManagement",
   "abm",
   "productivity",
   "user",
@@ -36,12 +37,15 @@ const RESOURCE_LABELS = {
   cdqa: "CDQA",
   cd: "CD",
   qualityConsole: "Quality Console",
+  qualityManagement: "Quality Management",
   abm: "ABM",
   productivity: "Productivity",
   user: "User management",
 };
 const getPermissionActions = (resource) =>
-  resource === "productivity" ? ["view", "edit", "team"] : ["view", "edit"];
+  ["productivity", "qualityManagement"].includes(resource)
+    ? ["view", "edit", "team"]
+    : ["view", "edit"];
 const generatedUsernameBase = (name, email) => {
   const source = (name?.trim() || email?.trim().split("@")[0] || "user")
     .normalize("NFKD")
@@ -247,7 +251,9 @@ function PermissionOverridesEditor({ value = {}, onChange, idPrefix }) {
     }
     if (action === "view" && override === false) {
       resourceOverrides.edit = false;
-      if (resource === "productivity") resourceOverrides.team = false;
+      if (["productivity", "qualityManagement"].includes(resource)) {
+        resourceOverrides.team = false;
+      }
     }
 
     if (Object.keys(resourceOverrides).length) {
@@ -309,7 +315,7 @@ function PermissionOverridesEditor({ value = {}, onChange, idPrefix }) {
                     </td>
                   );
                 })}
-                {resource !== "productivity" && (
+                {!["productivity", "qualityManagement"].includes(resource) && (
                   <td className="px-4 py-2" aria-hidden="true" />
                 )}
               </tr>
@@ -841,7 +847,9 @@ export default function UserManager() {
     // View access cannot be disabled while edit or team access is enabled.
     if (action === "view" && !permissions[resource].view) {
       permissions[resource].edit = false;
-      if (resource === "productivity") permissions[resource].team = false;
+      if (["productivity", "qualityManagement"].includes(resource)) {
+        permissions[resource].team = false;
+      }
     }
 
     const result = await dispatch(
@@ -1749,7 +1757,7 @@ export default function UserManager() {
           <SectionHeading
             eyebrow="Access control"
             title="Role permissions"
-            description="Control resource access by role, including team productivity."
+            description="Control role access, including team productivity and Quality Management."
             count={roles.length}
           />
         </div>

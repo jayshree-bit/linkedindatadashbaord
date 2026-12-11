@@ -34,6 +34,7 @@ import {
   updateMonthlyManagerPoints,
 } from "../services/productivityService";
 import { getQualityConsoleStatusSummaryApi } from "../services/qualityConsoleService";
+import { getQualityMonthlyScores } from "../services/qualityManagementService";
 import { Users, TrendingUp, Target, Wallet } from "lucide-react";
 
 // ======================================================
@@ -157,6 +158,16 @@ const DESIGNATION_GROUPS = [
     designations: ["Subject Matter Expert (SME)"],
   },
   {
+    id: "quality",
+    label: "Quality & Performance",
+    shortLabel: "Quality",
+    designations: [
+      "Quality Analyst",
+      "Assistant Manager – Quality",
+      "Senior Quality Analyst",
+    ],
+  },
+  {
     id: "other",
     label: "Other",
     shortLabel: "Other",
@@ -207,6 +218,72 @@ const formatNumber = (value) => {
     : number.toLocaleString(undefined, {
         maximumFractionDigits: 2,
       });
+};
+
+const POINT_CATEGORY_LABELS = {
+  productivity: "Productivity / CDQA",
+  dataPromotion: "Data promotion",
+  quality: "Quality",
+  attendance: "Attendance",
+  learning: "Learning",
+  manager: "Manager",
+  supervision: "Supervision",
+  delivery: "Delivery",
+  adhoc: "Ad-hoc tasks",
+};
+
+const getMonthlyPointRows = (record, type) => {
+  const isIncentive = type === "incentive";
+  const weights = isIncentive
+    ? record.pointSetting?.incentivePoints || {}
+    : record.pointSetting?.kpiPoints || {};
+  const kpiBreakdown = record.kpiBreakdown || {};
+  const pointsByCategory = isIncentive
+    ? {
+        productivity: record.incentiveProductivityPoints,
+        dataPromotion: record.incentiveDataPromotionPoints,
+        quality: record.incentiveQualityPoints,
+        attendance: record.incentiveAttendancePoints,
+        supervision: record.incentiveSupervisionPoints,
+        delivery: record.incentiveDeliveryPoints,
+      }
+    : {
+        productivity: kpiBreakdown.productivity ?? record.productivityPoints,
+        dataPromotion: kpiBreakdown.dataPromotion ?? record.dataPromotionPoints,
+        quality: kpiBreakdown.quality ?? record.qualityPoints,
+        attendance: kpiBreakdown.attendance ?? record.attendancePoints,
+        learning: kpiBreakdown.learning ?? record.learningPoints,
+        manager: kpiBreakdown.manager ?? record.managerPoints,
+        supervision: kpiBreakdown.supervision ?? record.supervisionPoints,
+        delivery: kpiBreakdown.delivery ?? record.deliveryKpiPoints,
+        adhoc: kpiBreakdown.adhoc ?? record.adhocTaskPoints,
+      };
+  const percentagesByCategory = {
+    productivity: record.productivityPercentage,
+    dataPromotion: record.emailPromotionPercentage,
+    quality: record.qualityPercentage,
+    attendance: record.attendancePercentage,
+    learning: null,
+    manager: null,
+    supervision: record.supervisionPercentage,
+    delivery: record.deliveryPercentage ?? getSmeDeliveryPercentage(record),
+    adhoc: null,
+  };
+
+  return Object.entries(weights)
+    .filter(([, maximum]) => Number(maximum) > 0)
+    .map(([key, maximum]) => {
+      const points = Number(pointsByCategory[key]) || 0;
+      const directPercentage = getFiniteNumber(percentagesByCategory[key]);
+      return {
+        key,
+        label: POINT_CATEGORY_LABELS[key] || key,
+        points,
+        maximum: Number(maximum),
+        percentage: directPercentage ??
+          (Number(maximum) > 0 ? (points / Number(maximum)) * 100 : null),
+      };
+    });
 };
 
 const formatCurrency = (value) =>
@@ -500,6 +577,7 @@ function SectionTitle({ title, description, children }) {
 function EmployeePerformanceCard({
   record,
   employee,
+  qualityScore,
   configuredTarget,
   month,
   year,
@@ -533,6 +611,8 @@ function EmployeePerformanceCard({
   const isSmeKpi =
     String(designation).trim().toLowerCase() ===
     "subject matter expert (sme)";
+  const isQualityAnalyst =
+    String(designation).trim() === "Quality Analyst";
   const managerPointMaximum =
     Number(record.pointSetting?.kpiPoints?.manager ?? 5);
   const learningPointMaximum =
@@ -576,7 +656,6 @@ function EmployeePerformanceCard({
   };
 
   const hasTarget = monthlyTarget != null && monthlyTarget > 0;
-
   return (
     <div className="productivity-flip-container">
       <div
@@ -679,6 +758,12 @@ function EmployeePerformanceCard({
     <p className="mt-1 text-[10px] font-bold text-slate-600 dark:text-slate-300">
       Incentive Final Points: {formatNumber(record.finalPoints)}
     </p>
+    {isQualityAnalyst && qualityScore && (
+      <p className="mt-1 text-[10px] font-bold text-slate-600 dark:text-slate-300">
+        Quality KPI: {formatNumber(qualityScore.kpiPoints)} / 100 ·
+        Quality Incentive: {formatNumber(qualityScore.incentivePoints)} / 100
+      </p>
+    )}
 
     <div className="mt-1 flex items-center justify-end gap-1.5">
       <span
@@ -778,6 +863,18 @@ function EmployeePerformanceCard({
                     ? "N/A"
                     : `${formatNumber(attendancePercentage)}%`,
               },
+              ...(isQualityAnalyst && qualityScore
+                ? [
+                    {
+                      label: "Quality Analyst KPI",
+                      value: `${formatNumber(qualityScore.kpiPoints)} / 100`,
+                    },
+                    {
+                      label: "Quality Incentive points",
+                      value: `${formatNumber(qualityScore.incentivePoints)} / 100`,
+                    },
+                  ]
+                : []),
               ...(isSmeKpi
                 ? [
                     {
@@ -1071,6 +1168,13 @@ function EmployeePerformanceCard({
                   ? "N/A"
                   : `${formatNumber(attendancePercentage)}%`,
               ],
+              ...(isQualityAnalyst && qualityScore
+                ? [
+                    ["Quality Analyst KPI", `${formatNumber(qualityScore.kpiPoints)} / 100`],
+                    ["Quality incentive points", `${formatNumber(qualityScore.incentivePoints)} / 100`],
+                    ["Quality incentive amount", formatCurrency(qualityScore.incentiveAmount)],
+                  ]
+                : []),
               [
                 "Incentive final points",
                 formatNumber(record.finalPoints),
@@ -1171,9 +1275,9 @@ export function ProductivityDashboard() {
     return values.split(",").filter(Boolean);
   });
 
-  const [selectedDepartments, setSelectedDepartments] = useState([
-    "Operation",
-  ]);
+  const [selectedDepartments, setSelectedDepartments] = useState([]);
+  const [departmentDefaultInitialized, setDepartmentDefaultInitialized] =
+    useState(false);
 
   const [selectedDesignationGroup, setSelectedDesignationGroup] = useState(
     DESIGNATION_GROUPS[0].id
@@ -1186,6 +1290,9 @@ export function ProductivityDashboard() {
   const [qualitySummary, setQualitySummary] = useState([]);
   const [qualitySummaryError, setQualitySummaryError] = useState("");
   const [qualitySummaryLoading, setQualitySummaryLoading] = useState(true);
+  const [qualityKpiRows, setQualityKpiRows] = useState([]);
+  const [qualityKpiError, setQualityKpiError] = useState("");
+  const [qualityKpiLoading, setQualityKpiLoading] = useState(false);
 
   const [scoreLoading, setScoreLoading] = useState(true);
   const [scoreError, setScoreError] = useState("");
@@ -1204,6 +1311,13 @@ export function ProductivityDashboard() {
   const canViewTeam = can(user, "productivity", "team");
   const canEditTargets = can(user, "productivity", "edit");
   const canViewQualityConsole = can(user, "qualityConsole", "view");
+  const isAdminUser =
+    String(user?.role?.name || "").toLowerCase() === "admin";
+  const canViewQualityManagement = isAdminUser ||
+    can(user, "qualityManagement", "team");
+  const isQualityDepartmentSelected = selectedDepartments.includes(
+    "Quality & Performance",
+  );
 
   useEffect(() => {
     if (!canViewQualityConsole) {
@@ -1237,6 +1351,44 @@ export function ProductivityDashboard() {
       active = false;
     };
   }, [canViewQualityConsole]);
+
+  useEffect(() => {
+    if (!isQualityDepartmentSelected || !canViewQualityManagement) {
+      setQualityKpiRows([]);
+      setQualityKpiError("");
+      setQualityKpiLoading(false);
+      return undefined;
+    }
+
+    let active = true;
+    setQualityKpiLoading(true);
+    setQualityKpiError("");
+    getQualityMonthlyScores({ month, year })
+      .then((rows) => {
+        if (active) setQualityKpiRows(rows);
+      })
+      .catch((error) => {
+        if (active) {
+          setQualityKpiError(
+            error.response?.data?.message ||
+              error.message ||
+              "Could not load Quality Analyst KPI information.",
+          );
+        }
+      })
+      .finally(() => {
+        if (active) setQualityKpiLoading(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [
+    canViewQualityManagement,
+    isQualityDepartmentSelected,
+    month,
+    year,
+  ]);
 
   const selectedEmployeeId =
     canViewTeam && selectedEmployeeIds.length === 1
@@ -1284,6 +1436,39 @@ export function ProductivityDashboard() {
       active = false;
     };
   }, [canViewTeam]);
+
+  useEffect(() => {
+    if (
+      !canViewTeam ||
+      isAdminUser ||
+      departmentDefaultInitialized ||
+      !employees.length
+    ) {
+      return;
+    }
+
+    const departmentCounts = new Map();
+    for (const employee of employees) {
+      const department = String(employee.department || "").trim();
+      if (department) {
+        departmentCounts.set(
+          department,
+          (departmentCounts.get(department) || 0) + 1,
+        );
+      }
+    }
+    const defaultDepartment = [...departmentCounts.entries()].sort(
+      ([departmentA, countA], [departmentB, countB]) =>
+        countB - countA || departmentA.localeCompare(departmentB),
+    )[0]?.[0];
+    if (defaultDepartment) setSelectedDepartments([defaultDepartment]);
+    setDepartmentDefaultInitialized(true);
+  }, [
+    canViewTeam,
+    departmentDefaultInitialized,
+    employees,
+    isAdminUser,
+  ]);
 
   // Monthly scores, history and targets.
 
@@ -1356,6 +1541,10 @@ export function ProductivityDashboard() {
     setFollowsCurrentShift(false);
     setYear(Number(value));
   };
+  const chooseDepartments = (values) => {
+    setSelectedDepartments(values);
+    setDepartmentDefaultInitialized(true);
+  };
 
   // Memoized lookups.
 
@@ -1394,9 +1583,56 @@ export function ProductivityDashboard() {
     [qualitySummary],
   );
 
+  const filteredQualityKpiRows = useMemo(
+    () =>
+      qualityKpiRows.filter((row) =>
+        !selectedEmployeeIds.length ||
+        selectedEmployeeIds.includes(String(row.employeeId?._id || row.employeeId)),
+      ),
+    [qualityKpiRows, selectedEmployeeIds],
+  );
+  const qualityScoreByEmployeeId = useMemo(
+    () =>
+      new Map(
+        qualityKpiRows.map((row) => [
+          String(row.employeeId?._id || row.employeeId),
+          row,
+        ]),
+      ),
+    [qualityKpiRows],
+  );
+
   const activeDesignationGroup = DESIGNATION_GROUPS.find(
     (group) => group.id === selectedDesignationGroup
   );
+  const availableDesignationGroups = useMemo(() => {
+    const departmentEmployees = employees.filter((employee) => {
+      const matchesDepartment =
+        !selectedDepartments.length ||
+        selectedDepartments.includes(String(employee.department || "").trim());
+      const matchesEmployee =
+        !selectedEmployeeIds.length ||
+        selectedEmployeeIds.includes(String(employee._id));
+      return matchesDepartment && matchesEmployee;
+    });
+    return DESIGNATION_GROUPS.filter(
+      (group) =>
+        group.id === "all" ||
+        departmentEmployees.some((employee) =>
+          matchesDesignation(employee.designation, group),
+        ),
+    );
+  }, [employees, selectedDepartments, selectedEmployeeIds]);
+
+  useEffect(() => {
+    if (
+      !availableDesignationGroups.some(
+        (group) => group.id === selectedDesignationGroup,
+      )
+    ) {
+      setSelectedDesignationGroup("all");
+    }
+  }, [availableDesignationGroups, selectedDesignationGroup]);
 
   const matchesOrganizationFilters = (record) => {
     const ownId = String(user?._id || user?.id);
@@ -1845,7 +2081,7 @@ export function ProductivityDashboard() {
             label="Department"
             options={departmentOptions}
             values={selectedDepartments}
-            onChange={setSelectedDepartments}
+            onChange={chooseDepartments}
           />
         )}
 
@@ -1858,7 +2094,7 @@ export function ProductivityDashboard() {
 
       {canViewTeam && (
         <section className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
-          {DESIGNATION_GROUPS.map((group) => {
+          {availableDesignationGroups.map((group) => {
             const active =
               selectedDesignationGroup === group.id;
 
@@ -1940,6 +2176,103 @@ export function ProductivityDashboard() {
 />
         </div>
       </section>
+
+      {isQualityDepartmentSelected && canViewQualityManagement && (
+        <section className={`${cardClass} overflow-hidden`}>
+          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 p-5 dark:border-slate-800">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                Quality Analyst performance
+              </h2>
+              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                {monthLabel} {year} · Quality &amp; Performance team
+              </p>
+            </div>
+            <Link to="/quality-management" className={secondaryButton}>
+              Open Quality Management
+            </Link>
+          </div>
+
+          {qualityKpiLoading ? (
+            <p className="p-5 text-sm text-slate-500 dark:text-slate-400">
+              Loading Quality Analyst KPI information…
+            </p>
+          ) : qualityKpiError ? (
+            <p role="alert" className="p-5 text-sm text-rose-700 dark:text-rose-300">
+              Could not load Quality Analyst KPI information: {qualityKpiError}
+            </p>
+          ) : filteredQualityKpiRows.length === 0 ? (
+            <p className="p-5 text-sm text-slate-500 dark:text-slate-400">
+              No Quality Analyst scores match the selected employee filter.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="min-w-[1180px] w-full text-left text-xs">
+                <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500 dark:bg-slate-800 dark:text-slate-300">
+                  <tr>
+                    {[
+                      "Quality Analyst",
+                      "KPI points",
+                      "Incentive points",
+                      "RA feedback KPI",
+                      "Delivery on time",
+                      "Accuracy",
+                      "Confirmed escalations",
+                      "Validated ad-hoc tasks",
+                      "Audited leads",
+                      "Attendance",
+                      "Incentive",
+                      "Status",
+                    ].map((heading) => (
+                      <th key={heading} className="px-3 py-3">{heading}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                  {filteredQualityKpiRows.map((row) => {
+                    const employeeId = String(row.employeeId?._id || row.employeeId);
+                    const employee = employeesById.get(employeeId);
+                    const metrics = row.metrics || {};
+                    return (
+                      <tr key={employeeId} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                        <td className="px-3 py-3">
+                          <p className="font-semibold text-slate-900 dark:text-white">
+                            {row.employeeName || employee?.name || employee?.username || employee?.email || "Quality Analyst"}
+                          </p>
+                          <p className="mt-1 text-[10px] text-slate-500">{row.designation || employee?.designation}</p>
+                        </td>
+                        <td className="px-3 py-3 font-bold">{formatNumber(row.kpiPoints)} / 100</td>
+                        <td className="px-3 py-3">{formatNumber(row.incentivePoints)} / 100</td>
+                        <td className="px-3 py-3">
+                          {metrics.feedbackKpi
+                            ? `${formatNumber(metrics.feedbackKpi.points)} / ${formatNumber(metrics.feedbackKpi.maxPoints)} pts · ${formatNumber(metrics.feedbackKpi.feedbackGiven)}/${formatNumber(metrics.feedbackKpi.requiredFeedbacks)}`
+                            : "—"}
+                        </td>
+                        <td className="px-3 py-3">{formatNumber(metrics.onTimeFiles)} / {formatNumber(metrics.eligibleFiles)} · {formatNumber(metrics.deliveryPercentage)}%</td>
+                        <td className="px-3 py-3">{formatNumber(metrics.accuracyPercentage)}%</td>
+                        <td className="px-3 py-3">{formatNumber(metrics.confirmedEscalations)}</td>
+                        <td className="px-3 py-3">{formatNumber(metrics.completedAdHocTasks)}</td>
+                        <td className="px-3 py-3">{formatNumber(metrics.auditedLeads)} / {formatNumber(metrics.auditTarget)}</td>
+                        <td className="px-3 py-3">{formatNumber(metrics.attendancePercentage)}%</td>
+                        <td className="px-3 py-3">{formatCurrency(row.incentiveAmount)}</td>
+                        <td className="px-3 py-3">
+                          <span className={`rounded-full px-2 py-1 font-semibold ${
+                            row.finalized
+                              ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
+                              : "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"
+                          }`}>
+                            {row.finalized ? "Finalized" : "Draft"}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
 
       {/* ERRORS */}
 
@@ -2114,6 +2447,7 @@ export function ProductivityDashboard() {
                   <EmployeePerformanceCard
                     key={record._id}
                     record={record}
+                    qualityScore={qualityScoreByEmployeeId.get(String(record.employeeId))}
                     employee={
                       employeesById.get(String(record.employeeId)) ||
                       (String(record.employeeId) ===
@@ -2155,6 +2489,8 @@ export function ProductivityDashboard() {
                       {[
                         "Employee",
                         "Total score",
+                        "KPI points by category",
+                        "Incentive points by category",
                         "Monthly target",
                         "Net days",
                         "Converted productivity",
@@ -2189,6 +2525,8 @@ export function ProductivityDashboard() {
                         "subject matter expert (sme)";
                       const isEmailMarketingKpi =
                         isEmailMarketingDesignation(record.designation);
+                      const kpiPointRows = getMonthlyPointRows(record, "kpi");
+                      const incentivePointRows = getMonthlyPointRows(record, "incentive");
                       const target = targetsByEmployeeId.get(
                         String(record.employeeId)
                       );
@@ -2222,6 +2560,28 @@ export function ProductivityDashboard() {
 
                           <td className="px-3 py-3 font-bold text-indigo-600">
                             {formatNumber(record.totalScore)}
+                          </td>
+
+                          <td className="px-3 py-3">
+                            <div className="min-w-52 space-y-1">
+                              {kpiPointRows.map((row) => (
+                                <p key={row.key}>
+                                  {row.label}: {row.percentage == null ? "N/A" : `${formatNumber(row.percentage)}%`}
+                                  {" · "}{formatNumber(row.points)}/{formatNumber(row.maximum)}
+                                </p>
+                              ))}
+                            </div>
+                          </td>
+
+                          <td className="px-3 py-3">
+                            <div className="min-w-52 space-y-1">
+                              {incentivePointRows.map((row) => (
+                                <p key={row.key}>
+                                  {row.label}: {row.percentage == null ? "N/A" : `${formatNumber(row.percentage)}%`}
+                                  {" · "}{formatNumber(row.points)}/{formatNumber(row.maximum)}
+                                </p>
+                              ))}
+                            </div>
                           </td>
 
                           <td className="px-3 py-3">

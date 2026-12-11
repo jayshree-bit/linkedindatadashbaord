@@ -13,6 +13,7 @@ const importNotificationSchema = new mongoose.Schema(
         'adjustment-request',
         'adjustment-approved',
         'adjustment-rejected',
+        'quality-management',
       ],
       required: true,
     },

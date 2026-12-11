@@ -688,6 +688,8 @@ const STATUS_COLORS = {
 const toHref = (v) => (/^https?:/i.test(v) ? v : `https://${v}`);
 
 const renderFor = (key, field = {}) => {
+  if (typeof field.renderCell === "function") return field.renderCell;
+
   const dateField = {
     key,
     name: field.name,
@@ -1327,6 +1329,7 @@ export default function DataGridPage({
   headerActions,
   headerSubtitle,
   hideInternalTools = false,
+  embedded = false,
   onSelectedRecordsChange,
   linkedinUpdateTrigger = 0,
   onLinkedinBusyChange,
@@ -1806,8 +1809,9 @@ export default function DataGridPage({
           key: field.key,
           name: field.name,
           dateFilter,
-          minWidth: 180,
-          width: sticky ? 200 : 220,
+          minWidth: field.minWidth ?? 180,
+          width: field.width ?? (sticky ? 200 : 220),
+          maxWidth: field.maxWidth,
           frozen: sticky,
           resizable: true,
           sortable: false,
@@ -2435,7 +2439,7 @@ export default function DataGridPage({
 
   return (
     <section className="dgp">
-      <div className="dgp-card dgp-head">
+      <div className={`dgp-card dgp-head ${embedded ? "hidden" : ""}`}>
         <div>
           <h2 className="dgp-title">{title}</h2>
           {headerSubtitle && (
