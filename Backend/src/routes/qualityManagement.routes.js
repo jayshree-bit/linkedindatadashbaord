@@ -5,6 +5,9 @@ import {
   createQualityIssue,
   createQualityTask,
   downloadQualityAuditFile,
+  downloadQualityRectification,
+  downloadQualityCampaignHandoff,
+  getQualityAuditFileRows,
   downloadQualityFile,
   finalizeQualityScore,
   createQualityFeedbackEntry,
@@ -17,17 +20,25 @@ import {
   downloadQualityNewsletterHandoffFile,
   listEmailMarketingRecipients,
   listQualityNewsletterHandoffs,
+  listQualityRectifications,
+  listQualityCampaignHandoffs,
+  listQualityCampaignManagers,
+  listRectificationQualityUsers,
   listQualityAssignments,
   listQualityFiles,
   listQualityFeedback,
   listQualityIssues,
   listQualityTasks,
   listQualityUsers,
+  pauseQualityTask,
   qualityAccess,
+  qualityCampaignAssignmentAccess,
   qualityManagerAccess,
   pauseQualityAssignment,
+  pauseQualitySeniorReview,
   requestQualityExtension,
   resumeQualityAssignment,
+  resumeQualitySeniorReview,
   reviewQualityAssignment,
   reviewQualitySeniorAssignment,
   sendQualityNewsletterHandoff,
@@ -36,6 +47,9 @@ import {
   reviewQualityIssue,
   reviewQualityFeedbackEntry,
   reviewQualityTask,
+  reviewQualityRectification,
+  createQualityCampaignFromHandoff,
+  resumeQualityTask,
   startQualityAssignment,
   startQualityTask,
   submitQualityAssignment,
@@ -43,6 +57,9 @@ import {
   saveQualityFeedbackTracker,
   updateQualitySettings,
   uploadQualityFile,
+  uploadQualityRectification,
+  uploadQualityCampaignHandoff,
+  getQualityCampaignHandoffRows,
 } from "../controllers/qualityManagement.controller.js";
 
 const router = Router();
@@ -57,7 +74,34 @@ const upload = multer({
   },
 });
 
+const isOperationUser = (user) =>
+  String(user?.department || "").trim().toLowerCase() === "operation";
+
 router.use((req, res, next) => {
+  if (
+    String(req.user?.department || "").trim().toLowerCase() === "operation" &&
+    req.path.startsWith("/feedback/resource")
+  ) {
+    return next();
+  }
+  if (
+    isOperationUser(req.user) &&
+    (
+      req.path.startsWith("/rectifications") ||
+      req.path.startsWith("/rectification-users")
+    )
+  ) {
+    return next();
+  }
+  if (
+    isOperationUser(req.user) &&
+    (
+      req.path.startsWith("/campaign-handoffs") ||
+      req.path.startsWith("/campaign-handoff-managers")
+    )
+  ) {
+    return next();
+  }
   if (
     req.user?.designation === "Email Marketing Executive" &&
     req.path.startsWith("/newsletter-handoffs")
@@ -70,9 +114,45 @@ router.get("/overview", getQualityOverview);
 router.get("/users", qualityAccess, listQualityUsers);
 router.get("/email-marketing-users", qualityAccess, listEmailMarketingRecipients);
 router.get("/feedback", listQualityFeedback);
-router.get("/feedback/options", qualityManagerAccess, getQualityFeedbackOptions);
+router.get("/feedback/resource", listQualityFeedback);
+router.get("/rectification-users", listRectificationQualityUsers);
+router.get("/campaign-handoff-managers", listQualityCampaignManagers);
+router.get("/campaign-handoffs", listQualityCampaignHandoffs);
+router.post(
+  "/campaign-handoffs",
+  upload.single("file"),
+  uploadQualityCampaignHandoff,
+);
+router.get(
+  "/campaign-handoffs/:handoffId/rows",
+  getQualityCampaignHandoffRows,
+);
+router.get(
+  "/campaign-handoffs/:handoffId/download",
+  downloadQualityCampaignHandoff,
+);
+router.post(
+  "/campaign-handoffs/:handoffId/create-campaign",
+  createQualityCampaignFromHandoff,
+);
+router.get("/rectifications", listQualityRectifications);
+router.post(
+  "/rectifications",
+  upload.single("file"),
+  uploadQualityRectification,
+);
+router.get(
+  "/rectifications/:rectificationId/download",
+  downloadQualityRectification,
+);
+router.post(
+  "/rectifications/:rectificationId/review",
+  reviewQualityRectification,
+);
+router.get("/feedback/options", qualityAccess, getQualityFeedbackOptions);
 router.put("/feedback", qualityManagerAccess, saveQualityFeedbackTracker);
 router.post("/feedback/:trackerId/entries", createQualityFeedbackEntry);
+router.post("/feedback/entries", createQualityFeedbackEntry);
 router.post(
   "/feedback/entries/:entryId/review",
   qualityManagerAccess,
@@ -81,7 +161,7 @@ router.post(
 router.get("/files", listQualityFiles);
 router.get("/files/:fileId/rows", getQualityFileRows);
 router.post("/files", qualityManagerAccess, upload.single("file"), uploadQualityFile);
-router.post("/files/:fileId/assign", qualityManagerAccess, assignQualityFile);
+router.post("/files/:fileId/assign", qualityCampaignAssignmentAccess, assignQualityFile);
 router.get("/assignments", listQualityAssignments);
 router.get("/assignments/:assignmentId/download", downloadQualityFile);
 router.get(
@@ -92,9 +172,24 @@ router.post("/assignments/:assignmentId/start", startQualityAssignment);
 router.post("/assignments/:assignmentId/pause", pauseQualityAssignment);
 router.post("/assignments/:assignmentId/resume", resumeQualityAssignment);
 router.post(
+  "/assignments/:assignmentId/senior-review/pause",
+  pauseQualitySeniorReview,
+);
+router.post(
+  "/assignments/:assignmentId/senior-review/resume",
+  resumeQualitySeniorReview,
+);
+router.post(
   "/assignments/:assignmentId/submit",
-  upload.single("auditFile"),
+  upload.fields([
+    { name: "qaCommentFile", maxCount: 1 },
+    { name: "rpfFile", maxCount: 1 },
+  ]),
   submitQualityAssignment,
+);
+router.get(
+  "/assignments/:assignmentId/audit-file/rows",
+  getQualityAuditFileRows,
 );
 router.post("/assignments/:assignmentId/review", qualityManagerAccess, reviewQualityAssignment);
 router.post("/assignments/:assignmentId/senior-review", reviewQualitySeniorAssignment);
@@ -122,6 +217,8 @@ router.post(
 router.get("/tasks", listQualityTasks);
 router.post("/tasks", createQualityTask);
 router.post("/tasks/:taskId/start", startQualityTask);
+router.post("/tasks/:taskId/pause", pauseQualityTask);
+router.post("/tasks/:taskId/resume", resumeQualityTask);
 router.post("/tasks/:taskId/submit", submitQualityTask);
 router.post("/tasks/:taskId/review", reviewQualityTask);
 router.get("/issues", listQualityIssues);

@@ -22,7 +22,7 @@ const ABM_FIELDS = [
   { key: "uploadedByName", name: "Uploaded By Name" },
 ];
 const MAX_FILE_SIZE = 100 * 1024 * 1024;
-const MANAGER_ONLY_FIELDS = new Set(["employeeName", "uploadedByName"]);
+const MANAGER_ONLY_FIELDS = new Set([ "uploadedByName"]);
  
 const inputClass =
   "w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-100";

@@ -64,7 +64,7 @@ const CDQA_FIELDS = [
 ].map(([key, name]) => ({ key, name }));
 
 const dateFields = new Set(["date", "auditDate"]);
-const MANAGER_ONLY_FIELDS = new Set(["employeeName", "uploadedByName"]);
+const MANAGER_ONLY_FIELDS = new Set([ "uploadedByName"]);
 const formatUpdatedField = (field) =>
   field
     .replace(/([a-z0-9])([A-Z])/g, "$1 $2")

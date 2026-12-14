@@ -16,6 +16,7 @@ import {
   Mail,
   Settings,
   Target,
+  RefreshCw,
   UserRound,
   Users,
 } from "lucide-react";
@@ -84,6 +85,12 @@ const navigation = [
           {
             name: "SME Monthly Tasks",
             path: "/productivity/sme",
+            resource: "productivity",
+            designation: "Subject Matter Expert (SME)",
+          },
+          {
+            name: "Campaign Send File",
+            path: "/productivity/sme/campaign-handoffs",
             resource: "productivity",
             designation: "Subject Matter Expert (SME)",
           },
@@ -198,6 +205,24 @@ const navigation = [
     label: "Quality Operations",
     items: [
       {
+        name: "My RA feedback",
+        path: "/ra-feedback",
+        icon: Mail,
+        departments: ["Operation"],
+      },
+      {
+        name: "Rectification",
+        path: "/quality-rectification",
+        icon: RefreshCw,
+        designations: [
+          "Assistant Manager – Quality",
+          "Quality Analyst",
+          "Senior Quality Analyst",
+        ],
+        departments: ["Operation"],
+        allowedRoles: ["Admin"],
+      },
+      {
         name: "Quality Management",
         path: "/quality-management",
         icon: ClipboardCheck,
@@ -209,6 +234,29 @@ const navigation = [
         ],
         teamPermissionDesignation: "Assistant Manager – Quality",
         allowedRoles: ["Admin"],
+        children: [
+          { name: "Campaign files", path: "/quality-management/files" },
+          {
+            name: "SME campaign handoffs",
+            path: "/quality-campaign-handoff",
+            managerOnly: true,
+          },
+          { name: "Newsletter Promotion", path: "/quality-management/newsletter" },
+          { name: "Assignments", path: "/quality-management/assignments" },
+          { name: "Ad-hoc tasks", path: "/quality-management/tasks" },
+          { name: "Accuracy & escalations", path: "/quality-management/issues" },
+          {
+            name: "RA feedback KPI",
+            path: "/quality-management/feedback",
+            qualityAnalystOnly: true,
+          },
+          { name: "Monthly KPI", path: "/quality-management/reports" },
+          {
+            name: "Settings",
+            path: "/quality-management/settings",
+            managerOnly: true,
+          },
+        ],
       },
     ],
   },
@@ -234,6 +282,10 @@ export default function Sidebar({
 
   const expanded = hovered || isOpen || !isMini;
   const mini = !expanded;
+  const isQualityManager =
+    user?.role?.name === "Admin" ||
+    (user?.designation === "Assistant Manager – Quality" &&
+      can(user, "qualityManagement", "team"));
 
   const workspaceTitle = location.pathname.startsWith("/productivity")
     ? "Productivity"
@@ -356,6 +408,25 @@ export default function Sidebar({
                 ...item,
                 children: item.children?.filter((child) => {
                   if (
+                    child.managerOnly &&
+                    !isQualityManager
+                  ) {
+                    return false;
+                  }
+                  if (
+                    child.departments &&
+                    !child.departments.includes(user?.department)
+                  ) {
+                    return false;
+                  }
+                  if (
+                    child.qualityAnalystOnly &&
+                    !isQualityManager &&
+                    user?.designation !== "Quality Analyst"
+                  ) {
+                    return false;
+                  }
+                  if (
                     child.designation &&
                     String(user?.designation || "").trim().toLowerCase() !==
                       child.designation.toLowerCase() &&
@@ -374,11 +445,20 @@ export default function Sidebar({
                       : true;
                 }),
               }))
-              .filter(
-                (item) =>
-                  (!item.designations ||
-                    item.designations.includes(user?.designation) ||
-                    item.allowedRoles?.includes(user?.role?.name)) &&
+              .filter((item) => {
+                const hasDesignationAccess =
+                  !item.designations ||
+                  item.designations.includes(user?.designation) ||
+                  item.allowedRoles?.includes(user?.role?.name);
+                const hasDepartmentAccess =
+                  !item.departments ||
+                  item.departments.includes(user?.department);
+                const hasCombinedAccess =
+                  item.designations && item.departments
+                    ? hasDesignationAccess || hasDepartmentAccess
+                    : hasDesignationAccess && hasDepartmentAccess;
+                return (
+                  hasCombinedAccess &&
                   (!item.teamPermissionDesignation ||
                     user?.designation !== item.teamPermissionDesignation ||
                     can(user, item.resource, "team") ||
@@ -390,8 +470,9 @@ export default function Sidebar({
                       can(user, item.resource, "team"))) &&
                   (!item.resource ||
                     can(user, item.resource, item.action || "view")) &&
-                  (!item.children || item.children.length > 0),
-              );
+                  (!item.children || item.children.length > 0)
+                );
+              });
 
             if (!visibleItems.length) return null;
 
@@ -411,7 +492,8 @@ export default function Sidebar({
                   {visibleItems.map((item) => {
                     const hasChildren = Boolean(item.children?.length);
                     const isParentActive = hasChildren
-                      ? item.children.some((child) => child.path === location.pathname)
+                      ? location.pathname === item.path ||
+                        item.children.some((child) => child.path === location.pathname)
                       : location.pathname === item.path;
                     const isExpanded = expandedMenus[item.name] ?? isParentActive;
                     const Icon = item.icon;

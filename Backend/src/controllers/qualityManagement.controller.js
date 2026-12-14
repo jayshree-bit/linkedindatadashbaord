@@ -12,10 +12,13 @@ import QualityFile from "../models/QualityFile.js";
 import QualityIssue from "../models/QualityIssue.js";
 import QualityMonthlyScore from "../models/QualityMonthlyScore.js";
 import QualityNewsletterHandoff from "../models/QualityNewsletterHandoff.js";
+import QualityCampaignHandoff from "../models/QualityCampaignHandoff.js";
+import QualityRectification from "../models/QualityRectification.js";
 import QualitySettings from "../models/QualitySettings.js";
 import QualityTask from "../models/QualityTask.js";
 import User from "../models/User.js";
 import { hasPermission } from "../utils/permissions.js";
+import { getIstParts, getShiftDate } from "../utils/shiftDate.js";
 import {
   addQualityShiftHours,
   calculateAssignmentAuditUploadDelayMinutes,
@@ -33,6 +36,22 @@ const QUALITY_MANAGER_DESIGNATION = "Assistant Manager – Quality";
 const QUALITY_ANALYST_DESIGNATION = "Quality Analyst";
 const SENIOR_QUALITY_ANALYST_DESIGNATION = "Senior Quality Analyst";
 const RA_DESIGNATIONS = ["Research Analyst", "Senior Research Analyst"];
+const RECTIFICATION_REVIEW_DESIGNATIONS = [
+  QUALITY_ANALYST_DESIGNATION,
+  SENIOR_QUALITY_ANALYST_DESIGNATION,
+  QUALITY_MANAGER_DESIGNATION,
+];
+const isOperationUser = (user) =>
+  String(user?.department || "").trim().toLowerCase() === "operation";
+const isSmeUser = (user) =>
+  String(user?.designation || "").trim().toLowerCase() ===
+  "subject matter expert (sme)";
+
+const isBeforeEstNoonOnShift = (timestamp) => {
+  const shiftDate = getShiftDate(timestamp);
+  const cutoff = new Date(`${shiftDate}T22:30:00+05:30`);
+  return new Date(timestamp).getTime() <= cutoff.getTime();
+};
 const STORAGE_DIR = path.resolve("uploads", "quality-management");
 
 const fail = (message, status = 400) => {
@@ -62,6 +81,11 @@ const requireQualityAccess = (req, res, next) => {
 const requireQualityManager = (req, res, next) => {
   if (isQualityManager(req.user)) return next();
   return res.status(403).json({ message: "Only the Quality manager can manage this workflow." });
+};
+
+const requireQualityCampaignAssignmentAccess = (req, res, next) => {
+  if (isQualityManager(req.user) || isSeniorQualityEmployee(req.user)) return next();
+  return res.status(403).json({ message: "Only the Quality manager or Senior Quality Analyst can assign campaign files." });
 };
 
 const safeNumber = (value, label, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) => {
@@ -254,6 +278,208 @@ const assertSeniorReviewerVisible = async (manager, employeeId) => {
 
 const getFeedbackScoring = (settings) => settings.feedbackScoring.toObject();
 
+const isDateInReportingMonth = (value, month, year) => {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return false;
+  const parts = new Intl.DateTimeFormat("en", {
+    timeZone: "Asia/Kolkata",
+    year: "numeric",
+    month: "numeric",
+  }).formatToParts(date);
+  return (
+    Number(parts.find((part) => part.type === "month")?.value) === month &&
+    Number(parts.find((part) => part.type === "year")?.value) === year
+  );
+};
+
+const campaignContainsResearchAnalyst = async (file, resource) => {
+  const resolvedPath = path.resolve(STORAGE_DIR, file.storageKey);
+  if (path.dirname(resolvedPath) !== STORAGE_DIR) {
+    fail("Invalid stored campaign file path.", 500);
+  }
+  const buffer = await fs.readFile(resolvedPath);
+  let workbook;
+  try {
+    workbook = XLSX.read(buffer, { type: "buffer", cellDates: false });
+  } catch {
+    fail("The campaign workbook could not be read.", 500);
+  }
+  const sheetName = workbook.SheetNames[0];
+  if (!sheetName) fail("The campaign workbook has no worksheet.", 500);
+  const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
+    header: 1,
+    blankrows: false,
+    raw: true,
+  });
+  const normalizedColumns = (rows[0] || []).map((value) =>
+    String(value || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, ""),
+  );
+  const codeIndex = normalizedColumns.indexOf("employeecode");
+  const nameIndex = normalizedColumns.indexOf("employeename");
+  if (codeIndex < 0 || nameIndex < 0) {
+    fail("The campaign workbook must include Employee Code and Employee Name columns.");
+  }
+  const resourceCode = String(resource.employeeCode || "").trim().toLowerCase();
+  const resourceName = String(resource.name || resource.username || "")
+    .trim()
+    .toLowerCase();
+  return rows.slice(1).some((row) => {
+    const code = String(row[codeIndex] || "").trim().toLowerCase();
+    const name = String(row[nameIndex] || "").trim().toLowerCase();
+    return (
+      (resourceCode && code === resourceCode) ||
+      (resourceName && name === resourceName)
+    );
+  });
+};
+
+const normalizeColumnName = (value) =>
+  String(value || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "");
+
+const readQualityWorkbook = (buffer, label) => {
+  let workbook;
+  try {
+    workbook = XLSX.read(buffer, { type: "buffer", cellDates: false });
+  } catch {
+    fail(`${label} is not a valid Excel workbook.`);
+  }
+  const sheetName = workbook.SheetNames[0];
+  if (!sheetName) fail(`${label} does not contain a worksheet.`);
+  const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
+    header: 1,
+    blankrows: false,
+    raw: true,
+  });
+  return { workbook, sheetName, rows };
+};
+
+const findCampaignFileForRectification = async (campaignName, month, year) => {
+  const normalizedName = String(campaignName || "").trim().toLowerCase();
+  if (!normalizedName) return null;
+  const start = new Date(Date.UTC(year, month - 1, 1));
+  const end = new Date(Date.UTC(year, month, 1));
+  const files = await QualityFile.find({
+    createdAt: { $gte: start, $lt: end },
+  }).lean();
+  return (
+    files.find(
+      (file) =>
+        String(file.campaignName || "").trim().toLowerCase() === normalizedName,
+    ) || null
+  );
+};
+
+const buildRectificationPreview = async ({ buffer, month, year }) => {
+  const { rows } = readQualityWorkbook(buffer, "Rectification workbook");
+  if (rows.length < 2) {
+    fail("The rectification workbook contains no lead rows.");
+  }
+  const headers = rows[0].map((value, index) =>
+    String(value || `Column ${index + 1}`).trim(),
+  );
+  const normalizedHeaders = headers.map(normalizeColumnName);
+  const campaignIndex = normalizedHeaders.indexOf("campaign");
+  const codeIndex = normalizedHeaders.indexOf("employeecode");
+  const nameIndex = normalizedHeaders.indexOf("employeename");
+  if (codeIndex < 0 || nameIndex < 0) {
+    fail("Rectification workbook must include Employee Code and Employee Name columns.");
+  }
+  if (campaignIndex < 0) {
+    fail("Rectification workbook must include a Campaign column.");
+  }
+  const keyIndexes = new Set([campaignIndex, codeIndex, nameIndex]);
+  const changes = [];
+  const unmatchedRows = [];
+
+  for (let rowIndex = 1; rowIndex < rows.length; rowIndex += 1) {
+    const row = rows[rowIndex] || [];
+    if (!row.some((value) => value !== null && value !== undefined && String(value).trim() !== "")) {
+      continue;
+    }
+    const campaignName = String(row[campaignIndex] || "").trim();
+    const employeeCode = String(row[codeIndex] || "").trim();
+    const employeeName = String(row[nameIndex] || "").trim();
+    const file = await findCampaignFileForRectification(campaignName, month, year);
+    if (!file) {
+      unmatchedRows.push({
+        rowNumber: rowIndex + 1,
+        campaignName,
+        employeeCode,
+        employeeName,
+        reason: "Campaign was not created in the selected month.",
+      });
+      continue;
+    }
+    const sourceBuffer = await fs.readFile(path.resolve(STORAGE_DIR, file.storageKey));
+    const source = readQualityWorkbook(sourceBuffer, "Campaign workbook");
+    const sourceHeaders = source.rows[0].map((value, index) =>
+      String(value || `Column ${index + 1}`).trim(),
+    );
+    const sourceNormalized = sourceHeaders.map(normalizeColumnName);
+    const sourceCodeIndex = sourceNormalized.indexOf("employeecode");
+    const sourceNameIndex = sourceNormalized.indexOf("employeename");
+    if (sourceCodeIndex < 0 || sourceNameIndex < 0) {
+      unmatchedRows.push({
+        rowNumber: rowIndex + 1,
+        campaignName,
+        employeeCode,
+        employeeName,
+        reason: "Campaign workbook has no Employee Code/Employee Name columns.",
+      });
+      continue;
+    }
+    const sourceRowIndex = source.rows.slice(1).findIndex((sourceRow) => {
+      const code = String(sourceRow[sourceCodeIndex] || "").trim().toLowerCase();
+      const name = String(sourceRow[sourceNameIndex] || "").trim().toLowerCase();
+      return (
+        (employeeCode && code === employeeCode.toLowerCase()) ||
+        (employeeName && name === employeeName.toLowerCase())
+      );
+    });
+    if (sourceRowIndex < 0) {
+      unmatchedRows.push({
+        rowNumber: rowIndex + 1,
+        campaignName,
+        employeeCode,
+        employeeName,
+        reason: "Employee Code/Name did not match a campaign lead.",
+      });
+      continue;
+    }
+    const actualSourceRowIndex = sourceRowIndex + 1;
+    for (let columnIndex = 0; columnIndex < headers.length; columnIndex += 1) {
+      if (keyIndexes.has(columnIndex)) continue;
+      const sourceColumnIndex = sourceNormalized.indexOf(normalizedHeaders[columnIndex]);
+      if (sourceColumnIndex < 0) continue;
+      const before = source.rows[actualSourceRowIndex]?.[sourceColumnIndex] ?? "";
+      const after = row[columnIndex];
+      if (
+        after !== null &&
+        after !== undefined &&
+        String(after).trim() !== "" &&
+        String(before ?? "") !== String(after ?? "")
+      ) {
+        changes.push({
+          fileId: file._id,
+          campaignName: file.campaignName,
+          sourceRowIndex: actualSourceRowIndex,
+          sourceColumnIndex,
+          columnName: sourceHeaders[sourceColumnIndex],
+          employeeCode,
+          employeeName,
+          before,
+          after,
+        });
+      }
+    }
+  }
+  return { changes, unmatchedRows };
+};
+
 const getEmployeeFeedbackKpi = async (employeeId, month, year) => {
   const tracker = await QualityFeedbackTracker.findOne({ employeeId, month, year }).lean();
   if (!tracker) return null;
@@ -409,7 +635,7 @@ export const getQualityOverview = async (req, res, next) => {
       }),
       QualityTask.countDocuments({
         ...assignmentFilter,
-        status: { $in: ["assigned", "in_progress", "submitted"] },
+        status: { $in: ["assigned", "in_progress", "paused", "submitted"] },
       }),
       isQualityManager(req.user)
         ? QualityIssue.countDocuments({
@@ -450,11 +676,13 @@ export const listQualityUsers = async (req, res, next) => {
 
 export const getQualityFeedbackOptions = async (req, res, next) => {
   try {
-    const qualityAnalysts = (await getVisibleUsers(req.user)).filter(
-      (employee) => employee.designation === QUALITY_ANALYST_DESIGNATION,
-    );
-    const resourceQuery = { designation: { $in: RA_DESIGNATIONS } };
-    if (!isAdmin(req.user)) resourceQuery.managerId = req.user._id;
+    const manager = isQualityManager(req.user);
+    const qualityAnalysts = manager
+      ? (await getVisibleUsers(req.user)).filter(
+          (employee) => employee.designation === QUALITY_ANALYST_DESIGNATION,
+        )
+      : [];
+    const resourceQuery = { department: "Operation" };
     const researchResources = await User.find(resourceQuery)
       .select("name username email employeeCode designation managerId")
       .sort("name");
@@ -473,7 +701,13 @@ export const listQualityFeedback = async (req, res, next) => {
     }
 
     let query;
-    if (isQualityManager(req.user)) {
+    if (isOperationUser(req.user)) {
+      query = {
+        assignedRaIds: req.user._id,
+        month,
+        year,
+      };
+    } else if (isQualityManager(req.user)) {
       const qualityAnalysts = (await getVisibleUsers(req.user))
         .filter((employee) => employee.designation === QUALITY_ANALYST_DESIGNATION)
         .map((employee) => employee._id);
@@ -493,13 +727,19 @@ export const listQualityFeedback = async (req, res, next) => {
     const entries = trackers.length
       ? await QualityFeedbackEntry.find({ trackerId: { $in: trackers.map((tracker) => tracker._id) } })
           .populate("resourceId", "name username employeeCode designation")
-          .populate("submittedBy", "name username")
+          .populate("submittedBy", "name username employeeCode designation")
           .populate("reviewedBy", "name username")
+          .populate("fileId", "campaignName createdAt")
           .sort("feedbackDate")
           .lean()
       : [];
+    const visibleEntries = isOperationUser(req.user)
+      ? entries.filter(
+          (entry) => String(entry.resourceId?._id || entry.resourceId) === String(req.user._id),
+        )
+      : entries;
     const entriesByTracker = new Map();
-    entries.forEach((entry) => {
+    visibleEntries.forEach((entry) => {
       const key = String(entry.trackerId);
       if (!entriesByTracker.has(key)) entriesByTracker.set(key, []);
       entriesByTracker.get(key).push(entry);
@@ -544,9 +784,8 @@ export const saveQualityFeedbackTracker = async (req, res, next) => {
     }
     const resourceQuery = {
       _id: { $in: resourceIds },
-      designation: { $in: RA_DESIGNATIONS },
+      department: "Operation",
     };
-    if (!isAdmin(req.user)) resourceQuery.managerId = req.user._id;
     const resources = await User.find(resourceQuery).select("_id");
     if (resources.length !== resourceIds.length) {
       fail("Select only Research Analysts in your team.");
@@ -608,14 +847,10 @@ export const createQualityFeedbackEntry = async (req, res, next) => {
     ) {
       fail("Only the assigned Quality Analyst can submit monthly RA feedback.", 403);
     }
-    const tracker = await QualityFeedbackTracker.findOne({
-      _id: req.params.trackerId,
-      employeeId: req.user._id,
-    });
-    if (!tracker) fail("Monthly feedback tracker not found.", 404);
     const resourceId = String(req.body.resourceId || "");
-    if (!tracker.assignedRaIds.some((id) => String(id) === resourceId)) {
-      fail("Select a Research Analyst assigned to your tracker.");
+    const fileId = String(req.body.fileId || "");
+    if (!mongoose.isValidObjectId(resourceId)) {
+      fail("Select a valid Operation user.");
     }
     const feedback = String(req.body.feedback || "").trim();
     if (!feedback) fail("Feedback details are required.");
@@ -628,12 +863,20 @@ export const createQualityFeedbackEntry = async (req, res, next) => {
       fail("Feedback date must be a valid YYYY-MM-DD date.");
     }
     const [dateYear, dateMonth, dateDay] = dateText.split("-").map(Number);
+    const month = safeNumber(req.body.month ?? dateMonth, "Month", {
+      min: 1,
+      max: 12,
+    });
+    const year = safeNumber(req.body.year ?? dateYear, "Year", {
+      min: 2000,
+      max: 2100,
+    });
     const feedbackDate = new Date(Date.UTC(dateYear, dateMonth - 1, dateDay));
     if (
       Number.isNaN(feedbackDate.getTime()) ||
       feedbackDate.toISOString().slice(0, 10) !== dateText ||
-      dateYear !== tracker.year ||
-      dateMonth !== tracker.month
+      dateYear !== year ||
+      dateMonth !== month
     ) {
       fail("Feedback date must be a valid date in the selected month.");
     }
@@ -643,7 +886,61 @@ export const createQualityFeedbackEntry = async (req, res, next) => {
     if (dateText > todayInIndia) {
       fail("Feedback date cannot be in the future.");
     }
+    if (month !== dateMonth || year !== dateYear) {
+      fail("Feedback date must match the selected reporting month.");
+    }
+    if (!mongoose.isValidObjectId(fileId)) {
+      fail("Select a campaign related to this feedback.");
+    }
+    const file = await QualityFile.findById(fileId);
+    if (!file) fail("Campaign file not found.", 404);
+    if (!isDateInReportingMonth(file.createdAt, month, year)) {
+      fail("The selected campaign must have been created in the feedback month.");
+    }
+    const resource = await User.findById(resourceId).select(
+      "name username employeeCode designation department",
+    );
+    if (
+      !resource ||
+      !isOperationUser(resource) ||
+      !(await campaignContainsResearchAnalyst(file, resource))
+    ) {
+      fail("The selected Operation user is not listed in this campaign.");
+    }
+    let tracker;
+    if (req.params.trackerId) {
+      tracker = await QualityFeedbackTracker.findOne({
+        _id: req.params.trackerId,
+        employeeId: req.user._id,
+      });
+      if (!tracker) fail("Monthly feedback tracker not found.", 404);
+    } else {
+      tracker = await QualityFeedbackTracker.findOne({
+        employeeId: req.user._id,
+        month,
+        year,
+      });
+    }
     const settings = await getSettings();
+    if (!tracker) {
+      if (!req.user.managerId) {
+        fail("A reporting manager is required to create the monthly feedback tracker.");
+      }
+      tracker = await QualityFeedbackTracker.create({
+        employeeId: req.user._id,
+        managerId: req.user.managerId,
+        month,
+        year,
+        assignedRaIds: [resourceId],
+        scoringSnapshot: getFeedbackScoring(settings),
+        createdBy: req.user._id,
+        updatedBy: req.user._id,
+      });
+    } else if (!tracker.assignedRaIds.some((id) => String(id) === resourceId)) {
+      tracker.assignedRaIds.push(resourceId);
+      tracker.updatedBy = req.user._id;
+      await tracker.save();
+    }
     const cycle = dateDay <= settings.feedbackScoring.firstHalfThroughDay
       ? "first_half"
       : "second_half";
@@ -651,6 +948,7 @@ export const createQualityFeedbackEntry = async (req, res, next) => {
       trackerId: tracker._id,
       employeeId: tracker.employeeId,
       resourceId,
+      fileId: file._id,
       month: tracker.month,
       year: tracker.year,
       feedbackDate,
@@ -735,7 +1033,9 @@ export const listQualityFiles = async (req, res, next) => {
               { _id: { $in: assignedFileIds } },
             ],
           }
-      : { _id: { $in: assignedFileIds } };
+      : seniorReviewer
+        ? {}
+        : { _id: { $in: assignedFileIds } };
     const files = await QualityFile.find(query)
       .populate("uploadedBy", "name username email")
       .populate({
@@ -906,6 +1206,15 @@ export const uploadQualityFile = async (req, res, next) => {
       const name = rows[0]?.[index];
       return String(name ?? "").trim() || `Column ${index + 1}`;
     });
+    const normalizedColumns = columnNames.map((name) =>
+      name.toLowerCase().replace(/[^a-z0-9]+/g, ""),
+    );
+    if (
+      !normalizedColumns.includes("employeecode") ||
+      !normalizedColumns.includes("employeename")
+    ) {
+      fail("Campaign workbook must include Employee Code and Employee Name columns.");
+    }
 
     let parsedCampaignDate = null;
     if (campaignDate) {
@@ -960,11 +1269,517 @@ export const uploadQualityFile = async (req, res, next) => {
   }
 };
 
+export const listRectificationQualityUsers = async (req, res, next) => {
+  try {
+    const users = await User.find({
+      designation: { $in: RECTIFICATION_REVIEW_DESIGNATIONS },
+    })
+      .select("name username email employeeCode designation department")
+      .sort("name");
+    res.json(users);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const listQualityCampaignManagers = async (req, res, next) => {
+  try {
+    const users = await User.find({
+      designation: QUALITY_MANAGER_DESIGNATION,
+    })
+      .select("name username email employeeCode designation department")
+      .sort("name");
+    res.json(users);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const uploadQualityCampaignHandoff = async (req, res, next) => {
+  try {
+    if (!isSmeUser(req.user)) {
+      fail("Only SME users can upload campaign handoffs.", 403);
+    }
+    if (!req.file) fail("Choose a campaign Excel workbook.");
+    const month = safeNumber(req.body.month, "Month", { min: 1, max: 12 });
+    const year = safeNumber(req.body.year, "Year", { min: 2000, max: 2100 });
+    if (!Number.isInteger(month) || !Number.isInteger(year)) {
+      fail("Month and year must be whole numbers.");
+    }
+    if (!mongoose.isValidObjectId(req.body.assignedTo)) {
+      fail("Select a Quality Analyst manager.");
+    }
+    const assignedTo = await User.findById(req.body.assignedTo).select(
+      "name username designation",
+    );
+    if (
+      !assignedTo ||
+      assignedTo.designation !== QUALITY_MANAGER_DESIGNATION
+    ) {
+      fail("The selected user must be a Quality Analyst manager.");
+    }
+    const sentAtText = String(req.body.sentAt || "").trim();
+    const uploadedAt = sentAtText ? new Date(sentAtText) : new Date();
+    if (
+      !sentAtText ||
+      Number.isNaN(uploadedAt.getTime())
+    ) {
+      fail("Select a valid send date/time.");
+    }
+    const sentParts = getIstParts(uploadedAt);
+    if (
+      Number(sentParts.year) !== year ||
+      Number(sentParts.month) !== month
+    ) {
+      fail("Send date/time must match the selected reporting month.");
+    }
+    const { rows } = readQualityWorkbook(req.file.buffer, "Campaign workbook");
+    const leadCount = rows.slice(1).filter(
+      (row) =>
+        Array.isArray(row) &&
+        row.some(
+          (value) =>
+            value !== null &&
+            value !== undefined &&
+            String(value).trim() !== "",
+        ),
+    ).length;
+    if (!leadCount) fail("The campaign workbook contains no lead rows.");
+    const columnNames = (rows[0] || []).map((value, index) =>
+      String(value ?? "").trim() || `Column ${index + 1}`,
+    );
+    const normalizedColumns = columnNames.map(normalizeColumnName);
+    if (
+      !normalizedColumns.includes("employeecode") ||
+      !normalizedColumns.includes("employeename")
+    ) {
+      fail("Campaign workbook must include Employee Code and Employee Name columns.");
+    }
+    const extension = path.extname(req.file.originalname).toLowerCase();
+    const storageKey = `${crypto.randomUUID()}${extension}`;
+    await fs.mkdir(STORAGE_DIR, { recursive: true });
+    await fs.writeFile(path.resolve(STORAGE_DIR, storageKey), req.file.buffer, {
+      flag: "wx",
+    });
+    const handoff = await QualityCampaignHandoff.create({
+      uploadedBy: req.user._id,
+      assignedTo: assignedTo._id,
+      month,
+      year,
+      originalName: path.basename(req.file.originalname),
+      storageKey,
+      size: req.file.size,
+      leadCount,
+      columnNames,
+      uploadedAt,
+      onTime: isBeforeEstNoonOnShift(uploadedAt),
+    });
+    await notifyUsers(
+      req,
+      [assignedTo._id],
+      `An SME campaign file "${handoff.originalName}" was uploaded for campaign creation.`,
+    );
+    res.status(201).json({ handoff });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const listQualityCampaignHandoffs = async (req, res, next) => {
+  try {
+    let query;
+    if (isSmeUser(req.user)) {
+      query = { uploadedBy: req.user._id };
+    } else if (isQualityManager(req.user) || isAdmin(req.user)) {
+      query = isAdmin(req.user) ? {} : { assignedTo: req.user._id };
+    } else {
+      fail("You cannot view campaign handoffs.", 403);
+    }
+    const handoffs = await QualityCampaignHandoff.find(query)
+      .populate("uploadedBy", "name username employeeCode designation department")
+      .populate("assignedTo", "name username employeeCode designation")
+      .populate("createdFileId", "campaignName leadCount status")
+      .sort("-uploadedAt")
+      .limit(1000)
+      .lean();
+    res.json(handoffs);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getQualityCampaignHandoffRows = async (req, res, next) => {
+  try {
+    const handoff = await QualityCampaignHandoff.findById(
+      req.params.handoffId,
+    );
+    if (!handoff) fail("Campaign handoff not found.", 404);
+    if (
+      !isQualityManager(req.user) &&
+      !isAdmin(req.user) &&
+      String(handoff.uploadedBy) !== String(req.user._id)
+    ) {
+      fail("You cannot view this campaign handoff.", 403);
+    }
+    const offset = safeNumber(req.query.offset ?? 0, "Row offset", { min: 0 });
+    const limit = safeNumber(req.query.limit ?? 200, "Page size", {
+      min: 1,
+      max: 500,
+    });
+    const resolvedPath = path.resolve(STORAGE_DIR, handoff.storageKey);
+    if (path.dirname(resolvedPath) !== STORAGE_DIR) {
+      fail("Invalid stored campaign handoff path.", 500);
+    }
+    const buffer = await fs.readFile(resolvedPath);
+    const { rows } = readQualityWorkbook(buffer, "Campaign handoff");
+    const dataRows = rows.slice(1).filter(
+      (row) =>
+        Array.isArray(row) &&
+        row.some(
+          (value) =>
+            value !== null &&
+            value !== undefined &&
+            String(value).trim() !== "",
+        ),
+    );
+    const pageRows = dataRows.slice(offset, offset + limit).map((row, index) => {
+      const output = { id: offset + index + 1 };
+      handoff.columnNames.forEach((_, columnIndex) => {
+        const value = row[columnIndex];
+        output[`column_${columnIndex}`] =
+          value == null
+            ? ""
+            : typeof value === "object"
+              ? JSON.stringify(value)
+              : value;
+      });
+      return output;
+    });
+    res.json({
+      handoffId: handoff._id,
+      originalName: handoff.originalName,
+      leadCount: dataRows.length,
+      offset,
+      limit,
+      columns: handoff.columnNames.map((name, index) => ({
+        key: `column_${index}`,
+        name,
+        minWidth: 140,
+        resizable: true,
+      })),
+      rows: pageRows,
+      hasMore: offset + pageRows.length < dataRows.length,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const downloadQualityCampaignHandoff = async (req, res, next) => {
+  try {
+    const handoff = await QualityCampaignHandoff.findById(
+      req.params.handoffId,
+    );
+    if (!handoff) fail("Campaign handoff not found.", 404);
+    if (
+      !isQualityManager(req.user) &&
+      !isAdmin(req.user) &&
+      String(handoff.uploadedBy) !== String(req.user._id)
+    ) {
+      fail("You cannot download this campaign handoff.", 403);
+    }
+    const resolvedPath = path.resolve(STORAGE_DIR, handoff.storageKey);
+    if (path.dirname(resolvedPath) !== STORAGE_DIR) {
+      fail("Invalid stored campaign handoff path.", 500);
+    }
+    const buffer = await fs.readFile(resolvedPath);
+    res.setHeader("Content-Type", "application/octet-stream");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${handoff.originalName.replace(/["\\]/g, "_")}"`,
+    );
+    res.send(buffer);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const createQualityCampaignFromHandoff = async (req, res, next) => {
+  try {
+    if (!isQualityManager(req.user)) {
+      fail("Only the Quality Analyst manager can create campaigns.", 403);
+    }
+    const handoff = await QualityCampaignHandoff.findById(
+      req.params.handoffId,
+    );
+    if (!handoff) fail("Campaign handoff not found.", 404);
+    if (
+      !isAdmin(req.user) &&
+      String(handoff.assignedTo) !== String(req.user._id)
+    ) {
+      fail("This campaign handoff was assigned to another Quality manager.", 403);
+    }
+    if (handoff.status === "created") {
+      fail("A campaign has already been created from this handoff.", 409);
+    }
+    const campaignName = String(req.body.campaignName || "").trim();
+    if (!campaignName) fail("Campaign name is required.");
+    const campaignType = req.body.campaignType;
+    if (!["database", "day-to-day"].includes(campaignType)) {
+      fail("Choose a valid campaign type.");
+    }
+    const campaignKind = req.body.campaignKind;
+    if (!["CD", "CDQA"].includes(campaignKind)) {
+      fail("Choose CD or CDQA.");
+    }
+    const priority = req.body.priority || "normal";
+    if (!["normal", "high", "urgent"].includes(priority)) {
+      fail("Choose a valid priority.");
+    }
+    const sourcePath = path.resolve(STORAGE_DIR, handoff.storageKey);
+    if (path.dirname(sourcePath) !== STORAGE_DIR) {
+      fail("Invalid stored campaign handoff path.", 500);
+    }
+    const sourceBuffer = await fs.readFile(sourcePath);
+    const contentHash = crypto
+      .createHash("sha256")
+      .update(sourceBuffer)
+      .digest("hex");
+    const storageKey = `${crypto.randomUUID()}${path.extname(handoff.originalName)}`;
+    await fs.writeFile(path.resolve(STORAGE_DIR, storageKey), sourceBuffer, {
+      flag: "wx",
+    });
+    let file;
+    try {
+      file = await QualityFile.create({
+        campaignName,
+        campaignKey: campaignName.toLowerCase(),
+        campaignDate: req.body.campaignDate
+          ? new Date(`${req.body.campaignDate}T00:00:00.000Z`)
+          : null,
+        campaignType,
+        campaignKind,
+        priority,
+        originalName: handoff.originalName,
+        storageKey,
+        contentHash,
+        size: handoff.size,
+        leadCount: handoff.leadCount,
+        columnNames: handoff.columnNames,
+        uploadedBy: req.user._id,
+      });
+    } catch (error) {
+      await fs.unlink(path.resolve(STORAGE_DIR, storageKey)).catch(() => {});
+      if (error.code === 11000) {
+        fail("This campaign workbook has already been created.", 409);
+      }
+      throw error;
+    }
+    handoff.status = "created";
+    handoff.createdFileId = file._id;
+    handoff.createdAtByManager = new Date();
+    await handoff.save();
+    res.status(201).json({ file, handoff });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const uploadQualityRectification = async (req, res, next) => {
+  try {
+    if (!isOperationUser(req.user)) {
+      fail("Only Operation department users can upload rectification workbooks.", 403);
+    }
+    if (!req.file) fail("Choose a rectification Excel workbook.");
+    const month = safeNumber(req.body.month, "Month", { min: 1, max: 12 });
+    const year = safeNumber(req.body.year, "Year", { min: 2000, max: 2100 });
+    if (!Number.isInteger(month) || !Number.isInteger(year)) {
+      fail("Month and year must be whole numbers.");
+    }
+    if (!mongoose.isValidObjectId(req.body.assignedTo)) {
+      fail("Select a Quality Analyst.");
+    }
+    const assignedTo = await User.findById(req.body.assignedTo).select(
+      "name username designation",
+    );
+    if (
+      !assignedTo ||
+      !RECTIFICATION_REVIEW_DESIGNATIONS.includes(assignedTo.designation)
+    ) {
+      fail("Select a Quality Analyst, Senior Quality Analyst, or Quality Analyst manager.");
+    }
+    const preview = await buildRectificationPreview({
+      buffer: req.file.buffer,
+      month,
+      year,
+    });
+    const extension = path.extname(req.file.originalname).toLowerCase();
+    const storageKey = `${crypto.randomUUID()}${extension}`;
+    await fs.mkdir(STORAGE_DIR, { recursive: true });
+    await fs.writeFile(path.resolve(STORAGE_DIR, storageKey), req.file.buffer, {
+      flag: "wx",
+    });
+    const rectification = await QualityRectification.create({
+      month,
+      year,
+      uploadedBy: req.user._id,
+      assignedTo: assignedTo._id,
+      originalName: path.basename(req.file.originalname),
+      storageKey,
+      size: req.file.size,
+      changes: preview.changes,
+      unmatchedRows: preview.unmatchedRows,
+    });
+    await notifyUsers(
+      req,
+      [assignedTo._id],
+      `A month-end rectification workbook is ready for review (${preview.changes.length} corrected fields).`,
+    );
+    res.status(201).json({ rectification });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const listQualityRectifications = async (req, res, next) => {
+  try {
+    let query;
+    if (isOperationUser(req.user)) {
+      query = { uploadedBy: req.user._id };
+    } else if (isQualityManager(req.user) || isAdmin(req.user)) {
+      query = {};
+    } else if (isQualityEmployee(req.user)) {
+      query = { assignedTo: req.user._id };
+    } else {
+      fail("You cannot view rectification workbooks.", 403);
+    }
+    const rectifications = await QualityRectification.find(query)
+      .populate("uploadedBy", "name username employeeCode designation department")
+      .populate("assignedTo", "name username employeeCode designation")
+      .populate("reviewedBy", "name username employeeCode designation")
+      .sort("-createdAt")
+      .limit(1000)
+      .lean();
+    res.json(rectifications);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const downloadQualityRectification = async (req, res, next) => {
+  try {
+    const rectification = await QualityRectification.findById(req.params.rectificationId);
+    if (!rectification) fail("Rectification workbook not found.", 404);
+    if (
+      !isQualityManager(req.user) &&
+      !isAdmin(req.user) &&
+      String(rectification.uploadedBy) !== String(req.user._id) &&
+      String(rectification.assignedTo) !== String(req.user._id)
+    ) {
+      fail("You cannot download this rectification workbook.", 403);
+    }
+    const resolvedPath = path.resolve(STORAGE_DIR, rectification.storageKey);
+    if (path.dirname(resolvedPath) !== STORAGE_DIR) {
+      fail("Invalid stored rectification file path.", 500);
+    }
+    const buffer = await fs.readFile(resolvedPath);
+    res.setHeader("Content-Type", "application/octet-stream");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${rectification.originalName.replace(/["\\]/g, "_")}"`,
+    );
+    res.send(buffer);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const reviewQualityRectification = async (req, res, next) => {
+  try {
+    if (!isQualityEmployee(req.user) && !isQualityManager(req.user) && !isAdmin(req.user)) {
+      fail("Only a Quality Analyst or manager can review rectification work.", 403);
+    }
+    const rectification = await QualityRectification.findById(req.params.rectificationId);
+    if (!rectification) fail("Rectification workbook not found.", 404);
+    if (
+      !isQualityManager(req.user) &&
+      !isAdmin(req.user) &&
+      String(rectification.assignedTo) !== String(req.user._id)
+    ) {
+      fail("This rectification workbook is assigned to another Quality Analyst.", 403);
+    }
+    if (rectification.status !== "pending") {
+      fail("This rectification workbook has already been reviewed.", 409);
+    }
+    const action = req.body.action;
+    if (!["apply", "reject"].includes(action)) {
+      fail("Choose apply or reject.");
+    }
+    const note = String(req.body.note || "").trim();
+    if (action === "reject" && !note) {
+      fail("A review note is required when rejecting rectification.");
+    }
+    rectification.reviewedBy = req.user._id;
+    rectification.reviewedAt = new Date();
+    rectification.reviewNote = note;
+    if (action === "reject") {
+      rectification.status = "rejected";
+      await rectification.save();
+      res.json({ rectification });
+      return;
+    }
+    const changesByFile = new Map();
+    rectification.changes.forEach((change) => {
+      const key = String(change.fileId);
+      if (!changesByFile.has(key)) changesByFile.set(key, []);
+      changesByFile.get(key).push(change);
+    });
+    for (const [fileId, changes] of changesByFile) {
+      const file = await QualityFile.findById(fileId);
+      if (!file) fail("A linked campaign file no longer exists.", 404);
+      const sourceBuffer = await fs.readFile(path.resolve(STORAGE_DIR, file.storageKey));
+      const source = readQualityWorkbook(sourceBuffer, "Campaign workbook");
+      changes.forEach((change) => {
+        source.rows[change.sourceRowIndex][change.sourceColumnIndex] = change.after;
+      });
+      const updatedWorkbook = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(
+        updatedWorkbook,
+        XLSX.utils.aoa_to_sheet(source.rows),
+        source.sheetName,
+      );
+      const buffer = XLSX.write(updatedWorkbook, { type: "buffer", bookType: "xlsx" });
+      const storageKey = `${crypto.randomUUID()}.xlsx`;
+      await fs.writeFile(path.resolve(STORAGE_DIR, storageKey), buffer, { flag: "wx" });
+      file.storageKey = storageKey;
+      file.size = buffer.length;
+      file.contentHash = crypto.createHash("sha256").update(buffer).digest("hex");
+      await file.save();
+    }
+    rectification.status = "applied";
+    rectification.appliedAt = new Date();
+    await rectification.save();
+    await notifyUsers(
+      req,
+      [rectification.uploadedBy],
+      `The rectification workbook was approved and applied to ${changesByFile.size} campaign file(s).`,
+    );
+    res.json({ rectification });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const assignQualityFile = async (req, res, next) => {
   try {
     const file = await QualityFile.findById(req.params.fileId);
     if (!file) fail("Campaign file not found.", 404);
-    const employee = await assertEmployeeVisible(req.user, req.body.employeeId);
+    if (req.body.leadRowIndices !== undefined && file.campaignType !== "database") {
+      fail("Lead-wise assignment is available for Database campaigns only.", 400);
+    }
+    const employee = isSeniorQualityEmployee(req.user)
+      ? await assertQualityTaskEmployee(req.body.employeeId)
+      : await assertEmployeeVisible(req.user, req.body.employeeId);
     if (employee.designation !== QUALITY_ANALYST_DESIGNATION) {
       fail("Campaign work must be assigned to a Quality Analyst.");
     }
@@ -1097,6 +1912,14 @@ export const listQualityAssignments = async (req, res, next) => {
       .populate("auditFileUploads.uploadedBy", "name username employeeCode designation email")
       .populate("pauseHistory.pausedBy", "name username employeeCode designation email")
       .populate("pauseHistory.resumedBy", "name username employeeCode designation email")
+      .populate(
+        "seniorReviewPauseHistory.pausedBy",
+        "name username employeeCode designation email",
+      )
+      .populate(
+        "seniorReviewPauseHistory.resumedBy",
+        "name username employeeCode designation email",
+      )
       .populate("fileId")
       .sort("-assignedAt")
       .limit(1000)
@@ -1216,11 +2039,45 @@ export const downloadQualityAuditFile = async (req, res, next) => {
       requireCurrent: false,
       allowSeniorReviewer: true,
     });
-    const auditFile = assignment.auditFileUploads.at(-1);
+    const requestedFileType = String(req.query.fileType || "");
+    if (isSeniorQualityEmployee(req.user) && requestedFileType && requestedFileType !== "rpf") {
+      fail("Senior Quality Analysts can download the RPF file only.", 403);
+    }
+    const auditFile = requestedFileType
+      ? [...assignment.auditFileUploads].reverse().find(
+          (upload) => upload.fileType === requestedFileType,
+        )
+      : isSeniorQualityEmployee(req.user)
+        ? [...assignment.auditFileUploads].reverse().find((upload) => upload.fileType === "rpf")
+        : assignment.auditFileUploads.at(-1);
     if (!auditFile) fail("No completed audit workbook has been uploaded.", 404);
+    const now = new Date();
+    let shouldSaveTiming = false;
+    if (
+      isSeniorQualityEmployee(req.user) &&
+      assignment.status === "senior_review" &&
+      (
+        !assignment.seniorReviewStartedAt ||
+        assignment.seniorReviewStatus === "not_started"
+      )
+    ) {
+      assignment.seniorReviewStartedAt ||= now;
+      assignment.seniorReviewStatus = "in_progress";
+      shouldSaveTiming = true;
+    }
+    if (
+      isQualityManager(req.user) &&
+      assignment.status === "manager_review" &&
+      !assignment.managerReviewStartedAt
+    ) {
+      assignment.managerReviewStartedAt = now;
+      shouldSaveTiming = true;
+    }
     if (unassignedSeniorReview) {
       assignment.seniorReviewerId = req.user._id;
       appendAssignmentActivity(assignment, "senior-reviewer-assigned", req.user, "Reviewer claimed the uploaded workbook.");
+      await assignment.save();
+    } else if (shouldSaveTiming) {
       await assignment.save();
     }
 
@@ -1233,6 +2090,82 @@ export const downloadQualityAuditFile = async (req, res, next) => {
       `attachment; filename="${path.basename(auditFile.originalName).replace(/["\\]/g, "_")}"`,
     );
     res.send(buffer);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const getQualityAuditFileRows = async (req, res, next) => {
+  try {
+    const { assignment, file } = await getFileForCurrentAssignment(req.params.assignmentId);
+    await assertAssignmentAccess(req, assignment, file, {
+      requireCurrent: false,
+      allowSeniorReviewer: true,
+    });
+    const fileType = String(req.query.fileType || "");
+    if (!["qa-comment", "rpf"].includes(fileType)) {
+      fail("Choose a QA comment or RPF workbook.");
+    }
+    const upload = [...assignment.auditFileUploads]
+      .reverse()
+      .find((item) => item.fileType === fileType);
+    if (!upload) {
+      fail(`No ${fileType === "rpf" ? "RPF" : "QA comment"} workbook has been uploaded.`, 404);
+    }
+    const offset = safeNumber(req.query.offset ?? 0, "Row offset", { min: 0 });
+    const limit = safeNumber(req.query.limit ?? 200, "Page size", { min: 1, max: 500 });
+    if (!Number.isInteger(offset) || !Number.isInteger(limit)) {
+      fail("Row offset and page size must be whole numbers.");
+    }
+    const resolvedPath = path.resolve(STORAGE_DIR, upload.storageKey);
+    if (path.dirname(resolvedPath) !== STORAGE_DIR) fail("Invalid stored audit file path.", 500);
+    const buffer = await fs.readFile(resolvedPath);
+    let workbook;
+    try {
+      workbook = XLSX.read(buffer, { type: "buffer", cellDates: false });
+    } catch {
+      fail("The stored audit workbook could not be read.", 500);
+    }
+    const sheetName = workbook.SheetNames[0];
+    if (!sheetName) fail("The stored audit workbook has no worksheet.", 500);
+    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
+      header: 1,
+      blankrows: false,
+      raw: true,
+    });
+    const dataRows = rows.slice(1).filter(
+      (row) =>
+        Array.isArray(row) &&
+        row.some((value) => value !== null && value !== undefined && String(value).trim() !== ""),
+    );
+    const columnNames = (rows[0] || []).map(
+      (value, index) => String(value || `Column ${index + 1}`).trim(),
+    );
+    const pageRows = dataRows.slice(offset, offset + limit).map((row, rowIndex) => {
+      const output = { id: offset + rowIndex + 1 };
+      columnNames.forEach((_, columnIndex) => {
+        const value = row[columnIndex];
+        output[`column_${columnIndex}`] =
+          value == null ? "" : typeof value === "object" ? JSON.stringify(value) : value;
+      });
+      return output;
+    });
+    res.json({
+      assignmentId: assignment._id,
+      fileType,
+      originalName: upload.originalName,
+      leadCount: dataRows.length,
+      offset,
+      limit,
+      columns: columnNames.map((name, index) => ({
+        key: `column_${index}`,
+        name: name || `Column ${index + 1}`,
+        minWidth: 140,
+        resizable: true,
+      })),
+      rows: pageRows,
+      hasMore: offset + pageRows.length < dataRows.length,
+    });
   } catch (error) {
     next(error);
   }
@@ -1333,49 +2266,135 @@ export const resumeQualityAssignment = async (req, res, next) => {
   }
 };
 
+export const pauseQualitySeniorReview = async (req, res, next) => {
+  try {
+    if (!isSeniorQualityEmployee(req.user)) {
+      fail("Only a Senior Quality Analyst can pause this review.", 403);
+    }
+    const { assignment, file } = await getFileForCurrentAssignment(req.params.assignmentId);
+    await assertAssignmentAccess(req, assignment, file, {
+      requireCurrent: false,
+      allowSeniorReviewer: true,
+    });
+    if (assignment.status !== "senior_review") {
+      fail("Only work awaiting Senior QA review can be paused.", 409);
+    }
+    if (!assignment.seniorReviewStartedAt || assignment.seniorReviewStatus !== "in_progress") {
+      fail("Start the Senior QA review by downloading the RPF file.", 409);
+    }
+    const reason = String(req.body.reason || "").trim();
+    if (!reason) fail("A pause remark is required.");
+    const pausedAt = new Date();
+    assignment.seniorReviewStatus = "paused";
+    assignment.seniorReviewPauseHistory.push({
+      reason,
+      pausedAt,
+      pausedBy: req.user._id,
+    });
+    appendAssignmentActivity(
+      assignment,
+      "senior-review-paused",
+      req.user,
+      reason,
+    );
+    await assignment.save();
+    res.json({ assignment });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const resumeQualitySeniorReview = async (req, res, next) => {
+  try {
+    if (!isSeniorQualityEmployee(req.user)) {
+      fail("Only a Senior Quality Analyst can resume this review.", 403);
+    }
+    const { assignment, file } = await getFileForCurrentAssignment(req.params.assignmentId);
+    await assertAssignmentAccess(req, assignment, file, {
+      requireCurrent: false,
+      allowSeniorReviewer: true,
+    });
+    if (assignment.status !== "senior_review") {
+      fail("Only work awaiting Senior QA review can be resumed.", 409);
+    }
+    if (assignment.seniorReviewStatus !== "paused") {
+      fail("Only a paused Senior QA review can be resumed.", 409);
+    }
+    const latestPause = assignment.seniorReviewPauseHistory.at(-1);
+    if (!latestPause || latestPause.resumedAt) {
+      fail("This review has no open pause to resume.", 409);
+    }
+    const resumedAt = new Date();
+    latestPause.resumedAt = resumedAt;
+    latestPause.resumedBy = req.user._id;
+    assignment.seniorReviewStatus = "in_progress";
+    appendAssignmentActivity(
+      assignment,
+      "senior-review-resumed",
+      req.user,
+    );
+    await assignment.save();
+    res.json({ assignment });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const submitQualityAssignment = async (req, res, next) => {
   try {
     if (!isQualityEmployee(req.user)) fail("Only the assigned Quality Analyst can submit this work.", 403);
     const { assignment, file } = await getFileForCurrentAssignment(req.params.assignmentId);
     await assertAssignmentAccess(req, assignment, file);
-    if (!req.file) fail("Upload the completed audit workbook before submitting this assignment.");
+    const qaCommentFile = req.files?.qaCommentFile?.[0];
+    const rpfFile = req.files?.rpfFile?.[0];
+    if (!qaCommentFile || !rpfFile) {
+      fail("Upload both the QA comment workbook and RPF workbook.");
+    }
     if (assignment.status !== "in_progress") {
       fail("Start this assignment before submitting it.", 409);
     }
-    let auditWorkbook;
-    try {
-      auditWorkbook = XLSX.read(req.file.buffer, { type: "buffer", cellDates: false });
-    } catch {
-      fail("The uploaded audit file is not a valid Excel workbook.");
+    const uploadedFiles = [
+      { file: qaCommentFile, fileType: "qa-comment" },
+      { file: rpfFile, fileType: "rpf" },
+    ];
+    for (const item of uploadedFiles) {
+      let workbook;
+      try {
+        workbook = XLSX.read(item.file.buffer, { type: "buffer", cellDates: false });
+      } catch {
+        fail("One of the uploaded audit workbooks is not a valid Excel workbook.");
+      }
+      if (!workbook.SheetNames[0]) {
+        fail("One of the uploaded audit workbooks does not contain a worksheet.");
+      }
     }
-    if (!auditWorkbook.SheetNames[0]) {
-      fail("The uploaded audit workbook does not contain a worksheet.");
-    }
-    const auditedLeadCount = safeNumber(req.body.auditedLeadCount, "Audited lead count", {
-      min: 0,
-      max: assignment.assignedLeadCount ?? file.leadCount,
-    });
-    const errorCount = safeNumber(req.body.errorCount ?? 0, "Error count", {
-      min: 0,
-      max: auditedLeadCount,
-    });
-    const originalName = path.basename(req.file.originalname);
-    const extension = path.extname(originalName).toLowerCase();
-    const storageKey = `${crypto.randomUUID()}${extension}`;
+    const auditedLeadCount = assignment.assignedLeadCount ?? file.leadCount;
     await fs.mkdir(STORAGE_DIR, { recursive: true });
-    const storedPath = path.resolve(STORAGE_DIR, storageKey);
-    if (path.dirname(storedPath) !== STORAGE_DIR) fail("Invalid audit file path.", 500);
-    await fs.writeFile(storedPath, req.file.buffer, { flag: "wx" });
+    const storedUploads = [];
+    for (const item of uploadedFiles) {
+      const originalName = path.basename(item.file.originalname);
+      const extension = path.extname(originalName).toLowerCase();
+      const storageKey = `${crypto.randomUUID()}${extension}`;
+      const storedPath = path.resolve(STORAGE_DIR, storageKey);
+      if (path.dirname(storedPath) !== STORAGE_DIR) fail("Invalid audit file path.", 500);
+      await fs.writeFile(storedPath, item.file.buffer, { flag: "wx" });
+      storedUploads.push({
+        storageKey,
+        originalName,
+        size: item.file.size,
+        fileType: item.fileType,
+      });
+    }
     const submittedAt = new Date();
-    assignment.auditFileUploads.push({
-      storageKey,
-      originalName,
-      size: req.file.size,
-      uploadedAt: submittedAt,
-      uploadedBy: req.user._id,
-    });
+    assignment.auditFileUploads.push(
+      ...storedUploads.map((upload) => ({
+        ...upload,
+        uploadedAt: submittedAt,
+        uploadedBy: req.user._id,
+      })),
+    );
     assignment.auditedLeadCount = auditedLeadCount;
-    assignment.errorCount = errorCount;
+    assignment.errorCount = 0;
     assignment.submittedAt = submittedAt;
     assignment.managerReviewDueAt = null;
     assignment.managerReviewedAt = null;
@@ -1383,15 +2402,24 @@ export const submitQualityAssignment = async (req, res, next) => {
     assignment.seniorReviewNote = "";
     assignment.status = "senior_review";
     assignment.reviewNote = "";
-    appendAssignmentActivity(assignment, "audit-file-uploaded", req.user, originalName);
+    appendAssignmentActivity(
+      assignment,
+      "audit-file-uploaded",
+      req.user,
+      `QA comment and RPF workbooks uploaded.`,
+    );
     appendAssignmentActivity(assignment, "sent-for-senior-review", req.user);
     file.status = "senior_review";
     try {
       await assignment.save();
     } catch (error) {
-      await fs.unlink(storedPath).catch((unlinkError) => {
-        if (unlinkError.code !== "ENOENT") throw unlinkError;
-      });
+      await Promise.all(
+        storedUploads.map((upload) =>
+          fs.unlink(path.resolve(STORAGE_DIR, upload.storageKey)).catch((unlinkError) => {
+            if (unlinkError.code !== "ENOENT") throw unlinkError;
+          }),
+        ),
+      );
       throw error;
     }
     await file.save();
@@ -1427,6 +2455,7 @@ export const reviewQualityAssignment = async (req, res, next) => {
     const note = String(req.body.note || "").trim();
     if (action === "rework" && !note) fail("A reason is required when returning work for rework.");
     const now = new Date();
+    assignment.managerReviewStartedAt ||= now;
     assignment.status = action === "approve" ? "approved" : "rework";
     assignment.reviewNote = note;
     assignment.managerReviewedAt = now;
@@ -1675,6 +2704,12 @@ export const reviewQualitySeniorAssignment = async (req, res, next) => {
     if (assignment.status !== "senior_review") {
       fail("Only work awaiting Senior Quality Analyst review can be reviewed.", 409);
     }
+    if (!assignment.seniorReviewStartedAt) {
+      fail("Download the RPF workbook before starting Senior QA review.", 409);
+    }
+    if (assignment.seniorReviewStatus !== "in_progress") {
+      fail("Resume the Senior QA review before approving or returning it.", 409);
+    }
     if (!assignment.seniorReviewerId) {
       assignment.seniorReviewerId = req.user._id;
       appendAssignmentActivity(assignment, "senior-reviewer-assigned", req.user, "Reviewer claimed the uploaded workbook.");
@@ -1685,11 +2720,13 @@ export const reviewQualitySeniorAssignment = async (req, res, next) => {
     }
 
     const now = new Date();
+    assignment.seniorReviewStartedAt ||= now;
     assignment.seniorReviewedAt = now;
     assignment.seniorReviewNote = note;
     assignment.reviewNote = note;
     if (action === "approve") {
       assignment.status = "manager_review";
+      assignment.managerReviewStartedAt ||= now;
       assignment.managerReviewDueAt = assignment.managerReviewMinutes == null
         ? null
         : addQualityShiftHours( now, assignment.managerReviewMinutes / 60, {
@@ -1813,6 +2850,8 @@ export const listQualityTasks = async (req, res, next) => {
       .populate("employeeId", "name username employeeCode designation")
       .populate("assignedBy", "name username email employeeCode")
       .populate("reviewedBy", "name username email employeeCode")
+      .populate("pauseHistory.pausedBy", "name username email employeeCode")
+      .populate("pauseHistory.resumedBy", "name username email employeeCode")
       .populate("fileId", "campaignName leadCount campaignKind")
       .populate("primaryOwnerId", "name username employeeCode")
       .sort("-assignedAt")
@@ -1935,6 +2974,71 @@ export const startQualityTask = async (req, res, next) => {
   }
 };
 
+export const pauseQualityTask = async (req, res, next) => {
+  try {
+    if (!isQualityEmployee(req.user)) fail("Only the assigned Quality Analyst can pause this task.", 403);
+    const task = await QualityTask.findById(req.params.taskId);
+    if (!task) fail("Task not found.", 404);
+    if (String(task.employeeId) !== String(req.user._id)) fail("This task is not assigned to you.", 403);
+    if (task.status !== "in_progress") fail("Only an in-progress task can be paused.", 409);
+    const reason = String(req.body.reason || "").trim();
+    if (!reason) fail("A pause remark is required.");
+    const pausedAt = new Date();
+    task.status = "paused";
+    task.pauseHistory.push({
+      reason,
+      pausedAt,
+      pausedBy: req.user._id,
+    });
+    task.activity.push({ event: "paused", actorId: req.user._id, at: pausedAt, note: reason });
+    await task.save();
+    res.json({ task });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const resumeQualityTask = async (req, res, next) => {
+  try {
+    if (!isQualityEmployee(req.user)) fail("Only the assigned Quality Analyst can resume this task.", 403);
+    const task = await QualityTask.findById(req.params.taskId);
+    if (!task) fail("Task not found.", 404);
+    if (String(task.employeeId) !== String(req.user._id)) fail("This task is not assigned to you.", 403);
+    if (task.status !== "paused") fail("Only a paused task can be resumed.", 409);
+    const latestPause = task.pauseHistory.at(-1);
+    if (!latestPause || latestPause.resumedAt) fail("This task has no open pause to resume.", 409);
+    const resumedAt = new Date();
+    const settings = await getSettings();
+    const pausedShiftMinutes = calculateQualityShiftMinutes(
+      latestPause.pausedAt,
+      resumedAt,
+      {
+        shiftStartTime: settings.shiftStartTime,
+        shiftEndTime: settings.shiftEndTime,
+      },
+    );
+    if (task.dueAt && pausedShiftMinutes > 0) {
+      task.dueAt = addQualityShiftHours(task.dueAt, pausedShiftMinutes / 60, {
+        shiftStartTime: settings.shiftStartTime,
+        shiftEndTime: settings.shiftEndTime,
+      });
+    }
+    latestPause.resumedAt = resumedAt;
+    latestPause.resumedBy = req.user._id;
+    task.status = "in_progress";
+    task.activity.push({
+      event: "resumed",
+      actorId: req.user._id,
+      at: resumedAt,
+      note: `Pause ended. Deadline extended by ${pausedShiftMinutes} shift minutes.`,
+    });
+    await task.save();
+    res.json({ task, pausedShiftMinutes });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const submitQualityTask = async (req, res, next) => {
   try {
     if (!isQualityEmployee(req.user)) fail("Only the assigned Quality Analyst can submit this task.", 403);
@@ -2032,17 +3136,33 @@ export const createQualityIssue = async (req, res, next) => {
     const employee = await assertEmployeeVisible(req.user, req.body.employeeId);
     const description = String(req.body.description || "").trim();
     if (!description) fail("A description is required.");
+    let linkedAssignment = null;
     if (req.body.fileId) {
-      const fileAssignment = await QualityAssignment.findOne({
-        fileId: req.body.fileId,
-        employeeId: employee._id,
-      }).select("_id");
-      if (!fileAssignment) {
+      if (!mongoose.isValidObjectId(req.body.fileId)) fail("Select a valid campaign.");
+      if (req.body.assignmentId && !mongoose.isValidObjectId(req.body.assignmentId)) {
+        fail("Select a valid campaign assignment.");
+      }
+      linkedAssignment = req.body.assignmentId
+        ? await QualityAssignment.findById(req.body.assignmentId).select("_id fileId employeeId assignedLeadCount")
+        : await QualityAssignment.findOne({
+            fileId: req.body.fileId,
+            employeeId: employee._id,
+          }).select("_id fileId employeeId assignedLeadCount");
+      if (
+        !linkedAssignment ||
+        String(linkedAssignment.fileId) !== String(req.body.fileId) ||
+        String(linkedAssignment.employeeId) !== String(employee._id)
+      ) {
         fail("The selected campaign has no assignment for this Quality employee.");
       }
     }
+    const linkedFile = req.body.fileId
+      ? await QualityFile.findById(req.body.fileId).select("leadCount")
+      : null;
     const leadCount = type === "accuracy"
-      ? safeNumber(req.body.leadCount ?? 0, "Audited lead count", { min: 0 })
+      ? linkedAssignment
+        ? linkedAssignment.assignedLeadCount ?? linkedFile?.leadCount ?? 0
+        : safeNumber(req.body.leadCount ?? 0, "Audited lead count", { min: 0 })
       : 0;
     const errorCount = type === "accuracy"
       ? safeNumber(req.body.errorCount ?? 0, "Error count", { min: 0 })
@@ -2052,7 +3172,7 @@ export const createQualityIssue = async (req, res, next) => {
       type,
       employeeId: employee._id,
       fileId: req.body.fileId || undefined,
-      assignmentId: req.body.assignmentId || undefined,
+      assignmentId: linkedAssignment?._id || undefined,
       taskId: req.body.taskId || undefined,
       leadCount,
       errorCount,
@@ -2491,3 +3611,4 @@ export const finalizeQualityScore = async (req, res, next) => {
 
 export const qualityAccess = requireQualityAccess;
 export const qualityManagerAccess = requireQualityManager;
+export const qualityCampaignAssignmentAccess = requireQualityCampaignAssignmentAccess;

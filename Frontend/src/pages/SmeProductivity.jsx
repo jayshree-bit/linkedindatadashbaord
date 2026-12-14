@@ -9,7 +9,6 @@ import {
   recalculateMonthlyProductivityScores,
   reviewSmeAdhocTask,
   updateSmeAdhocTask,
-  updateSmeDeliveryPoints,
 } from "../services/productivityService";
 
 const getCurrentIstPeriod = () => {
@@ -58,8 +57,6 @@ export default function SmeProductivity() {
   const [taskDocument, setTaskDocument] = useState(null);
   const taskFormRef = useRef(null);
   const [downloadingDocumentId, setDownloadingDocumentId] = useState("");
-  const [deliveryKpiPoints, setDeliveryKpiPoints] = useState("0");
-  const [deliveryIncentivePoints, setDeliveryIncentivePoints] = useState("0");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -124,12 +121,6 @@ export default function SmeProductivity() {
             (row) => String(row.employeeId) === selectedEmployeeId,
           ) || null;
         setScore(nextScore);
-        if (nextScore) {
-          setDeliveryKpiPoints(String(nextScore.deliveryKpiPoints || 0));
-          setDeliveryIncentivePoints(
-            String(nextScore.deliveryIncentivePoints || 0),
-          );
-        }
       })
       .catch((requestError) => {
         if (active) setError(getErrorMessage(requestError));
@@ -252,28 +243,6 @@ export default function SmeProductivity() {
     try {
       await reviewSmeAdhocTask(task._id, approved);
       await refreshSelectedEmployee();
-    } catch (requestError) {
-      setError(getErrorMessage(requestError));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const saveDeliveryPoints = async (event) => {
-    event.preventDefault();
-    setSaving(true);
-    setError("");
-    setNotice("");
-    try {
-      const updated = await updateSmeDeliveryPoints({
-        employeeId: selectedEmployeeId,
-        month,
-        year,
-        deliveryKpiPoints: Number(deliveryKpiPoints),
-        deliveryIncentivePoints: Number(deliveryIncentivePoints),
-      });
-      setScore(updated);
-      setNotice("Delivery points saved for this month.");
     } catch (requestError) {
       setError(getErrorMessage(requestError));
     } finally {
@@ -424,22 +393,19 @@ export default function SmeProductivity() {
               </button>
             </form>
           ) : score && (
-            <form onSubmit={saveDeliveryPoints} className={`${cardClass} flex flex-wrap items-end gap-3`}>
-              <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Delivery KPI points (0–6)
-                <input required type="number" min="0" max="6" step="0.01" className={inputClass} value={deliveryKpiPoints} onChange={(event) => setDeliveryKpiPoints(event.target.value)} />
-              </label>
-              <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Delivery incentive points (0–8)
-                <input required type="number" min="0" max="8" step="0.01" className={inputClass} value={deliveryIncentivePoints} onChange={(event) => setDeliveryIncentivePoints(event.target.value)} />
-              </label>
+            <div className={`${cardClass} flex flex-wrap items-end gap-4`}>
+              <div>
+                <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">Delivery KPI points</p>
+                <p className="mt-1 text-xl font-bold text-slate-900 dark:text-white">{formatNumber(score.deliveryKpiPoints)} / 6</p>
+              </div>
+              <div>
+                <p className="text-xs font-semibold text-slate-600 dark:text-slate-300">Delivery incentive points</p>
+                <p className="mt-1 text-xl font-bold text-slate-900 dark:text-white">{formatNumber(score.deliveryIncentivePoints)} / 8</p>
+              </div>
               <p className="max-w-sm text-xs text-slate-500 dark:text-slate-400">
-                Supervision uses finalized monthly scores from direct-report Research Analysts/Senior Research Analysts who have completed at least six months of service. {formatNumber(score.supervisedTeamCount)} eligible team member(s); {formatNumber(score.missedTeamTargetCount)} missed target(s).
+                Calculated from files sent for Quality inspection: {formatNumber(score.deliveryOnTimeCount)} sent before 12:00 PM EST (10:30 PM IST) / {formatNumber(score.deliveryTaskCount)} total files this month. Supervision uses finalized monthly scores from direct-report Research Analysts/Senior Research Analysts who have completed at least six months of service. {formatNumber(score.supervisedTeamCount)} eligible team member(s); {formatNumber(score.missedTeamTargetCount)} missed target(s).
               </p>
-              <button disabled={saving} className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">
-                {saving ? "Saving..." : "Save delivery points"}
-              </button>
-            </form>
+            </div>
           )}
 
           <section className={`${cardClass} overflow-x-auto`}>

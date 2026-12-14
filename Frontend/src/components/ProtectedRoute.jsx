@@ -6,6 +6,7 @@ export default function ProtectedRoute({
   resource,
   action = "view",
   designations,
+  departments,
   allowedRoles = [],
   teamPermissionDesignation,
   children,
@@ -31,11 +32,18 @@ export default function ProtectedRoute({
   if (resource && !can(user, resource, action)) {
     return <p className="p-6 text-red-600">You do not have access to this page.</p>;
   }
-  if (
-    designations &&
-    !designations.includes(user.designation) &&
-    !allowedRoles.includes(user.role?.name)
-  ) {
+  const hasDesignationAccess =
+    !designations ||
+    designations.includes(user.designation) ||
+    allowedRoles.includes(user.role?.name);
+  const hasDepartmentAccess =
+    !departments ||
+    departments.includes(user.department);
+  const hasCombinedAccess =
+    designations && departments
+      ? hasDesignationAccess || hasDepartmentAccess
+      : hasDesignationAccess && hasDepartmentAccess;
+  if (!hasCombinedAccess) {
     return <p className="p-6 text-red-600">You do not have access to this page.</p>;
   }
   if (

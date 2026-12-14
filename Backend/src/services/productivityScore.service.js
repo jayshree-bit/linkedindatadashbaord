@@ -2,6 +2,7 @@ import ProductivityMonthlyScore from "../models/ProductivityMonthlyScore.js";
 import ProductivityPointSetting from "../models/ProductivityPointSetting.js";
 import EmailPromotionImport from "../models/EmailPromotionImport.js";
 import SmeAdhocTask from "../models/SmeAdhocTask.js";
+import QualityCampaignHandoff from "../models/QualityCampaignHandoff.js";
 import User from "../models/User.js";
 import { getIstParts, getMonthlyOverview } from "./productivity.service.js";
 import { calculateMonthlyScore, calculateTenure } from "../utils/productivityScore.js";
@@ -91,12 +92,17 @@ const getSmeMonthlyInputs = async (users, month, year) => {
     smeUsers.map((user) => [
       idOf(user._id),
       {
+        employeeId: user._id,
         adhocTaskPoints: 0,
         adhocTaskCount: 0,
         completedTeamCount: 0,
         missedTargetCount: 0,
         supervisionPoints: 0,
         supervisionPercentage: null,
+        deliveryKpiPoints: 0,
+        deliveryIncentivePoints: 0,
+        deliveryTaskCount: 0,
+        deliveryOnTimeCount: 0,
       },
     ]),
   );
@@ -106,7 +112,7 @@ const getSmeMonthlyInputs = async (users, month, year) => {
     ...new Set(smeUsers.map((user) => idOf(user.managerId)).filter(Boolean)),
   ];
   const smeUserIds = smeUsers.map((user) => user._id);
-  const [tasks, directReports] = await Promise.all([
+  const [tasks, directReports, campaignHandoffs] = await Promise.all([
     SmeAdhocTask.aggregate([
       {
         $match: {
@@ -144,12 +150,41 @@ const getSmeMonthlyInputs = async (users, month, year) => {
           .select("_id managerId dateOfJoining")
           .lean()
       : [],
+    QualityCampaignHandoff.find({
+      uploadedBy: { $in: smeUserIds },
+      month,
+      year,
+    })
+      .select("uploadedBy onTime")
+      .lean(),
   ]);
   for (const task of tasks) {
     const input = inputs.get(idOf(task._id));
     if (!input) continue;
     input.adhocTaskPoints = Math.min(Number(task.points) || 0, 8);
     input.adhocTaskCount = Number(task.taskCount) || 0;
+  }
+  const handoffsByEmployee = new Map();
+  campaignHandoffs.forEach((handoff) => {
+    const key = idOf(handoff.uploadedBy);
+    if (!handoffsByEmployee.has(key)) handoffsByEmployee.set(key, []);
+    handoffsByEmployee.get(key).push(handoff);
+  });
+  for (const input of inputs.values()) {
+    const employeeHandoffs =
+      handoffsByEmployee.get(idOf(input.employeeId)) || [];
+    input.deliveryTaskCount = employeeHandoffs.length;
+    input.deliveryOnTimeCount = employeeHandoffs.filter(
+      (handoff) => handoff.onTime === true,
+    ).length;
+    const deliveryRatio =
+      input.deliveryTaskCount > 0
+        ? input.deliveryOnTimeCount / input.deliveryTaskCount
+        : 0;
+    input.deliveryKpiPoints =
+      Math.round((deliveryRatio * 6 + Number.EPSILON) * 100) / 100;
+    input.deliveryIncentivePoints =
+      Math.round((deliveryRatio * 8 + Number.EPSILON) * 100) / 100;
   }
 
   const currentParts = getIstParts(new Date());
@@ -265,9 +300,12 @@ const getScoreSnapshot = (
         ? 1
         : 0
       : Number(report.attendanceBonus) || 0;
-  const deliveryKpiPoints = Number(existing?.deliveryKpiPoints) || 0;
-  const deliveryIncentivePoints =
-    Number(existing?.deliveryIncentivePoints) || 0;
+  const deliveryKpiPoints = isSme
+    ? smeInputs.deliveryKpiPoints
+    : Number(existing?.deliveryKpiPoints) || 0;
+  const deliveryIncentivePoints = isSme
+    ? smeInputs.deliveryIncentivePoints
+    : Number(existing?.deliveryIncentivePoints) || 0;
   const overallCDQA =
     Number(report.overallCDQA ?? report.convertedProductivity) || 0;
   const score = calculateMonthlyScore({
@@ -296,6 +334,8 @@ const getScoreSnapshot = (
     attendancePercentage,
     supervisionPercentage: smeInputs.supervisionPercentage,
     deliveryIncentivePoints,
+    deliveryTaskCount: smeInputs.deliveryTaskCount,
+    deliveryOnTimeCount: smeInputs.deliveryOnTimeCount,
     pointSetting,
   });
   const incentive = calculateMonthlyIncentive({
@@ -360,6 +400,8 @@ const getScoreSnapshot = (
           }),
           adhocTaskPoints: score.adhocTaskPoints,
           adhocTaskCount: smeInputs.adhocTaskCount || 0,
+          deliveryTaskCount: smeInputs.deliveryTaskCount || 0,
+          deliveryOnTimeCount: smeInputs.deliveryOnTimeCount || 0,
         }
       : {}),
     attendanceApproved: report.approvalStatus === "Approved",
@@ -421,7 +463,9 @@ const persistLiveScore = async ({
       learningPoints: existing.learningPoints,
       managerPoints: existing.managerPoints,
       supervisionPoints: smeInputs.supervisionPoints,
-      deliveryKpiPoints: existing.deliveryKpiPoints,
+      deliveryKpiPoints: isSmeDesignation(existing.designation)
+        ? smeInputs.deliveryKpiPoints
+        : existing.deliveryKpiPoints,
       adhocTaskPoints: smeInputs.adhocTaskPoints,
       pointSetting: appliedPointSetting,
     });
@@ -433,7 +477,9 @@ const persistLiveScore = async ({
       qualityPercentage: existing.qualityPercentage,
       attendancePercentage: existing.attendancePercentage,
       supervisionPercentage: smeInputs.supervisionPercentage,
-      deliveryIncentivePoints: existing.deliveryIncentivePoints,
+      deliveryIncentivePoints: isSmeDesignation(existing.designation)
+        ? smeInputs.deliveryIncentivePoints
+        : existing.deliveryIncentivePoints,
       pointSetting: appliedPointSetting,
     });
     Object.assign(existing, {
@@ -456,12 +502,15 @@ const persistLiveScore = async ({
             supervisedTeamCount: smeInputs.completedTeamCount || 0,
             missedTeamTargetCount: smeInputs.missedTargetCount || 0,
             deliveryKpiPoints: score.deliveryKpiPoints,
+            deliveryIncentivePoints: smeInputs.deliveryIncentivePoints,
             deliveryPercentage: calculateSmeDeliveryPercentage({
-              deliveryKpiPoints: existing.deliveryKpiPoints,
-              deliveryIncentivePoints: existing.deliveryIncentivePoints,
+              deliveryKpiPoints: score.deliveryKpiPoints,
+              deliveryIncentivePoints: smeInputs.deliveryIncentivePoints,
             }),
             adhocTaskPoints: score.adhocTaskPoints,
             adhocTaskCount: smeInputs.adhocTaskCount || 0,
+            deliveryTaskCount: smeInputs.deliveryTaskCount || 0,
+            deliveryOnTimeCount: smeInputs.deliveryOnTimeCount || 0,
           }
         : {}),
       ...incentivePoints,

@@ -1,5 +1,16 @@
 import mongoose from "mongoose";
 
+const taskPauseHistorySchema = new mongoose.Schema(
+  {
+    reason: { type: String, required: true, trim: true },
+    pausedAt: { type: Date, required: true },
+    pausedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    resumedAt: { type: Date, default: null },
+    resumedBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", default: null },
+  },
+  { timestamps: false },
+);
+
 const qualityTaskSchema = new mongoose.Schema(
   {
     title: { type: String, required: true, trim: true },
@@ -39,11 +50,12 @@ const qualityTaskSchema = new mongoose.Schema(
     dueAt: { type: Date, default: null },
     status: {
       type: String,
-      enum: ["assigned", "in_progress", "submitted", "completed", "returned", "cancelled"],
+      enum: ["assigned", "in_progress", "paused", "submitted", "completed", "returned", "cancelled"],
       default: "assigned",
       index: true,
     },
     startedAt: { type: Date, default: null },
+    pauseHistory: { type: [taskPauseHistorySchema], default: [] },
     submittedAt: { type: Date, default: null },
     completedAt: { type: Date, default: null },
     reviewedBy: {

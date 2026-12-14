@@ -889,7 +889,7 @@ function EmployeePerformanceCard({
                       value:
                         getSmeDeliveryPercentage(record) == null
                           ? "N/A"
-                          : `${formatNumber(getSmeDeliveryPercentage(record))}%`,
+                          : `${formatNumber(getSmeDeliveryPercentage(record))}% · ${formatNumber(record.deliveryOnTimeCount)} / ${formatNumber(record.deliveryTaskCount)} before 12 PM EST`,
                     },
                     {
                       label: "Ad-hoc tasks",
@@ -1158,7 +1158,7 @@ function EmployeePerformanceCard({
                     ],
                     [
                       "Deliveries",
-                      `${getSmeDeliveryPercentage(record) == null ? "N/A" : `${formatNumber(getSmeDeliveryPercentage(record))}%`} (${formatNumber(record.incentiveDeliveryPoints)} / 8 points)`,
+                      `${getSmeDeliveryPercentage(record) == null ? "N/A" : `${formatNumber(getSmeDeliveryPercentage(record))}%`} (${formatNumber(record.incentiveDeliveryPoints)} / 8 points) · ${formatNumber(record.deliveryOnTimeCount)} / ${formatNumber(record.deliveryTaskCount)} before 12 PM EST`,
                     ],
                   ]
                 : []),

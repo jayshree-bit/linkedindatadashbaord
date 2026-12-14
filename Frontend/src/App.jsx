@@ -29,10 +29,14 @@ import ProductivityDownloadReports from "./pages/ProductivityDownloadReports";
 import ProductivityApprovals from "./pages/ProductivityApprovals";
 import ProductivityAdjustmentRequests from "./pages/ProductivityAdjustmentRequests";
 import SmeProductivity from "./pages/SmeProductivity";
+import SmeCampaignHandoffPage from "./pages/SmeCampaignHandoffPage";
 import SmeTeam from "./pages/SmeTeam";
 import EmailMarketingProductivity from "./pages/EmailMarketingProductivity";
 import QualityConsolePage from "./pages/QualityConsolePage";
 import QualityManagementPage from "./pages/QualityManagementPage";
+import QualityRectificationPage from "./pages/QualityRectificationPage";
+import QualityCampaignHandoffPage from "./pages/QualityCampaignHandoffPage";
+import ResearchAnalystFeedbackPage from "./pages/ResearchAnalystFeedbackPage";
 
 const getLandingPath = (user) => {
   const isStandardUser = user?.role?.name?.toLowerCase() === "user";
@@ -205,6 +209,62 @@ export default function App() {
           }
         />
         <Route
+          path="/quality-management/:tab"
+          element={
+            <ProtectedRoute
+              resource="qualityManagement"
+              designations={[
+                "Assistant Manager – Quality",
+                "Quality Analyst",
+                "Senior Quality Analyst",
+              ]}
+              teamPermissionDesignation="Assistant Manager – Quality"
+              allowedRoles={["Admin"]}
+            >
+              <QualityManagementPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/ra-feedback"
+          element={
+            <ProtectedRoute
+              departments={["Operation"]}
+            >
+              <ResearchAnalystFeedbackPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/quality-rectification"
+          element={
+            <ProtectedRoute
+              designations={[
+                "Assistant Manager – Quality",
+                "Quality Analyst",
+                "Senior Quality Analyst",
+              ]}
+              departments={["Operation"]}
+              allowedRoles={["Admin"]}
+            >
+              <QualityRectificationPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/quality-campaign-handoff"
+          element={
+            <ProtectedRoute
+              resource="qualityManagement"
+              designations={["Assistant Manager – Quality"]}
+              teamPermissionDesignation="Assistant Manager – Quality"
+              allowedRoles={["Admin"]}
+            >
+              <QualityCampaignHandoffPage />
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="/abm"
           element={
             <ProtectedRoute resource="abm">
@@ -273,6 +333,17 @@ export default function App() {
           element={
             <ProtectedRoute resource="productivity">
               <SmeProductivity />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/productivity/sme/campaign-handoffs"
+          element={
+            <ProtectedRoute
+              resource="productivity"
+              designations={["Subject Matter Expert (SME)"]}
+            >
+              <SmeCampaignHandoffPage />
             </ProtectedRoute>
           }
         />

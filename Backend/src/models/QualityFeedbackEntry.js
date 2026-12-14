@@ -19,6 +19,12 @@ const qualityFeedbackEntrySchema = new mongoose.Schema(
       ref: "User",
       required: true,
     },
+    fileId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "QualityFile",
+      default: null,
+      index: true,
+    },
     month: { type: Number, min: 1, max: 12, required: true },
     year: { type: Number, min: 2000, max: 2100, required: true },
     feedbackDate: { type: Date, required: true },

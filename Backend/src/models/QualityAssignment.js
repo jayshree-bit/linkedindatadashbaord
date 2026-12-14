@@ -25,6 +25,11 @@ const extensionSchema = new mongoose.Schema(
 
 const auditFileUploadSchema = new mongoose.Schema(
   {
+    fileType: {
+      type: String,
+      enum: ["qa-comment", "rpf", "legacy"],
+      default: "legacy",
+    },
     storageKey: { type: String, required: true },
     originalName: { type: String, required: true, trim: true },
     size: { type: Number, min: 0, required: true },
@@ -88,6 +93,14 @@ const qualityAssignmentSchema = new mongoose.Schema(
     downloadCount: { type: Number, default: 0, min: 0 },
     auditFileUploads: { type: [auditFileUploadSchema], default: [] },
     auditStartedAt: { type: Date, default: null },
+    seniorReviewStartedAt: { type: Date, default: null },
+    seniorReviewStatus: {
+      type: String,
+      enum: ["not_started", "in_progress", "paused"],
+      default: "not_started",
+    },
+    seniorReviewPauseHistory: { type: [pauseHistorySchema], default: [] },
+    managerReviewStartedAt: { type: Date, default: null },
     pauseHistory: { type: [pauseHistorySchema], default: [] },
     submittedAt: { type: Date, default: null },
     seniorReviewedAt: { type: Date, default: null },

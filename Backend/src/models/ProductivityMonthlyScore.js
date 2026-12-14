@@ -45,6 +45,8 @@ const productivityMonthlyScoreSchema = new mongoose.Schema(
     deliveryKpiPoints: { type: Number, default: 0, min: 0, max: 6 },
     deliveryIncentivePoints: { type: Number, default: 0, min: 0, max: 8 },
     deliveryPercentage: { type: Number, default: null, min: 0, max: 100 },
+    deliveryTaskCount: { type: Number, default: 0, min: 0 },
+    deliveryOnTimeCount: { type: Number, default: 0, min: 0 },
     adhocTaskPoints: { type: Number, default: 0, min: 0, max: 8 },
     adhocTaskCount: { type: Number, default: 0, min: 0 },
     totalWorkingDays: { type: Number, required: true, min: 0 },

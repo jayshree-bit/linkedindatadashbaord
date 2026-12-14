@@ -59,14 +59,81 @@ export const sendQualityNewsletterHandoff = (assignmentId, recipientId) =>
 export const getQualityFeedback = (params) =>
   api.get(`${ROOT}/feedback`, { params }).then((response) => response.data);
 
+export const getQualityCampaignManagers = () =>
+  api.get(`${ROOT}/campaign-handoff-managers`).then((response) => response.data);
+
+export const getQualityCampaignHandoffs = () =>
+  api.get(`${ROOT}/campaign-handoffs`).then((response) => response.data);
+
+export const uploadQualityCampaignHandoff = (input) => {
+  const formData = new FormData();
+  formData.append("file", input.file);
+  formData.append("month", String(input.month));
+  formData.append("year", String(input.year));
+  formData.append("assignedTo", input.assignedTo);
+  formData.append("sentAt", input.sentAt);
+  return api
+    .post(`${ROOT}/campaign-handoffs`, formData)
+    .then((response) => response.data);
+};
+
+export const getQualityCampaignHandoffRows = (handoffId, params = {}) =>
+  api
+    .get(`${ROOT}/campaign-handoffs/${handoffId}/rows`, { params })
+    .then((response) => response.data);
+
+export const downloadQualityCampaignHandoff = (handoffId) =>
+  api
+    .get(`${ROOT}/campaign-handoffs/${handoffId}/download`, {
+      responseType: "blob",
+    })
+    .then((response) => response.data);
+
+export const createQualityCampaignFromHandoff = (handoffId, input) =>
+  api
+    .post(`${ROOT}/campaign-handoffs/${handoffId}/create-campaign`, input)
+    .then((response) => response.data);
+
+export const getRectificationQualityUsers = () =>
+  api.get(`${ROOT}/rectification-users`).then((response) => response.data);
+
+export const getQualityRectifications = () =>
+  api.get(`${ROOT}/rectifications`).then((response) => response.data);
+
+export const uploadQualityRectification = (input) => {
+  const formData = new FormData();
+  formData.append("file", input.file);
+  formData.append("month", String(input.month));
+  formData.append("year", String(input.year));
+  formData.append("assignedTo", input.assignedTo);
+  return api
+    .post(`${ROOT}/rectifications`, formData)
+    .then((response) => response.data);
+};
+
+export const downloadQualityRectification = (rectificationId) =>
+  api
+    .get(`${ROOT}/rectifications/${rectificationId}/download`, {
+      responseType: "blob",
+    })
+    .then((response) => response.data);
+
+export const reviewQualityRectification = (rectificationId, input) =>
+  api
+    .post(`${ROOT}/rectifications/${rectificationId}/review`, input)
+    .then((response) => response.data);
+
+export const getResearchAnalystFeedback = (params) =>
+  api.get(`${ROOT}/feedback/resource`, { params }).then((response) => response.data);
+
 export const getQualityFeedbackOptions = () =>
   api.get(`${ROOT}/feedback/options`).then((response) => response.data);
 
 export const saveQualityFeedbackTracker = (input) =>
   api.put(`${ROOT}/feedback`, input).then((response) => response.data);
 
-export const submitQualityFeedbackEntry = (trackerId, input) =>
-  api.post(`${ROOT}/feedback/${trackerId}/entries`, input).then((response) => response.data);
+export const submitQualityFeedbackEntry = (input) =>
+  api.post(`${ROOT}/feedback/entries`, input).then((response) => response.data);
 
 export const reviewQualityFeedbackEntry = (entryId, input) =>
   api.post(`${ROOT}/feedback/entries/${entryId}/review`, input).then((response) => response.data);
@@ -93,9 +160,17 @@ export const downloadQualityCampaignFile = (assignmentId) =>
     .get(`${ROOT}/assignments/${assignmentId}/download`, { responseType: "blob" })
     .then((response) => response.data);
 
-export const downloadQualityAuditFile = (assignmentId) =>
+export const downloadQualityAuditFile = (assignmentId, fileType) =>
   api
-    .get(`${ROOT}/assignments/${assignmentId}/audit-file`, { responseType: "blob" })
+    .get(`${ROOT}/assignments/${assignmentId}/audit-file`, {
+      params: fileType ? { fileType } : undefined,
+      responseType: "blob",
+    })
+    .then((response) => response.data);
+
+export const getQualityAuditFileRows = (assignmentId, params = {}) =>
+  api
+    .get(`${ROOT}/assignments/${assignmentId}/audit-file/rows`, { params })
     .then((response) => response.data);
 
 export const startQualityAssignment = (assignmentId) =>
@@ -109,11 +184,20 @@ export const pauseQualityAssignment = (assignmentId, reason) =>
 export const resumeQualityAssignment = (assignmentId) =>
   api.post(`${ROOT}/assignments/${assignmentId}/resume`).then((response) => response.data);
 
+export const pauseQualitySeniorReview = (assignmentId, reason) =>
+  api
+    .post(`${ROOT}/assignments/${assignmentId}/senior-review/pause`, { reason })
+    .then((response) => response.data);
+
+export const resumeQualitySeniorReview = (assignmentId) =>
+  api
+    .post(`${ROOT}/assignments/${assignmentId}/senior-review/resume`)
+    .then((response) => response.data);
+
 export const submitQualityAssignment = (assignmentId, input) => {
   const formData = new FormData();
-  formData.append("auditFile", input.auditFile);
-  formData.append("auditedLeadCount", input.auditedLeadCount);
-  formData.append("errorCount", input.errorCount);
+  formData.append("qaCommentFile", input.qaCommentFile);
+  formData.append("rpfFile", input.rpfFile);
   return api
     .post(`${ROOT}/assignments/${assignmentId}/submit`, formData)
     .then((response) => response.data);
@@ -140,6 +224,12 @@ export const createQualityTask = (input) =>
 
 export const startQualityTask = (taskId) =>
   api.post(`${ROOT}/tasks/${taskId}/start`).then((response) => response.data);
+
+export const pauseQualityTask = (taskId, reason) =>
+  api.post(`${ROOT}/tasks/${taskId}/pause`, { reason }).then((response) => response.data);
+
+export const resumeQualityTask = (taskId) =>
+  api.post(`${ROOT}/tasks/${taskId}/resume`).then((response) => response.data);
 
 export const submitQualityTask = (taskId, input) =>
   api.post(`${ROOT}/tasks/${taskId}/submit`, input).then((response) => response.data);
