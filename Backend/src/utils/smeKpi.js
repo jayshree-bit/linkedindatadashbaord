@@ -1,8 +1,19 @@
 import { isResearchDesignation } from "./researchKpi.js";
+import { getShiftDate } from "./shiftDate.js";
 
 export const isSmeDesignation = (designation) =>
   String(designation || "").trim().toLowerCase() ===
   "subject matter expert (sme)";
+
+export const isSmeCampaignDeliveryOnTime = (timestamp) => {
+  const uploadedAt = new Date(timestamp);
+  if (!Number.isFinite(uploadedAt.getTime())) return false;
+
+  const shiftDate = getShiftDate(uploadedAt);
+  const cutoff = new Date(`${shiftDate}T00:00:00+05:30`);
+  cutoff.setUTCDate(cutoff.getUTCDate() + 1);
+  return uploadedAt.getTime() <= cutoff.getTime();
+};
 
 export const isEligibleSmeTeamMember = (
   designation,
@@ -37,6 +48,18 @@ export const calculateSmeDeliveryPercentage = ({
   );
   const percentage = ((kpiPoints + incentivePoints) / 14) * 100;
   return Math.round((percentage + Number.EPSILON) * 100) / 100;
+};
+
+export const calculateSmeDeliveryPoints = (onTimeCount, totalCount) => {
+  const total = Math.max(0, Number(totalCount) || 0);
+  const onTime = Math.min(total, Math.max(0, Number(onTimeCount) || 0));
+  const ratio = total > 0 ? onTime / total : 0;
+  return {
+    deliveryKpiPoints:
+      Math.round((ratio * 6 + Number.EPSILON) * 100) / 100,
+    deliveryIncentivePoints:
+      Math.round((ratio * 8 + Number.EPSILON) * 100) / 100,
+  };
 };
 
 export const calculateSmeSupervision = (completedTeamScores) => {

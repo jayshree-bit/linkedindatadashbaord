@@ -4,6 +4,7 @@ import Cd from "../models/Cd.js";
 import { emitImportCompleted } from "../utils/importNotifications.js";
 import {
   getShiftDate,
+  isEmailMarketingUser,
   stampShiftUploadRecord,
 } from "../utils/shiftDate.js";
 import { isCallVerifiedMissing } from "../utils/callVerified.js";
@@ -287,7 +288,9 @@ const createRecord = async (config, req, res, next) => {
   try {
     const source = req.body && typeof req.body === "object" ? req.body : {};
     const uploadedAt = new Date();
-    const shiftDate = getShiftDate(uploadedAt);
+    const shiftDate = isEmailMarketingUser(req.user)
+      ? null
+      : getShiftDate(uploadedAt);
     const record = stampShiftUploadRecord(
       normalizeRecord(source, { ignoreDate: shiftDate !== null }),
       uploadedAt,
@@ -355,8 +358,13 @@ const updateRecord = async (config, req, res, next) => {
     }
 
     const source = req.body && typeof req.body === "object" ? req.body : {};
-    const record = normalizeRecord({ ...current.toObject(), ...source });
-    const shiftDate = getShiftDate(editedAt);
+    const shiftDate = isEmailMarketingUser(req.user)
+      ? null
+      : getShiftDate(editedAt);
+    const record = normalizeRecord(
+      { ...current.toObject(), ...source },
+      { ignoreDate: shiftDate !== null },
+    );
     if (shiftDate) {
       record.date = new Date(`${shiftDate}T00:00:00.000Z`);
     }
@@ -420,7 +428,9 @@ const importExcel = async (config, req, res, next) => {
     return res.status(400).json({ message: "Choose an .xlsx file to import." });
   }
   const uploadedAt = new Date();
-  const shiftDate = getShiftDate(uploadedAt);
+  const shiftDate = isEmailMarketingUser(req.user)
+    ? null
+    : getShiftDate(uploadedAt);
 
   let workbook;
   try {
@@ -680,7 +690,7 @@ const downloadImportTemplate = async (config, req, res, next) => {
       [`${config.label} Excel Import Instructions`],
       ["Use the headers in the first worksheet and enter one record per row."],
       [
-        "Date is assigned automatically from the upload time during the 6:30 PM to 5:00 AM Asia/Kolkata shift.",
+        "Email Marketing Executive users: use the Date column from each Excel row. Other users: Date is assigned automatically from the upload time during the 6:30 PM to 5:00 AM Asia/Kolkata shift.",
       ],
       ["Uploaded By Name is assigned automatically from the logged-in user."],
       [

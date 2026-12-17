@@ -2,6 +2,7 @@ import { Router } from "express";
 import multer from "multer";
 import {
   assignQualityFile,
+  claimQualityRectification,
   createQualityIssue,
   createQualityTask,
   downloadQualityAuditFile,
@@ -10,6 +11,7 @@ import {
   getQualityAuditFileRows,
   downloadQualityFile,
   finalizeQualityScore,
+  saveQualityManagerPoints,
   createQualityFeedbackEntry,
   getQualityFileRows,
   getQualityFeedbackOptions,
@@ -23,7 +25,7 @@ import {
   listQualityRectifications,
   listQualityCampaignHandoffs,
   listQualityCampaignManagers,
-  listRectificationQualityUsers,
+  listQualityCampaignGroups,
   listQualityAssignments,
   listQualityFiles,
   listQualityFeedback,
@@ -33,6 +35,7 @@ import {
   pauseQualityTask,
   qualityAccess,
   qualityCampaignAssignmentAccess,
+  qualityCampaignMetadataAccess,
   qualityManagerAccess,
   pauseQualityAssignment,
   pauseQualitySeniorReview,
@@ -48,11 +51,15 @@ import {
   reviewQualityFeedbackEntry,
   reviewQualityTask,
   reviewQualityRectification,
+  reanalyzeQualityRectification,
   createQualityCampaignFromHandoff,
   resumeQualityTask,
   startQualityAssignment,
+  renameQualityCampaign,
   startQualityTask,
   submitQualityAssignment,
+  uploadQualityManagerReviewRpf,
+  uploadQualitySeniorReviewRpf,
   submitQualityTask,
   saveQualityFeedbackTracker,
   updateQualitySettings,
@@ -86,10 +93,7 @@ router.use((req, res, next) => {
   }
   if (
     isOperationUser(req.user) &&
-    (
-      req.path.startsWith("/rectifications") ||
-      req.path.startsWith("/rectification-users")
-    )
+    req.path.startsWith("/rectifications")
   ) {
     return next();
   }
@@ -97,7 +101,8 @@ router.use((req, res, next) => {
     isOperationUser(req.user) &&
     (
       req.path.startsWith("/campaign-handoffs") ||
-      req.path.startsWith("/campaign-handoff-managers")
+      req.path.startsWith("/campaign-handoff-managers") ||
+      req.path.startsWith("/campaign-groups")
     )
   ) {
     return next();
@@ -115,8 +120,8 @@ router.get("/users", qualityAccess, listQualityUsers);
 router.get("/email-marketing-users", qualityAccess, listEmailMarketingRecipients);
 router.get("/feedback", listQualityFeedback);
 router.get("/feedback/resource", listQualityFeedback);
-router.get("/rectification-users", listRectificationQualityUsers);
 router.get("/campaign-handoff-managers", listQualityCampaignManagers);
+router.get("/campaign-groups", listQualityCampaignGroups);
 router.get("/campaign-handoffs", listQualityCampaignHandoffs);
 router.post(
   "/campaign-handoffs",
@@ -146,6 +151,14 @@ router.get(
   downloadQualityRectification,
 );
 router.post(
+  "/rectifications/:rectificationId/reanalyze",
+  reanalyzeQualityRectification,
+);
+router.post(
+  "/rectifications/:rectificationId/work",
+  claimQualityRectification,
+);
+router.post(
   "/rectifications/:rectificationId/review",
   reviewQualityRectification,
 );
@@ -160,7 +173,8 @@ router.post(
 );
 router.get("/files", listQualityFiles);
 router.get("/files/:fileId/rows", getQualityFileRows);
-router.post("/files", qualityManagerAccess, upload.single("file"), uploadQualityFile);
+router.post("/files", qualityCampaignAssignmentAccess, upload.single("file"), uploadQualityFile);
+router.put("/files/:fileId/rename", qualityCampaignMetadataAccess, renameQualityCampaign);
 router.post("/files/:fileId/assign", qualityCampaignAssignmentAccess, assignQualityFile);
 router.get("/assignments", listQualityAssignments);
 router.get("/assignments/:assignmentId/download", downloadQualityFile);
@@ -186,6 +200,17 @@ router.post(
     { name: "rpfFile", maxCount: 1 },
   ]),
   submitQualityAssignment,
+);
+router.post(
+  "/assignments/:assignmentId/senior-review/rpf",
+  upload.single("file"),
+  uploadQualitySeniorReviewRpf,
+);
+router.post(
+  "/assignments/:assignmentId/manager-review/rpf",
+  qualityManagerAccess,
+  upload.single("file"),
+  uploadQualityManagerReviewRpf,
 );
 router.get(
   "/assignments/:assignmentId/audit-file/rows",
@@ -228,5 +253,10 @@ router.get("/settings", getQualitySettings);
 router.put("/settings", qualityManagerAccess, updateQualitySettings);
 router.get("/scores", getQualityScores);
 router.post("/scores/:employeeId/finalize", qualityManagerAccess, finalizeQualityScore);
+router.put(
+  "/scores/:employeeId/manager-points",
+  qualityManagerAccess,
+  saveQualityManagerPoints,
+);
 
 export default router;

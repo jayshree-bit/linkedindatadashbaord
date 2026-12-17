@@ -3,11 +3,33 @@ import test from "node:test";
 import { calculateMonthlyScore } from "../src/utils/productivityScore.js";
 import { calculateIncentivePoints } from "../src/utils/productivityIncentive.js";
 import {
+  calculateSmeDeliveryPoints,
   calculateSmeDeliveryPercentage,
   calculateSmeSupervision,
   calculateSmeQualityPercentage,
+  isSmeCampaignDeliveryOnTime,
   isEligibleSmeTeamMember,
 } from "../src/utils/smeKpi.js";
+
+test("SME campaign delivery is on time through midnight IST for its shift date", () => {
+  assert.equal(
+    isSmeCampaignDeliveryOnTime("2026-12-10T22:30:00+05:30"),
+    true,
+  );
+  assert.equal(
+    isSmeCampaignDeliveryOnTime("2026-12-10T23:59:59.999+05:30"),
+    true,
+  );
+  assert.equal(
+    isSmeCampaignDeliveryOnTime("2026-12-11T00:00:00+05:30"),
+    true,
+  );
+  assert.equal(
+    isSmeCampaignDeliveryOnTime("2026-12-11T00:00:00.001+05:30"),
+    false,
+  );
+  assert.equal(isSmeCampaignDeliveryOnTime("not a date"), false);
+});
 
 test("calculates one shared delivery percentage from KPI and incentive points", () => {
   assert.equal(
@@ -17,6 +39,21 @@ test("calculates one shared delivery percentage from KPI and incentive points", 
     }),
     85.71,
   );
+});
+
+test("awards SME delivery points by on-time share, capped at 6 KPI and 8 incentive points", () => {
+  assert.deepEqual(calculateSmeDeliveryPoints(3, 4), {
+    deliveryKpiPoints: 4.5,
+    deliveryIncentivePoints: 6,
+  });
+  assert.deepEqual(calculateSmeDeliveryPoints(5, 4), {
+    deliveryKpiPoints: 6,
+    deliveryIncentivePoints: 8,
+  });
+  assert.deepEqual(calculateSmeDeliveryPoints(0, 0), {
+    deliveryKpiPoints: 0,
+    deliveryIncentivePoints: 0,
+  });
 });
 
 test("calculates SME quality from Overall CDQA less qualified-lead disqualifications", () => {

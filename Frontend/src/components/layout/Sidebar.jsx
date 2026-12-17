@@ -236,11 +236,6 @@ const navigation = [
         allowedRoles: ["Admin"],
         children: [
           { name: "Campaign files", path: "/quality-management/files" },
-          {
-            name: "SME campaign handoffs",
-            path: "/quality-campaign-handoff",
-            managerOnly: true,
-          },
           { name: "Newsletter Promotion", path: "/quality-management/newsletter" },
           { name: "Assignments", path: "/quality-management/assignments" },
           { name: "Ad-hoc tasks", path: "/quality-management/tasks" },

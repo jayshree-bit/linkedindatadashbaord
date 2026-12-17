@@ -14,9 +14,11 @@ import { getMonthLifecycle } from "../utils/productivityReview.js";
 import { isResearchDesignation } from "../utils/researchKpi.js";
 import { isEmailMarketingDesignation } from "../utils/emailMarketing.js";
 import {
+  calculateSmeDeliveryPoints,
   calculateSmeDeliveryPercentage,
   calculateSmeSupervision,
   isEligibleSmeTeamMember,
+  isSmeCampaignDeliveryOnTime,
   isSmeDesignation,
 } from "../utils/smeKpi.js";
 import {
@@ -155,7 +157,7 @@ const getSmeMonthlyInputs = async (users, month, year) => {
       month,
       year,
     })
-      .select("uploadedBy onTime")
+      .select("uploadedBy onTime uploadedAt")
       .lean(),
   ]);
   for (const task of tasks) {
@@ -175,16 +177,18 @@ const getSmeMonthlyInputs = async (users, month, year) => {
       handoffsByEmployee.get(idOf(input.employeeId)) || [];
     input.deliveryTaskCount = employeeHandoffs.length;
     input.deliveryOnTimeCount = employeeHandoffs.filter(
-      (handoff) => handoff.onTime === true,
+      (handoff) =>
+        handoff.uploadedAt
+          ? isSmeCampaignDeliveryOnTime(handoff.uploadedAt)
+          : handoff.onTime === true,
     ).length;
-    const deliveryRatio =
-      input.deliveryTaskCount > 0
-        ? input.deliveryOnTimeCount / input.deliveryTaskCount
-        : 0;
-    input.deliveryKpiPoints =
-      Math.round((deliveryRatio * 6 + Number.EPSILON) * 100) / 100;
-    input.deliveryIncentivePoints =
-      Math.round((deliveryRatio * 8 + Number.EPSILON) * 100) / 100;
+    Object.assign(
+      input,
+      calculateSmeDeliveryPoints(
+        input.deliveryOnTimeCount,
+        input.deliveryTaskCount,
+      ),
+    );
   }
 
   const currentParts = getIstParts(new Date());

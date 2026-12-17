@@ -57,56 +57,6 @@ export default function QualityManagementFilesTab({ workspace }) {
 
   return (
     <div className="space-y-5">
-              {manager && (
-                <Panel title="Upload campaign file" description="Upload an Excel workbook. Lead count is read from the first worksheet after its header row.">
-                  <form id="quality-upload-form" onSubmit={handleUpload} className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                    <Field label="Campaign name"><Input required value={uploadForm.campaignName} onChange={(event) => setUploadForm({ ...uploadForm, campaignName: event.target.value })} /></Field>
-                    <Field label="Campaign date"><Input type="date" value={uploadForm.campaignDate} onChange={(event) => setUploadForm({ ...uploadForm, campaignDate: event.target.value })} /></Field>
-                    <Field label="Campaign category">
-                      <Select value={uploadForm.campaignType} onChange={(event) => setUploadForm({ ...uploadForm, campaignType: event.target.value })}>
-                        <option value="database">Database</option><option value="day-to-day">Day-to-day</option>
-                      </Select>
-                    </Field>
-                    <Field label="Work type"><Select value={uploadForm.campaignKind} onChange={(event) => setUploadForm({ ...uploadForm, campaignKind: event.target.value })}><option>CDQA</option><option>CD</option></Select></Field>
-                    <Field label="Priority"><Select value={uploadForm.priority} onChange={(event) => setUploadForm({ ...uploadForm, priority: event.target.value })}><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></Select></Field>
-                    <Field label="Received SME campaign file (optional)">
-                      <Select value={selectedCampaignHandoffId} onChange={(event) => {
-                        setSelectedCampaignHandoffId(event.target.value);
-                        if (event.target.value) setUpload(null);
-                      }}>
-                        <option value="">Select a received file</option>
-                        {campaignHandoffs.filter((handoff) => handoff.status !== "created").map((handoff) => <option key={handoff._id} value={handoff._id}>{handoff.originalName} · {formatNumber(handoff.leadCount)} leads</option>)}
-                      </Select>
-                    </Field>
-                    <Field label="Excel workbook (.xls or .xlsx)">
-                      <Input key={upload ? "campaign-file-selected" : "campaign-file-empty"} required={!selectedCampaignHandoffId} disabled={Boolean(selectedCampaignHandoffId)} type="file" accept=".xls,.xlsx" onChange={(event) => setUpload(event.target.files?.[0] || null)} />
-                    </Field>
-                    <div className="md:col-span-2 xl:col-span-3"><Button disabled={busy}><Upload size={16} /> {selectedCampaignHandoffId ? "Create campaign" : "Upload campaign"}</Button></div>
-                  </form>
-                </Panel>
-              )}
-              {manager && campaignHandoffs.length > 0 && (
-                <Panel title="Received campaign files" description="Download a received SME file or select it in the upload form to create a campaign.">
-                  <div className="grid gap-3 md:grid-cols-2">
-                    {campaignHandoffs.map((handoff) => (
-                      <div key={handoff._id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-4 dark:border-slate-800">
-                        <div>
-                          <p className="font-semibold text-slate-900 dark:text-white">{handoff.originalName}</p>
-                          <p className="mt-1 text-xs text-slate-500">{formatNumber(handoff.leadCount)} leads · Sent by {personName(handoff.uploadedBy)} · {handoff.onTime ? "Before 12 PM EST" : "After 12 PM EST"} · {handoff.status}</p>
-                        </div>
-                        <div className="flex gap-2">
-                          <Button type="button" variant="secondary" onClick={() => handleDownloadCampaignHandoff(handoff)}>Download</Button>
-                          {handoff.status !== "created" && <Button type="button" variant="secondary" onClick={() => {
-                            setSelectedCampaignHandoffId(handoff._id);
-                            setUpload(null);
-                            document.getElementById("quality-upload-form")?.scrollIntoView({ behavior: "smooth", block: "center" });
-                          }}>Use file</Button>}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </Panel>
-              )}
               {canAssignCampaign && files.length > 0 && (
                 <Panel title="Assign campaign file" description="Select leads in the workbook preview to split a campaign among analysts. Leave the selection empty to assign the entire unassigned file.">
                   <form id="quality-assign-form" onSubmit={handleAssign} className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
@@ -141,10 +91,19 @@ export default function QualityManagementFilesTab({ workspace }) {
                     </Field>
                     <div className="flex items-end"><Button disabled={busy || previewLoading || isCampaignFullyAssigned || !selectedFileId || !assignmentForm.employeeId || !assignmentForm.seniorReviewerId || (campaignHasLeadAllocations && !selectedLeadIndices.length)}><Users size={16} /> {selectedLeadIndices.length && String(selectedFileId) === String(previewFile?._id) ? `Assign ${formatNumber(selectedLeadIndices.length)} selected leads` : isCampaignFullyAssigned ? "All leads assigned" : campaignHasLeadAllocations ? "Select unassigned leads" : "Assign entire file"}</Button></div>
                   </form>
-                  {selectedFile && <p className="mt-3 text-xs text-slate-500 dark:text-slate-400">Selected file: {selectedFile.campaignName}. TAT counts only configured Quality shift hours. If no configured lead-count band matches, enter a TAT override or add a rule in Settings.</p>}
+                  {selectedFile && (
+                    <div className="mt-3 grid gap-2 rounded-lg border border-slate-200 bg-white p-3 text-sm dark:border-slate-700 dark:bg-slate-900 sm:grid-cols-3">
+                      <p><strong>Campaign:</strong> {selectedFile.campaignName}</p>
+                      <p><strong>Type:</strong> {selectedFile.campaignType}</p>
+                      <p><strong>Work type:</strong> {(selectedFile.campaignKinds?.length ? selectedFile.campaignKinds : [selectedFile.campaignKind]).join(", ")}</p>
+                      <p><strong>Priority:</strong> {selectedFile.priority}</p>
+                      <p><strong>Leads:</strong> {formatNumber(selectedFile.leadCount)}</p>
+                      <p><strong>TAT:</strong> Default from lead-count rule or manual override</p>
+                    </div>
+                  )}
                 </Panel>
               )}
-              <Panel title="Campaign file register" description="Upload details, lead counts, current primary owner, and workflow status.">
+              <Panel title="Campaign file register" description="Upload details, lead counts, all assigned analysts, and workflow status.">
                 {loading ? <EmptyState>Loading campaign files…</EmptyState> : files.length === 0 ? <EmptyState>No campaign files are available yet.</EmptyState> : (
                   <QualityDataGrid
                     title="Campaign files"

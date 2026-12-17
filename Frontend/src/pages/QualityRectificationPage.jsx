@@ -3,9 +3,10 @@ import { Download, RefreshCw, Upload } from "lucide-react";
 import { useSelector } from "react-redux";
 import { useToast } from "../components/Feedbackprovider";
 import {
+  claimQualityRectification,
   downloadQualityRectification,
   getQualityRectifications,
-  getRectificationQualityUsers,
+  reanalyzeQualityRectification,
   reviewQualityRectification,
   uploadQualityRectification,
 } from "../services/qualityManagementService";
@@ -21,6 +22,9 @@ const personName = (person) =>
   person?.email ||
   "—";
 
+const personId = (person) =>
+  String(person?._id || person?.id || person || "");
+
 const dateTime = (value) =>
   value
     ? new Date(value).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })
@@ -31,22 +35,24 @@ const valueText = (value) =>
     ? "—"
     : String(value);
 
+const statusLabel = (status) =>
+  status === "applied"
+    ? "Approved"
+    : String(status || "").replace(/_/g, " ");
+
 export default function QualityRectificationPage() {
   const { user } = useSelector((state) => state.auth);
   const toast = useToast();
   const now = new Date();
+  const currentUserId = personId(user);
   const isOperation = String(user?.department || "").trim().toLowerCase() === "operation";
   const [period, setPeriod] = useState({
     month: now.getMonth() + 1,
     year: now.getFullYear(),
   });
-  const [qualityUsers, setQualityUsers] = useState([]);
   const [rectifications, setRectifications] = useState([]);
   const [selectedId, setSelectedId] = useState("");
-  const [uploadForm, setUploadForm] = useState({
-    assignedTo: "",
-    file: null,
-  });
+  const [uploadForm, setUploadForm] = useState({ file: null });
   const [reviewNote, setReviewNote] = useState("");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -54,28 +60,32 @@ export default function QualityRectificationPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [items, users] = await Promise.all([
-        getQualityRectifications(),
-        isOperation ? getRectificationQualityUsers() : Promise.resolve([]),
-      ]);
-      setRectifications(items);
-      setQualityUsers(users);
-      if (users.length && !uploadForm.assignedTo) {
-        setUploadForm((current) => ({
-          ...current,
-          assignedTo: String(users[0]._id),
-        }));
-      }
+      setRectifications(await getQualityRectifications());
     } catch (error) {
       toast.error(error.response?.data?.message || "Unable to load rectifications.");
     } finally {
       setLoading(false);
     }
-  }, [isOperation, toast, uploadForm.assignedTo]);
+  }, [toast]);
+
+  const refreshRegister = useCallback(async () => {
+    try {
+      setRectifications(await getQualityRectifications());
+    } catch (error) {
+      toast.error(error.response?.data?.message || "Unable to refresh rectifications.");
+    }
+  }, [toast]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") refreshRegister();
+    }, 15000);
+    return () => window.clearInterval(intervalId);
+  }, [refreshRegister]);
 
   const selected = useMemo(
     () =>
@@ -100,15 +110,14 @@ export default function QualityRectificationPage() {
 
   const handleUpload = (event) => {
     event.preventDefault();
-    if (!uploadForm.file || !uploadForm.assignedTo) {
-      toast.error("Choose a workbook and Quality Analyst.");
+    if (!uploadForm.file) {
+      toast.error("Choose a rectification workbook.");
       return;
     }
     run(
       async () => {
         await uploadQualityRectification({
           file: uploadForm.file,
-          assignedTo: uploadForm.assignedTo,
           month: period.month,
           year: period.year,
         });
@@ -125,7 +134,11 @@ export default function QualityRectificationPage() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = selected.originalName || "rectification.xlsx";
+      const baseName = (selected.originalName || "rectification").replace(
+        /\.(xlsx|xls)$/i,
+        "",
+      );
+      link.download = `${baseName} - rectification review.xlsx`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -141,7 +154,7 @@ export default function QualityRectificationPage() {
         <p className="text-sm font-semibold text-orange-100">Month-end rectification</p>
         <h1 className="mt-1 text-2xl font-extrabold sm:text-3xl">Campaign rectification</h1>
         <p className="mt-2 max-w-3xl text-sm text-orange-50">
-          Operation users upload corrected campaign leads. Quality Analysts compare before/after values and approve the campaign update.
+          Operation users upload corrected campaign leads. The workbook is shared with Quality Analysts, Senior Quality Analysts, and the Quality manager; one reviewer claims it at a time.
         </p>
       </header>
 
@@ -161,13 +174,6 @@ export default function QualityRectificationPage() {
             <label className="grid gap-1.5 text-sm font-medium">
               Year
               <input type="number" min="2000" max="2100" value={period.year} onChange={(event) => setPeriod({ ...period, year: Number(event.target.value) })} className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950" />
-            </label>
-            <label className="grid gap-1.5 text-sm font-medium">
-              Quality Analyst / Manager
-              <select required value={uploadForm.assignedTo} onChange={(event) => setUploadForm({ ...uploadForm, assignedTo: event.target.value })} className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950">
-                <option value="">Select Quality Analyst or manager</option>
-                {qualityUsers.map((item) => <option key={item._id} value={item._id}>{personName(item)} — {item.designation}</option>)}
-              </select>
             </label>
             <label className="grid gap-1.5 text-sm font-medium">
               Rectification workbook
@@ -201,8 +207,15 @@ export default function QualityRectificationPage() {
             <button key={item._id} type="button" onClick={() => setSelectedId(item._id)} className={`rounded-lg border p-4 text-left ${String(selectedId) === String(item._id) ? "border-orange-500 bg-orange-50 dark:bg-orange-950/20" : "border-slate-200 dark:border-slate-700"}`}>
               <p className="font-semibold text-slate-900 dark:text-white">{item.originalName}</p>
               <p className="mt-1 text-xs text-slate-500">{MONTHS[item.month - 1]} {item.year} · {item.changes?.length || 0} changes · {item.unmatchedRows?.length || 0} unmatched</p>
-              <p className="mt-1 text-xs text-slate-500">Uploaded by {personName(item.uploadedBy)} · Assigned to {personName(item.assignedTo)}</p>
-              <span className="mt-2 inline-flex rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold capitalize dark:bg-slate-800">{item.status}</span>
+              <p className="mt-1 text-xs text-slate-500">
+                Uploaded by {personName(item.uploadedBy)} · {item.assignedTo ? `Assigned to ${personName(item.assignedTo)}` : "Shared with all Quality reviewers"}
+              </p>
+              {item.status === "in_review" && (
+                <p className="mt-1 text-xs font-semibold text-amber-700 dark:text-amber-300">
+                  Working now: {personName(item.workingBy)}
+                </p>
+              )}
+              <span className="mt-2 inline-flex rounded-full bg-slate-100 px-2 py-1 text-xs font-semibold capitalize dark:bg-slate-800">{statusLabel(item.status)}</span>
             </button>
           ))}
         </div>
@@ -214,51 +227,199 @@ export default function QualityRectificationPage() {
             <div>
               <h2 className="text-lg font-bold text-slate-900 dark:text-white">Before / after review</h2>
               <p className="text-sm text-slate-500 dark:text-slate-400">{selected.originalName} · {dateTime(selected.createdAt)}</p>
+              <p className="mt-1 text-sm font-medium text-slate-700 dark:text-slate-300">
+                Status: {statusLabel(selected.status)}
+                {" · "}
+                {selected.status === "in_review"
+                  ? `Working by ${personName(selected.workingBy)}`
+                  : selected.status === "pending"
+                    ? "Not currently claimed"
+                    : `Reviewed by ${personName(selected.reviewedBy)}`}
+              </p>
             </div>
             <button type="button" onClick={handleDownload} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold dark:border-slate-700">
-              <Download size={15} /> Download workbook
+              <Download size={15} /> Download color-coded review
             </button>
           </div>
-          <div className="mt-4 overflow-x-auto">
-            <table className="min-w-full text-left text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 text-xs uppercase tracking-wide text-slate-500 dark:border-slate-700">
-                  <th className="px-3 py-2">Campaign</th>
-                  <th className="px-3 py-2">Employee</th>
-                  <th className="px-3 py-2">Field</th>
-                  <th className="px-3 py-2">Before</th>
-                  <th className="px-3 py-2">After</th>
-                </tr>
-              </thead>
-              <tbody>
-                {selected.changes?.map((change, index) => (
-                  <tr key={`${change.fileId}-${change.sourceRowIndex}-${change.sourceColumnIndex}-${index}`} className="border-b border-slate-100 dark:border-slate-800">
-                    <td className="px-3 py-3">{change.campaignName}</td>
-                    <td className="px-3 py-3">{change.employeeCode} · {change.employeeName}</td>
-                    <td className="px-3 py-3 font-semibold">{change.columnName}</td>
-                    <td className="px-3 py-3 text-rose-700 dark:text-rose-300">{valueText(change.before)}</td>
-                    <td className="px-3 py-3 text-emerald-700 dark:text-emerald-300">{valueText(change.after)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="mt-4 flex flex-wrap gap-2 text-sm">
+            <span className="rounded-full bg-emerald-50 px-3 py-1 font-semibold text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
+              {selected.changes?.length || 0} field changes
+            </span>
+            <span className={`rounded-full px-3 py-1 font-semibold ${selected.unmatchedRows?.length ? "bg-amber-50 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200" : "bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300"}`}>
+              {selected.unmatchedRows?.length || 0} unmatched rows
+            </span>
           </div>
+          {selected.status === "pending" &&
+            !isOperation &&
+            selected.unmatchedRows?.length > 0 && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  run(
+                    () => reanalyzeQualityRectification(selected._id),
+                    "Row matching refreshed against this month's campaign workbooks.",
+                  )
+                }
+                className="mt-3 min-h-9 rounded-lg border border-indigo-300 px-3 py-1.5 text-sm font-semibold text-indigo-700 dark:border-indigo-800 dark:text-indigo-300"
+              >
+                Recheck row matching
+              </button>
+            )}
+          {selected.changes?.length ? (
+            <div className="mt-3 max-h-[30rem] overflow-auto rounded-lg border border-slate-200 dark:border-slate-700">
+              <table className="min-w-full text-left text-sm">
+                <thead className="sticky top-0 bg-slate-100 text-xs uppercase tracking-wide text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                  <tr>
+                    <th className="px-3 py-2">Campaign</th>
+                    <th className="px-3 py-2">Employee</th>
+                    <th className="px-3 py-2">Lead email</th>
+                    <th className="px-3 py-2">LinkedIn profile</th>
+                    <th className="px-3 py-2">Updated field</th>
+                    <th className="px-3 py-2">Before</th>
+                    <th className="px-3 py-2">Proposed</th>
+                    <th className="px-3 py-2">Campaign row</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {selected.changes.map((change, index) => (
+                    <tr key={`${change.fileId}-${change.sourceRowIndex}-${change.sourceColumnIndex}-${index}`} className="border-t border-slate-100 dark:border-slate-800">
+                      <td className="px-3 py-3">{change.campaignName}</td>
+                      <td className="px-3 py-3">{change.employeeCode} · {change.employeeName}</td>
+                      <td className="max-w-64 break-all px-3 py-3">{valueText(change.leadEmailAddress)}</td>
+                      <td className="max-w-64 break-all px-3 py-3">{valueText(change.linkedInProfileLink)}</td>
+                      <td className="px-3 py-3 font-semibold">{change.columnName}</td>
+                      <td className="bg-rose-50 px-3 py-3 text-rose-800 dark:bg-rose-950/30 dark:text-rose-200">{valueText(change.before)}</td>
+                      <td className="bg-emerald-50 px-3 py-3 text-emerald-800 dark:bg-emerald-950/30 dark:text-emerald-200">{valueText(change.after)}</td>
+                      <td className="px-3 py-3">{change.sourceRowIndex}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-800/50 dark:text-slate-300">
+              No matching field changes were found. Check the unmatched rows or download the review workbook for details.
+            </p>
+          )}
           {selected.unmatchedRows?.length > 0 && (
-            <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm dark:border-amber-900 dark:bg-amber-950/30">
-              <p className="font-semibold">Unmatched rows: {selected.unmatchedRows.length}</p>
-              <p className="mt-1 text-xs">{selected.unmatchedRows.map((row) => `Row ${row.rowNumber}: ${row.reason}`).join(" · ")}</p>
+            <div className="mt-4 overflow-hidden rounded-lg border border-amber-200 dark:border-amber-900">
+              <div className="border-b border-amber-200 bg-amber-50 px-4 py-3 dark:border-amber-900 dark:bg-amber-950/30">
+                <h3 className="font-semibold text-amber-900 dark:text-amber-200">
+                  Unmatched rows ({selected.unmatchedRows.length})
+                </h3>
+                <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">
+                  These rows were not included in the proposed update.
+                </p>
+              </div>
+              <div className="max-h-80 overflow-auto">
+                <table className="min-w-full text-left text-sm">
+                  <thead className="sticky top-0 bg-white text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-900 dark:text-slate-400">
+                    <tr>
+                      <th className="px-3 py-2">Workbook row</th>
+                      <th className="px-3 py-2">Campaign</th>
+                      <th className="px-3 py-2">Employee</th>
+                      <th className="px-3 py-2">Email address</th>
+                      <th className="px-3 py-2">LinkedIn profile</th>
+                      <th className="px-3 py-2">Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {selected.unmatchedRows.map((row) => (
+                      <tr key={row.rowNumber} className="border-t border-slate-100 dark:border-slate-800">
+                        <td className="px-3 py-2">{row.rowNumber}</td>
+                        <td className="px-3 py-2">{row.campaignName || "(not provided)"}</td>
+                        <td className="px-3 py-2">{row.employeeCode} · {row.employeeName}</td>
+                        <td className="max-w-64 break-all px-3 py-2">{valueText(row.emailAddress)}</td>
+                        <td className="max-w-64 break-all px-3 py-2">{valueText(row.linkedInProfileLink)}</td>
+                        <td className="px-3 py-2 text-amber-800 dark:text-amber-200">{row.reason}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           )}
           {selected.status === "pending" && !isOperation && (
-            <div className="mt-5 flex flex-wrap items-end gap-3 border-t border-slate-200 pt-5 dark:border-slate-800">
-              <label className="grid min-w-72 flex-1 gap-1.5 text-sm font-medium">
-                Review note
-                <input value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} placeholder="Required when rejecting" className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950" />
-              </label>
-              <button type="button" disabled={busy} onClick={() => run(() => reviewQualityRectification(selected._id, { action: "apply", note: reviewNote }), "Rectification applied to campaign workbooks.")} className="min-h-10 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white">Approve & update campaign</button>
-              <button type="button" disabled={busy || !reviewNote.trim()} onClick={() => run(() => reviewQualityRectification(selected._id, { action: "reject", note: reviewNote }), "Rectification rejected.")} className="min-h-10 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold dark:border-slate-700">Reject</button>
+            <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-slate-200 pt-5 dark:border-slate-800">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() =>
+                  run(
+                    () =>
+                      claimQualityRectification(selected._id, {
+                        action: "start",
+                      }),
+                    "You are now working on this rectification.",
+                  )
+                }
+                className="min-h-10 rounded-lg bg-indigo-600 px-4 py-2 text-sm font-semibold text-white"
+              >
+                Start working
+              </button>
+              <button
+                type="button"
+                disabled={
+                  busy ||
+                  !selected.changes?.length ||
+                  selected.unmatchedRows?.length > 0
+                }
+                onClick={() =>
+                  run(
+                    () =>
+                      reviewQualityRectification(selected._id, {
+                        action: "apply",
+                        note: reviewNote,
+                      }),
+                    "Approved and updated the campaign data.",
+                  )
+                }
+                className="min-h-10 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Approve & update data
+              </button>
+              {selected.unmatchedRows?.length > 0 && (
+                <p className="w-full text-sm text-amber-700 dark:text-amber-300">
+                  Recheck and match all rows before approval is enabled.
+                </p>
+              )}
             </div>
           )}
+          {selected.status === "in_review" &&
+            personId(selected.workingBy) !== currentUserId && (
+              <p className="mt-5 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+                This rectification is being worked on by{" "}
+                {personName(selected.workingBy)}.
+              </p>
+            )}
+          {selected.status === "in_review" &&
+            personId(selected.workingBy) === currentUserId && (
+              <div className="mt-5 flex flex-wrap items-end gap-3 border-t border-slate-200 pt-5 dark:border-slate-800">
+                <label className="grid min-w-72 flex-1 gap-1.5 text-sm font-medium">
+                  Review note
+                  <input value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} placeholder="Required when rejecting" className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950" />
+                </label>
+                <button type="button" disabled={busy || !selected.changes?.length || selected.unmatchedRows?.length > 0} onClick={() => run(() => reviewQualityRectification(selected._id, { action: "apply", note: reviewNote }), "Approved and updated the campaign data.")} className="min-h-10 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">Approve & update data</button>
+                <button type="button" disabled={busy || !reviewNote.trim()} onClick={() => run(() => reviewQualityRectification(selected._id, { action: "reject", note: reviewNote }), "Rectification rejected.")} className="min-h-10 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold dark:border-slate-700">Reject</button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    run(
+                      () =>
+                        claimQualityRectification(selected._id, {
+                          action: "stop",
+                        }),
+                      "You released this rectification for another reviewer.",
+                    )
+                  }
+                  className="min-h-10 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold dark:border-slate-700"
+                >
+                  Release work
+                </button>
+              </div>
+            )}
         </section>
       )}
     </div>

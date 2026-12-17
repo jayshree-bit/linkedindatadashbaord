@@ -340,9 +340,9 @@ export default function ProductivityEmployeeDetails() {
                     ["Calculated incentive", formatNumber(qualityScore.incentiveAmount)],
                     ["Delivery", `${formatNumber(qualityScore.metrics?.deliveryPercentage)}% · ${formatNumber(qualityScore.metrics?.components?.delivery)} points`],
                     ["Accuracy", `${formatNumber(qualityScore.metrics?.accuracyPercentage)}% · ${formatNumber(qualityScore.metrics?.components?.accuracy)} points`],
-                    ["Escalations", `${formatNumber(qualityScore.metrics?.confirmedEscalations)} confirmed · ${formatNumber(qualityScore.metrics?.components?.escalation)} points`],
+                    ["Client escalations", `${formatNumber(qualityScore.metrics?.confirmedMinorEscalations)} minor · ${formatNumber(qualityScore.metrics?.confirmedMajorEscalations)} major · KPI ${formatNumber(qualityScore.metrics?.components?.clientEscalation)} pts · incentive ${formatNumber(qualityScore.metrics?.incentiveComponents?.clientEscalation)} pts`],
                     ["Ad-hoc tasks", `${formatNumber(qualityScore.metrics?.completedAdHocTasks)} · ${formatNumber(qualityScore.metrics?.components?.adHocTasks)} points`],
-                    ["File auditing", `${formatNumber(qualityScore.metrics?.auditedLeads)} / ${formatNumber(qualityScore.metrics?.auditTarget)} · ${formatNumber(qualityScore.metrics?.components?.fileAuditing)} points`],
+                    ["File auditing incentive", `${formatNumber(qualityScore.metrics?.auditedLeads)} / ${formatNumber(qualityScore.metrics?.auditTarget)} · ${formatNumber(qualityScore.metrics?.incentiveComponents?.fileAuditing)} points`],
                     ["Attendance", `${formatNumber(qualityScore.metrics?.attendancePercentage)}% · ${formatNumber(qualityScore.metrics?.components?.attendance)} points`],
                     ["RA feedback KPI", `${formatNumber(qualityScore.metrics?.feedbackKpi?.points)} / ${formatNumber(qualityScore.metrics?.feedbackKpi?.maxPoints)} points`],
                   ].map(([label, value]) => (

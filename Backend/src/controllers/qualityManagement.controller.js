@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
+import ExcelJS from "exceljs";
 import XLSX from "@e965/xlsx";
 import mongoose from "mongoose";
 import ImportNotification from "../models/ImportNotification.js";
@@ -19,11 +20,14 @@ import QualityTask from "../models/QualityTask.js";
 import User from "../models/User.js";
 import { hasPermission } from "../utils/permissions.js";
 import { getIstParts, getShiftDate } from "../utils/shiftDate.js";
+import { isSmeCampaignDeliveryOnTime } from "../utils/smeKpi.js";
 import {
   addQualityShiftHours,
   calculateAssignmentAuditUploadDelayMinutes,
   calculateAssignmentDownloadDelayMinutes,
   calculateDeliveryPercentage,
+  calculateCompletedTenureMonths,
+  calculateSeniorReviewedLeadCount,
   calculateQualityShiftMinutes,
   calculateQualityComponentPoints,
   calculateRAFeedbackKpi,
@@ -35,6 +39,32 @@ const QA_DESIGNATIONS = ["Quality Analyst", "Senior Quality Analyst"];
 const QUALITY_MANAGER_DESIGNATION = "Assistant Manager – Quality";
 const QUALITY_ANALYST_DESIGNATION = "Quality Analyst";
 const SENIOR_QUALITY_ANALYST_DESIGNATION = "Senior Quality Analyst";
+const QUALITY_ANALYST_SCORING_VERSION = 3;
+const QUALITY_ANALYST_FINALIZED_MIGRATION_VERSION = 2;
+const SENIOR_QUALITY_SCORING_VERSION = 4;
+const SENIOR_LEARNING_TIER_VERSION = 3;
+const QUALITY_REPORTING_CHECKLIST_FIELDS = [
+  "clarityOfComments",
+  "properRca",
+  "completenessOfFields",
+  "correctErrorCategorization",
+];
+const getQualityScoringVersion = (designation) =>
+  designation === SENIOR_QUALITY_ANALYST_DESIGNATION
+    ? SENIOR_QUALITY_SCORING_VERSION
+    : QUALITY_ANALYST_SCORING_VERSION;
+const getScoreLearningPercentage = (designation, existingScore) => {
+  const defaultPercentage =
+    designation === SENIOR_QUALITY_ANALYST_DESIGNATION ? 0 : 100;
+  const scoreVersion = existingScore?.scoringVersion || 1;
+  if (
+    designation === SENIOR_QUALITY_ANALYST_DESIGNATION &&
+    scoreVersion < SENIOR_LEARNING_TIER_VERSION
+  ) {
+    return 0;
+  }
+  return existingScore?.learningPercentage ?? defaultPercentage;
+};
 const RA_DESIGNATIONS = ["Research Analyst", "Senior Research Analyst"];
 const RECTIFICATION_REVIEW_DESIGNATIONS = [
   QUALITY_ANALYST_DESIGNATION,
@@ -43,21 +73,79 @@ const RECTIFICATION_REVIEW_DESIGNATIONS = [
 ];
 const isOperationUser = (user) =>
   String(user?.department || "").trim().toLowerCase() === "operation";
+
+const EXCEL_EPOCH_UTC = Date.UTC(1899, 11, 30);
+
+const formatWorkbookCell = (value) => {
+  if (value == null) return "";
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) return "";
+    const day = String(value.getUTCDate()).padStart(2, "0");
+    const month = String(value.getUTCMonth() + 1).padStart(2, "0");
+    return `${day}/${month}/${value.getUTCFullYear()}`;
+  }
+  if (typeof value === "number" && Number.isInteger(value) && value > 59 && value < 100000) {
+    const date = new Date(EXCEL_EPOCH_UTC + value * 86400000);
+    if (!Number.isNaN(date.getTime())) {
+      const day = String(date.getUTCDate()).padStart(2, "0");
+      const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+      return `${day}/${month}/${date.getUTCFullYear()}`;
+    }
+  }
+  if (typeof value === "object") return JSON.stringify(value);
+  return String(value);
+};
+
+const formatDateAwareWorkbookCell = (value, columnName) => {
+  const normalizedColumn = String(columnName || "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "");
+  if (normalizedColumn.includes("date")) {
+    if (value instanceof Date) {
+      if (Number.isNaN(value.getTime())) return "";
+      const day = String(value.getUTCDate()).padStart(2, "0");
+      const month = String(value.getUTCMonth() + 1).padStart(2, "0");
+      return `${day}/${month}/${value.getUTCFullYear()}`;
+    }
+    if (typeof value === "number" && Number.isInteger(value) && value > 59) {
+      const date = new Date(EXCEL_EPOCH_UTC + value * 86400000);
+      if (!Number.isNaN(date.getTime())) {
+        const day = String(date.getUTCDate()).padStart(2, "0");
+        const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+        return `${day}/${month}/${date.getUTCFullYear()}`;
+      }
+    }
+  }
+  return formatWorkbookCell(value);
+};
 const isSmeUser = (user) =>
   String(user?.designation || "").trim().toLowerCase() ===
   "subject matter expert (sme)";
 
-const isBeforeEstNoonOnShift = (timestamp) => {
-  const shiftDate = getShiftDate(timestamp);
-  const cutoff = new Date(`${shiftDate}T22:30:00+05:30`);
-  return new Date(timestamp).getTime() <= cutoff.getTime();
-};
 const STORAGE_DIR = path.resolve("uploads", "quality-management");
 
 const fail = (message, status = 400) => {
   const error = new Error(message);
   error.status = status;
   throw error;
+};
+const normalizeQualityReportingChecklist = (checklist = {}) => {
+  const source = checklist?.toObject ? checklist.toObject() : checklist;
+  return QUALITY_REPORTING_CHECKLIST_FIELDS.reduce((normalized, field) => {
+    normalized[field] = source?.[field] === true;
+    return normalized;
+  }, {});
+};
+const validateQualityReportingChecklist = (checklist) => {
+  if (!checklist || typeof checklist !== "object" || Array.isArray(checklist)) {
+    fail("Complete the QA reporting-quality checklist.");
+  }
+  QUALITY_REPORTING_CHECKLIST_FIELDS.forEach((field) => {
+    if (typeof checklist[field] !== "boolean") {
+      fail("Each QA reporting-quality checklist item must be checked or unchecked.");
+    }
+  });
+  return normalizeQualityReportingChecklist(checklist);
 };
 
 const isAdmin = (user) => user?.role?.name === "Admin";
@@ -86,6 +174,15 @@ const requireQualityManager = (req, res, next) => {
 const requireQualityCampaignAssignmentAccess = (req, res, next) => {
   if (isQualityManager(req.user) || isSeniorQualityEmployee(req.user)) return next();
   return res.status(403).json({ message: "Only the Quality manager or Senior Quality Analyst can assign campaign files." });
+};
+
+const requireQualityCampaignMetadataAccess = (req, res, next) => {
+  if (
+    isQualityManager(req.user) ||
+    isSeniorQualityEmployee(req.user) ||
+    isSmeUser(req.user)
+  ) return next();
+  return res.status(403).json({ message: "Only SME, Quality manager, or Senior Quality Analyst users can edit campaigns." });
 };
 
 const safeNumber = (value, label, { min = 0, max = Number.MAX_SAFE_INTEGER } = {}) => {
@@ -196,6 +293,166 @@ const idString = (value) => String(value?._id || value || "");
 const getSettings = async () => {
   let settings = await QualitySettings.findOne({ key: "quality-management" });
   if (!settings) settings = await QualitySettings.create({ key: "quality-management" });
+  const defaultsByDesignation = {
+    "Quality Analyst": {
+      kpiDeliveryPoints: 30,
+      kpiAccuracyPoints: 15,
+      kpiEscalationPoints: 10,
+      kpiAdHocPoints: 20,
+      kpiQualityOperationalImpactPoints: 4,
+      kpiRaFeedbackPoints: 10,
+      kpiLearningPoints: 5,
+      kpiAttendancePoints: 1,
+      kpiManagerPoints: 5,
+      kpiErrorRatePoints: 0,
+      kpiTeamMoralePoints: 0,
+      minimumTenureMonths: 3,
+      accuracyMethod: "error-tier",
+      accuracyTiers: [
+        { errors: 0, percentage: 100 },
+        { errors: 1, percentage: 92 },
+        { errors: 2, percentage: 80 },
+        { errors: 3, percentage: 65 },
+        { errors: 4, percentage: 45 },
+        { errors: 5, percentage: 20 },
+        { errors: 6, percentage: 0 },
+      ],
+    },
+    "Senior Quality Analyst": {
+      kpiDeliveryPoints: 30,
+      kpiAccuracyPoints: 15,
+      kpiEscalationPoints: 10,
+      kpiAdHocPoints: 20,
+      kpiQualityOperationalImpactPoints: 0,
+      kpiRaFeedbackPoints: 0,
+      kpiLearningPoints: 5,
+      kpiAttendancePoints: 1,
+      kpiManagerPoints: 5,
+      kpiErrorRatePoints: 4,
+      kpiTeamMoralePoints: 10,
+      minimumTenureMonths: 3,
+      accuracyMethod: "error-tier",
+      accuracyTiers: [
+        { errors: 0, percentage: 100 },
+        { errors: 1, percentage: 92 },
+        { errors: 2, percentage: 80 },
+        { errors: 3, percentage: 65 },
+        { errors: 4, percentage: 45 },
+        { errors: 5, percentage: 20 },
+        { errors: 6, percentage: 0 },
+      ],
+    },
+  };
+  const seniorAccuracyTiers = defaultsByDesignation[
+    SENIOR_QUALITY_ANALYST_DESIGNATION
+  ].accuracyTiers;
+  let changed = false;
+  settings.designations.forEach((config) => {
+    if (
+      QA_DESIGNATIONS.includes(config.designation) &&
+      (!Number.isFinite(Number(config.minimumTenureMonths)) ||
+        Number(config.minimumTenureMonths) < 3)
+    ) {
+      config.minimumTenureMonths = 3;
+      changed = true;
+    }
+    const needsQualityAnalystMatrixUpgrade =
+      config.designation === "Quality Analyst" &&
+      config.kpiEscalationPoints == null;
+    if (needsQualityAnalystMatrixUpgrade) {
+      Object.assign(config, {
+        kpiDeliveryPoints: 30,
+        kpiAccuracyPoints: 15,
+        kpiEscalationPoints: 10,
+        incentiveDeliveryPoints: 30,
+        incentiveAccuracyPoints: 15,
+        incentiveEscalationPoints: 10,
+        incentiveAdHocPoints: 20,
+        incentiveAuditPoints: 24,
+        incentiveAttendancePoints: 1,
+        accuracyMethod: "error-tier",
+        accuracyTiers: [
+          { errors: 0, percentage: 100 },
+          { errors: 1, percentage: 92 },
+          { errors: 2, percentage: 80 },
+          { errors: 3, percentage: 65 },
+          { errors: 4, percentage: 45 },
+          { errors: 5, percentage: 20 },
+          { errors: 6, percentage: 0 },
+        ],
+      });
+      changed = true;
+    }
+    const needsSeniorQualityMatrixUpgrade =
+      config.designation === SENIOR_QUALITY_ANALYST_DESIGNATION &&
+      Number(config.kpiDeliveryPoints) === 35 &&
+      Number(config.kpiAccuracyPoints) === 20 &&
+      (config.kpiEscalationPoints == null ||
+        Number(config.kpiEscalationPoints) === 0) &&
+      [
+        ["incentiveDeliveryPoints", 35],
+        ["incentiveAccuracyPoints", 24],
+        ["incentiveEscalationPoints", 0],
+        ["incentiveAdHocPoints", 20],
+        ["incentiveAuditPoints", 20],
+        ["incentiveAttendancePoints", 1],
+      ].every(
+        ([field, legacyValue]) =>
+          config[field] == null || Number(config[field]) === legacyValue,
+      );
+    if (needsSeniorQualityMatrixUpgrade) {
+      Object.assign(config, {
+        ...defaultsByDesignation[SENIOR_QUALITY_ANALYST_DESIGNATION],
+        incentiveDeliveryPoints: 30,
+        incentiveAccuracyPoints: 15,
+        incentiveEscalationPoints: 10,
+        incentiveAdHocPoints: 20,
+        incentiveAuditPoints: 24,
+        incentiveAttendancePoints: 1,
+      });
+      changed = true;
+    }
+    const hasDefaultSeniorAccuracyTiers =
+      config.designation === SENIOR_QUALITY_ANALYST_DESIGNATION &&
+      config.accuracyMethod === "lead-based" &&
+      config.accuracyTiers?.length === 1 &&
+      Number(config.accuracyTiers[0].errors) === 0 &&
+      Number(config.accuracyTiers[0].percentage) === 100;
+    if (hasDefaultSeniorAccuracyTiers) {
+      config.accuracyMethod = "error-tier";
+      config.accuracyTiers = seniorAccuracyTiers;
+      changed = true;
+    }
+    const defaults = defaultsByDesignation[config.designation];
+    if (!defaults) return;
+    Object.entries(defaults).forEach(([field, value]) => {
+      if (config[field] == null) {
+        config[field] = value;
+        changed = true;
+      }
+    });
+    [
+      "incentiveDeliveryPoints",
+      "incentiveAccuracyPoints",
+      "incentiveEscalationPoints",
+      "incentiveAdHocPoints",
+      "incentiveAuditPoints",
+      "incentiveAttendancePoints",
+    ].forEach((field, index) => {
+        const values = config.designation === "Quality Analyst"
+          ? [30, 15, 10, 20, 24, 1]
+          : [30, 15, 10, 20, 24, 1];
+        if (config[field] == null) {
+          config[field] = values[index];
+          changed = true;
+        }
+      },
+    );
+  });
+  if (changed) {
+    settings.markModified("designations");
+    await settings.save();
+  }
   return settings;
 };
 
@@ -340,6 +597,14 @@ const normalizeColumnName = (value) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "");
 
+const normalizeRectificationIdentity = (value) =>
+  String(value || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\/(www\.)?/, "")
+    .replace(/[?#].*$/, "")
+    .replace(/\/+$/, "");
+
 const readQualityWorkbook = (buffer, label) => {
   let workbook;
   try {
@@ -357,19 +622,20 @@ const readQualityWorkbook = (buffer, label) => {
   return { workbook, sheetName, rows };
 };
 
-const findCampaignFileForRectification = async (campaignName, month, year) => {
+const findCampaignFilesForRectification = async (campaignName, month, year) => {
   const normalizedName = String(campaignName || "").trim().toLowerCase();
-  if (!normalizedName) return null;
   const start = new Date(Date.UTC(year, month - 1, 1));
   const end = new Date(Date.UTC(year, month, 1));
   const files = await QualityFile.find({
-    createdAt: { $gte: start, $lt: end },
+    $or: [
+      { createdAt: { $gte: start, $lt: end } },
+      { campaignDate: { $gte: start, $lt: end } },
+    ],
   }).lean();
-  return (
-    files.find(
-      (file) =>
-        String(file.campaignName || "").trim().toLowerCase() === normalizedName,
-    ) || null
+  if (!normalizedName) return files;
+  return files.filter(
+    (file) =>
+      String(file.campaignName || "").trim().toLowerCase() === normalizedName,
   );
 };
 
@@ -385,15 +651,33 @@ const buildRectificationPreview = async ({ buffer, month, year }) => {
   const campaignIndex = normalizedHeaders.indexOf("campaign");
   const codeIndex = normalizedHeaders.indexOf("employeecode");
   const nameIndex = normalizedHeaders.indexOf("employeename");
+  const emailIndex = normalizedHeaders.indexOf("emailaddress");
+  const originalEmailIndex = normalizedHeaders.indexOf("originalauditedemail");
+  const linkedInIndex = normalizedHeaders.indexOf("linkedinprofilelink");
   if (codeIndex < 0 || nameIndex < 0) {
     fail("Rectification workbook must include Employee Code and Employee Name columns.");
   }
   if (campaignIndex < 0) {
     fail("Rectification workbook must include a Campaign column.");
   }
-  const keyIndexes = new Set([campaignIndex, codeIndex, nameIndex]);
+  const keyIndexes = new Set([campaignIndex]);
   const changes = [];
   const unmatchedRows = [];
+  const campaignFilesByName = new Map();
+  const sourceWorkbooks = new Map();
+  const getSourceWorkbook = async (file) => {
+    const fileKey = String(file._id);
+    if (!sourceWorkbooks.has(fileKey)) {
+      const sourceBuffer = await fs.readFile(
+        path.resolve(STORAGE_DIR, file.storageKey),
+      );
+      sourceWorkbooks.set(
+        fileKey,
+        readQualityWorkbook(sourceBuffer, "Campaign workbook"),
+      );
+    }
+    return sourceWorkbooks.get(fileKey);
+  };
 
   for (let rowIndex = 1; rowIndex < rows.length; rowIndex += 1) {
     const row = rows[rowIndex] || [];
@@ -403,78 +687,129 @@ const buildRectificationPreview = async ({ buffer, month, year }) => {
     const campaignName = String(row[campaignIndex] || "").trim();
     const employeeCode = String(row[codeIndex] || "").trim();
     const employeeName = String(row[nameIndex] || "").trim();
-    const file = await findCampaignFileForRectification(campaignName, month, year);
-    if (!file) {
-      unmatchedRows.push({
-        rowNumber: rowIndex + 1,
-        campaignName,
-        employeeCode,
-        employeeName,
-        reason: "Campaign was not created in the selected month.",
-      });
-      continue;
-    }
-    const sourceBuffer = await fs.readFile(path.resolve(STORAGE_DIR, file.storageKey));
-    const source = readQualityWorkbook(sourceBuffer, "Campaign workbook");
-    const sourceHeaders = source.rows[0].map((value, index) =>
-      String(value || `Column ${index + 1}`).trim(),
-    );
-    const sourceNormalized = sourceHeaders.map(normalizeColumnName);
-    const sourceCodeIndex = sourceNormalized.indexOf("employeecode");
-    const sourceNameIndex = sourceNormalized.indexOf("employeename");
-    if (sourceCodeIndex < 0 || sourceNameIndex < 0) {
-      unmatchedRows.push({
-        rowNumber: rowIndex + 1,
-        campaignName,
-        employeeCode,
-        employeeName,
-        reason: "Campaign workbook has no Employee Code/Employee Name columns.",
-      });
-      continue;
-    }
-    const sourceRowIndex = source.rows.slice(1).findIndex((sourceRow) => {
-      const code = String(sourceRow[sourceCodeIndex] || "").trim().toLowerCase();
-      const name = String(sourceRow[sourceNameIndex] || "").trim().toLowerCase();
-      return (
-        (employeeCode && code === employeeCode.toLowerCase()) ||
-        (employeeName && name === employeeName.toLowerCase())
+    const campaignKey = campaignName.toLowerCase();
+    if (!campaignFilesByName.has(campaignKey)) {
+      campaignFilesByName.set(
+        campaignKey,
+        await findCampaignFilesForRectification(campaignName, month, year),
       );
-    });
-    if (sourceRowIndex < 0) {
+    }
+    const files = campaignFilesByName.get(campaignKey);
+    if (!files.length) {
       unmatchedRows.push({
         rowNumber: rowIndex + 1,
         campaignName,
         employeeCode,
         employeeName,
-        reason: "Employee Code/Name did not match a campaign lead.",
+        emailAddress: emailIndex >= 0 ? String(row[emailIndex] || "") : "",
+        linkedInProfileLink:
+          linkedInIndex >= 0 ? String(row[linkedInIndex] || "") : "",
+        reason: campaignName
+          ? "No campaign file with this name was found for the selected month."
+          : "No campaign files were found for the selected month.",
       });
       continue;
     }
-    const actualSourceRowIndex = sourceRowIndex + 1;
-    for (let columnIndex = 0; columnIndex < headers.length; columnIndex += 1) {
-      if (keyIndexes.has(columnIndex)) continue;
-      const sourceColumnIndex = sourceNormalized.indexOf(normalizedHeaders[columnIndex]);
-      if (sourceColumnIndex < 0) continue;
-      const before = source.rows[actualSourceRowIndex]?.[sourceColumnIndex] ?? "";
-      const after = row[columnIndex];
-      if (
-        after !== null &&
-        after !== undefined &&
-        String(after).trim() !== "" &&
-        String(before ?? "") !== String(after ?? "")
-      ) {
-        changes.push({
-          fileId: file._id,
-          campaignName: file.campaignName,
-          sourceRowIndex: actualSourceRowIndex,
-          sourceColumnIndex,
-          columnName: sourceHeaders[sourceColumnIndex],
-          employeeCode,
-          employeeName,
-          before,
-          after,
+    const findMatchingRows = async (inputValue, targetColumns) => {
+      const matches = [];
+      const normalizedValue = normalizeRectificationIdentity(inputValue);
+      if (!normalizedValue) return matches;
+      for (const file of files) {
+        const source = await getSourceWorkbook(file);
+        const sourceHeaders = source.rows[0].map((value, index) =>
+          String(value || `Column ${index + 1}`).trim(),
+        );
+        const sourceNormalized = sourceHeaders.map(normalizeColumnName);
+        const targetIndexes = targetColumns
+          .map((column) => sourceNormalized.indexOf(column))
+          .filter((index) => index >= 0);
+        if (!targetIndexes.length) continue;
+
+        source.rows.slice(1).forEach((sourceRow, sourceRowIndex) => {
+          if (
+            targetIndexes.some(
+              (columnIndex) =>
+                normalizeRectificationIdentity(sourceRow[columnIndex]) ===
+                normalizedValue,
+            )
+          ) {
+            matches.push({
+              file,
+              source,
+              sourceHeaders,
+              sourceNormalized,
+              sourceRowIndex: sourceRowIndex + 1,
+            });
+          }
         });
       }
+      return matches;
+    };
+    const identityCandidates = [
+      linkedInIndex >= 0
+        ? {
+            value: row[linkedInIndex],
+            columns: ["linkedinprofilelink", "linkedinprofilelinksn"],
+          }
+        : null,
+      originalEmailIndex >= 0
+        ? { value: row[originalEmailIndex], columns: ["emailaddress"] }
+        : null,
+      emailIndex >= 0
+        ? { value: row[emailIndex], columns: ["emailaddress"] }
+        : null,
+    ].filter(Boolean);
+    let matchingRows = [];
+    for (const identity of identityCandidates) {
+      matchingRows = await findMatchingRows(identity.value, identity.columns);
+      if (matchingRows.length) break;
+    }
+    for (const match of matchingRows) {
+      const { file, source, sourceHeaders, sourceNormalized, sourceRowIndex } = match;
+      for (let columnIndex = 0; columnIndex < headers.length; columnIndex += 1) {
+        if (keyIndexes.has(columnIndex)) continue;
+        const sourceColumnIndex = sourceNormalized.indexOf(
+          normalizedHeaders[columnIndex],
+        );
+        if (sourceColumnIndex < 0) continue;
+        const before = source.rows[sourceRowIndex]?.[sourceColumnIndex] ?? "";
+        const after = row[columnIndex];
+        if (
+          after !== null &&
+          after !== undefined &&
+          String(after).trim() !== "" &&
+          String(before ?? "") !== String(after ?? "")
+        ) {
+          changes.push({
+            fileId: file._id,
+            campaignName: file.campaignName,
+            sourceRowIndex,
+            sourceColumnIndex,
+            columnName: sourceHeaders[sourceColumnIndex],
+            employeeCode,
+            employeeName,
+            leadEmailAddress:
+              emailIndex >= 0 ? String(row[emailIndex] || "") : "",
+            linkedInProfileLink:
+              linkedInIndex >= 0 ? String(row[linkedInIndex] || "") : "",
+            before,
+            after,
+          });
+        }
+      }
+    }
+    if (!matchingRows.length) {
+      unmatchedRows.push({
+        rowNumber: rowIndex + 1,
+        campaignName,
+        employeeCode,
+        employeeName,
+        emailAddress: emailIndex >= 0 ? String(row[emailIndex] || "") : "",
+        linkedInProfileLink:
+          linkedInIndex >= 0 ? String(row[linkedInIndex] || "") : "",
+        reason:
+          "No matching LinkedIn Profile Link or email address was found in this month's campaign files.",
+      });
     }
   }
   return { changes, unmatchedRows };
@@ -499,6 +834,151 @@ const getFileForCurrentAssignment = async (assignmentId) => {
   const file = await QualityFile.findById(assignment.fileId);
   if (!file) fail("Campaign file not found.", 404);
   return { assignment, file };
+};
+
+const getLatestAuditUpload = (assignment, fileType) =>
+  [...(assignment.auditFileUploads || [])]
+    .reverse()
+    .find(
+      (upload) =>
+        upload.fileType === fileType ||
+        (fileType === "rpf" &&
+          ["senior-rpf", "manager-rpf"].includes(upload.fileType)),
+    );
+
+const getSeniorReviewGroup = async (assignment, file, { requireReady = true } = {}) => {
+  const query = {
+    fileId: file._id,
+    status: { $nin: ["reassigned", "cancelled", "approved"] },
+  };
+  if (assignment.seniorReviewerId) {
+    query.seniorReviewerId = assignment.seniorReviewerId;
+  } else {
+    query._id = assignment._id;
+  }
+  const members = await QualityAssignment.find(query).sort("assignedAt");
+  if (!members.length) members.push(assignment);
+  if (
+    requireReady &&
+    members.some(
+      (member) =>
+        member.status !== "senior_review" ||
+        !getLatestAuditUpload(member, "qa-comment") ||
+        !getLatestAuditUpload(member, "rpf"),
+    )
+  ) {
+    fail("Senior QA review will be available after every assigned analyst uploads both workbooks.", 409);
+  }
+  return members;
+};
+
+const getManagerReviewGroup = async (req, assignment, file, { requireReady = true } = {}) => {
+  const query = {
+    fileId: file._id,
+    status: { $nin: ["reassigned", "cancelled", "approved"] },
+  };
+  const visibleEmployeeIds = isAdmin(req.user)
+    ? null
+    : await getManagedEmployeeIds(req.user);
+  if (visibleEmployeeIds !== null) {
+    query.employeeId = { $in: visibleEmployeeIds };
+  }
+  const members = await QualityAssignment.find(query).sort("assignedAt");
+  if (!members.some((member) => String(member._id) === String(assignment._id))) {
+    members.push(assignment);
+  }
+  if (
+    requireReady &&
+    members.some(
+      (member) =>
+        member.status !== "manager_review" ||
+        !getLatestAuditUpload(member, "qa-comment") ||
+        !getLatestAuditUpload(member, "rpf"),
+    )
+  ) {
+    fail("Manager review will be available after Senior QA approves every assigned analyst's work.", 409);
+  }
+  return members;
+};
+
+const readAuditWorkbookRows = async (upload) => {
+  const resolvedPath = path.resolve(STORAGE_DIR, upload.storageKey);
+  if (path.dirname(resolvedPath) !== STORAGE_DIR) fail("Invalid stored audit file path.", 500);
+  const buffer = await fs.readFile(resolvedPath);
+  let workbook;
+  try {
+    workbook = XLSX.read(buffer, { type: "buffer", cellDates: false });
+  } catch {
+    fail("The stored audit workbook could not be read.", 500);
+  }
+  const sheetName = workbook.SheetNames[0];
+  if (!sheetName) fail("The stored audit workbook has no worksheet.", 500);
+  const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
+    header: 1,
+    blankrows: false,
+    raw: true,
+  });
+  if (!rows.length) fail("The stored audit workbook has no header row.", 409);
+  return rows;
+};
+
+const buildMergedAuditWorkbook = async (assignments, fileType) => {
+  const uploads = assignments.map((assignment) =>
+    getLatestAuditUpload(assignment, fileType),
+  );
+  if (uploads.some((upload) => !upload)) {
+    fail(`Every analyst must upload a ${fileType === "rpf" ? "RPF" : "QA comment"} workbook first.`, 409);
+  }
+  if (fileType === "rpf") {
+    const reviewerUploads = uploads.map((upload) =>
+      ["senior-rpf", "manager-rpf"].includes(upload.fileType) ? upload : null,
+    );
+    if (reviewerUploads.every(Boolean)) {
+      const storageKeys = new Set(reviewerUploads.map((upload) => upload.storageKey));
+      if (storageKeys.size === 1) {
+        const upload = reviewerUploads[0];
+        const resolvedPath = path.resolve(STORAGE_DIR, upload.storageKey);
+        if (path.dirname(resolvedPath) !== STORAGE_DIR) fail("Invalid stored audit file path.", 500);
+        return {
+          buffer: await fs.readFile(resolvedPath),
+          originalName: upload.originalName,
+        };
+      }
+    }
+  }
+  if (uploads.length === 1) {
+    const upload = uploads[0];
+    const resolvedPath = path.resolve(STORAGE_DIR, upload.storageKey);
+    if (path.dirname(resolvedPath) !== STORAGE_DIR) fail("Invalid stored audit file path.", 500);
+    return {
+      buffer: await fs.readFile(resolvedPath),
+      originalName: upload.originalName,
+    };
+  }
+
+  const workbookRows = await Promise.all(uploads.map(readAuditWorkbookRows));
+  const header = workbookRows[0][0].map((value) => String(value ?? "").trim());
+  const combinedRows = [...workbookRows[0]];
+  for (const rows of workbookRows.slice(1)) {
+    const candidateHeader = rows[0].map((value) => String(value ?? "").trim());
+    if (
+      candidateHeader.length !== header.length ||
+      candidateHeader.some((value, index) => value !== header[index])
+    ) {
+      fail("Analyst workbooks have different column headers and cannot be combined.", 409);
+    }
+    combinedRows.push(...rows.slice(1));
+  }
+  const mergedWorkbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(
+    mergedWorkbook,
+    XLSX.utils.aoa_to_sheet(combinedRows),
+    fileType === "rpf" ? "Combined RPF" : "Combined QA Comments",
+  );
+  return {
+    buffer: XLSX.write(mergedWorkbook, { type: "buffer", bookType: "xlsx" }),
+    originalName: `combined-${fileType}.xlsx`,
+  };
 };
 
 const assertAssignmentAccess = async (
@@ -557,6 +1037,7 @@ const assertQualityFileAccess = async (req, file) => {
   if (isAdmin(req.user)) return;
   if (isQualityManager(req.user)) {
     if (String(file.uploadedBy) === String(req.user._id)) return;
+    if (file.status === "unassigned" || !file.primaryAssignmentId) return;
     const assignments = await QualityAssignment.find({
       fileId: file._id,
       status: { $nin: ["reassigned", "cancelled"] },
@@ -573,6 +1054,9 @@ const assertQualityFileAccess = async (req, file) => {
   }
   if (!isQualityEmployee(req.user)) {
     fail("You do not have Quality Management access.", 403);
+  }
+  if (isSeniorQualityEmployee(req.user) && (file.status === "unassigned" || !file.primaryAssignmentId)) {
+    return;
   }
   if (
     !(await QualityAssignment.exists({
@@ -848,65 +1332,90 @@ export const createQualityFeedbackEntry = async (req, res, next) => {
       fail("Only the assigned Quality Analyst can submit monthly RA feedback.", 403);
     }
     const resourceId = String(req.body.resourceId || "");
-    const fileId = String(req.body.fileId || "");
     if (!mongoose.isValidObjectId(resourceId)) {
       fail("Select a valid Operation user.");
     }
-    const feedback = String(req.body.feedback || "").trim();
-    if (!feedback) fail("Feedback details are required.");
     if (req.body.communicatedVerbally !== true || req.body.documentedByEmail !== true) {
       fail("Feedback must be communicated verbally and documented by email.");
     }
-
-    const dateText = String(req.body.feedbackDate || "");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dateText)) {
-      fail("Feedback date must be a valid YYYY-MM-DD date.");
-    }
-    const [dateYear, dateMonth, dateDay] = dateText.split("-").map(Number);
-    const month = safeNumber(req.body.month ?? dateMonth, "Month", {
+    const initialDateText = String(
+      req.body.feedbackDate || req.body.campaigns?.[0]?.feedbackDate || "",
+    );
+    const [initialDateYear, initialDateMonth] = initialDateText
+      .split("-")
+      .map(Number);
+    const month = safeNumber(req.body.month ?? initialDateMonth, "Month", {
       min: 1,
       max: 12,
     });
-    const year = safeNumber(req.body.year ?? dateYear, "Year", {
+    const year = safeNumber(req.body.year ?? initialDateYear, "Year", {
       min: 2000,
       max: 2100,
     });
-    const feedbackDate = new Date(Date.UTC(dateYear, dateMonth - 1, dateDay));
+    if (!Number.isInteger(month) || !Number.isInteger(year)) {
+      fail("Month and year must be whole numbers.");
+    }
+    const campaigns = Array.isArray(req.body.campaigns)
+      ? req.body.campaigns
+      : [{
+          fileId: req.body.fileId,
+          feedbackDate: req.body.feedbackDate,
+          feedback: req.body.feedback,
+        }];
+    if (!campaigns.length) fail("Select at least one campaign.");
+    if (campaigns.length > 100) fail("Select no more than 100 campaigns at a time.");
+    const campaignIds = campaigns.map((campaign) => String(campaign?.fileId || ""));
     if (
-      Number.isNaN(feedbackDate.getTime()) ||
-      feedbackDate.toISOString().slice(0, 10) !== dateText ||
-      dateYear !== year ||
-      dateMonth !== month
+      campaignIds.some((fileId) => !mongoose.isValidObjectId(fileId)) ||
+      new Set(campaignIds).size !== campaignIds.length
     ) {
-      fail("Feedback date must be a valid date in the selected month.");
-    }
-    const todayInIndia = new Intl.DateTimeFormat("en-CA", {
-      timeZone: "Asia/Kolkata",
-    }).format(new Date());
-    if (dateText > todayInIndia) {
-      fail("Feedback date cannot be in the future.");
-    }
-    if (month !== dateMonth || year !== dateYear) {
-      fail("Feedback date must match the selected reporting month.");
-    }
-    if (!mongoose.isValidObjectId(fileId)) {
-      fail("Select a campaign related to this feedback.");
-    }
-    const file = await QualityFile.findById(fileId);
-    if (!file) fail("Campaign file not found.", 404);
-    if (!isDateInReportingMonth(file.createdAt, month, year)) {
-      fail("The selected campaign must have been created in the feedback month.");
+      fail("Select valid, unique campaigns.");
     }
     const resource = await User.findById(resourceId).select(
       "name username employeeCode designation department",
     );
-    if (
-      !resource ||
-      !isOperationUser(resource) ||
-      !(await campaignContainsResearchAnalyst(file, resource))
-    ) {
-      fail("The selected Operation user is not listed in this campaign.");
+    if (!resource || !isOperationUser(resource)) {
+      fail("Select a valid Operation user.");
     }
+    const settings = await getSettings();
+    const todayInIndia = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Kolkata",
+    }).format(new Date());
+    const campaignEntries = [];
+    for (const campaign of campaigns) {
+      const feedback = String(campaign.feedback || req.body.feedback || "").trim();
+      if (!feedback) fail("Feedback details are required for every campaign.");
+      const dateText = String(campaign.feedbackDate || req.body.feedbackDate || "");
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dateText)) {
+        fail("Feedback date must be a valid YYYY-MM-DD date.");
+      }
+      const [dateYear, dateMonth, dateDay] = dateText.split("-").map(Number);
+      const feedbackDate = new Date(Date.UTC(dateYear, dateMonth - 1, dateDay));
+      if (
+        Number.isNaN(feedbackDate.getTime()) ||
+        feedbackDate.toISOString().slice(0, 10) !== dateText ||
+        dateYear !== year ||
+        dateMonth !== month
+      ) {
+        fail("Each feedback date must be a valid date in the selected reporting month.");
+      }
+      if (dateText > todayInIndia) {
+        fail("Feedback dates cannot be in the future.");
+      }
+      const file = await QualityFile.findById(campaign.fileId);
+      if (!file) fail("Campaign file not found.", 404);
+      if (!isDateInReportingMonth(file.createdAt, month, year)) {
+        fail("Every selected campaign must have been created in the feedback month.");
+      }
+      if (!(await campaignContainsResearchAnalyst(file, resource))) {
+        fail("The selected Operation user is not listed in every selected campaign.");
+      }
+      const cycle = dateDay <= settings.feedbackScoring.firstHalfThroughDay
+        ? "first_half"
+        : "second_half";
+      campaignEntries.push({ file, feedbackDate, cycle, feedback });
+    }
+
     let tracker;
     if (req.params.trackerId) {
       tracker = await QualityFeedbackTracker.findOne({
@@ -921,7 +1430,9 @@ export const createQualityFeedbackEntry = async (req, res, next) => {
         year,
       });
     }
-    const settings = await getSettings();
+    if (tracker && (tracker.month !== month || tracker.year !== year)) {
+      fail("Monthly feedback tracker does not match the selected reporting month.", 409);
+    }
     if (!tracker) {
       if (!req.user.managerId) {
         fail("A reporting manager is required to create the monthly feedback tracker.");
@@ -941,29 +1452,28 @@ export const createQualityFeedbackEntry = async (req, res, next) => {
       tracker.updatedBy = req.user._id;
       await tracker.save();
     }
-    const cycle = dateDay <= settings.feedbackScoring.firstHalfThroughDay
-      ? "first_half"
-      : "second_half";
-    const entry = await QualityFeedbackEntry.create({
-      trackerId: tracker._id,
-      employeeId: tracker.employeeId,
-      resourceId,
-      fileId: file._id,
-      month: tracker.month,
-      year: tracker.year,
-      feedbackDate,
-      cycle,
-      feedback,
-      communicatedVerbally: true,
-      documentedByEmail: true,
-      submittedBy: req.user._id,
-    });
+    const entries = await QualityFeedbackEntry.insertMany(
+      campaignEntries.map(({ file, feedbackDate, cycle, feedback }) => ({
+        trackerId: tracker._id,
+        employeeId: tracker.employeeId,
+        resourceId,
+        fileId: file._id,
+        month: tracker.month,
+        year: tracker.year,
+        feedbackDate,
+        cycle,
+        feedback,
+        communicatedVerbally: true,
+        documentedByEmail: true,
+        submittedBy: req.user._id,
+      })),
+    );
     await notifyUsers(
       req,
       [tracker.managerId],
-      `${req.user.name || req.user.username || "Quality Analyst"} submitted RA feedback for manager validation.`,
+      `${req.user.name || req.user.username || "Quality Analyst"} submitted ${entries.length} campaign feedback entr${entries.length === 1 ? "y" : "ies"} for manager validation.`,
     );
-    res.status(201).json({ entry });
+    res.status(201).json({ entry: entries[0], entries });
   } catch (error) {
     next(error);
   }
@@ -1030,6 +1540,7 @@ export const listQualityFiles = async (req, res, next) => {
         : {
             $or: [
               { uploadedBy: req.user._id },
+              { status: "unassigned" },
               { _id: { $in: assignedFileIds } },
             ],
           }
@@ -1045,7 +1556,28 @@ export const listQualityFiles = async (req, res, next) => {
       .sort("-createdAt")
       .limit(500)
       .lean();
-    res.json(files);
+    const assignmentSummaries = await QualityAssignment.find(assignmentQuery)
+      .select("fileId employeeId status assignedLeadCount leadRowIndices assignedAt")
+      .populate("employeeId", "name username employeeCode designation email")
+      .lean();
+    const summariesByFile = new Map();
+    assignmentSummaries.forEach((assignment) => {
+      const fileId = String(assignment.fileId);
+      if (!summariesByFile.has(fileId)) summariesByFile.set(fileId, []);
+      summariesByFile.get(fileId).push({
+        _id: assignment._id,
+        employeeId: assignment.employeeId,
+        status: assignment.status,
+        assignedLeadCount: assignment.assignedLeadCount,
+        assignedAt: assignment.assignedAt,
+      });
+    });
+    res.json(
+      files.map((file) => ({
+        ...file,
+        assignmentSummaries: summariesByFile.get(String(file._id)) || [],
+      })),
+    );
   } catch (error) {
     next(error);
   }
@@ -1083,7 +1615,11 @@ export const getQualityFileRows = async (req, res, next) => {
         row.some((value) => value !== null && value !== undefined && String(value).trim() !== ""),
     );
     let visibleLeadRows = leadRows.map((row, rowIndex) => ({ row, rowIndex }));
-    if (!isQualityManager(req.user) && !isAdmin(req.user)) {
+    const canAssignCampaignPreview =
+      isQualityManager(req.user) ||
+      isSeniorQualityEmployee(req.user) ||
+      isAdmin(req.user);
+    if (!canAssignCampaignPreview) {
       const assignments = await QualityAssignment.find({
         fileId: file._id,
         status: { $nin: ["reassigned", "cancelled"] },
@@ -1141,7 +1677,7 @@ export const getQualityFileRows = async (req, res, next) => {
       columnNames.forEach((_, columnIndex) => {
         const value = row[columnIndex];
         output[`column_${columnIndex}`] =
-          value == null ? "" : typeof value === "object" ? JSON.stringify(value) : value;
+          formatDateAwareWorkbookCell(value, columnNames[columnIndex]);
       });
       return output;
     });
@@ -1159,10 +1695,10 @@ export const getQualityFileRows = async (req, res, next) => {
       limit,
       columns,
       rows: pageRows,
-      assignedLeadIndices: isQualityManager(req.user) ? uniqueAssignedLeadIndices : [],
-      assignedLeadOwners: isQualityManager(req.user) ? assignedLeadOwners : [],
-      defaultAssignedTo: isQualityManager(req.user) ? defaultAssignedTo : null,
-      allRowsAssigned: isQualityManager(req.user) ? allRowsAssigned : false,
+      assignedLeadIndices: canAssignCampaignPreview ? uniqueAssignedLeadIndices : [],
+      assignedLeadOwners: canAssignCampaignPreview ? assignedLeadOwners : [],
+      defaultAssignedTo: canAssignCampaignPreview ? defaultAssignedTo : null,
+      allRowsAssigned: canAssignCampaignPreview ? allRowsAssigned : false,
       hasMore: offset + pageRows.length < visibleLeadRows.length,
     });
   } catch (error) {
@@ -1172,11 +1708,40 @@ export const getQualityFileRows = async (req, res, next) => {
 
 export const uploadQualityFile = async (req, res, next) => {
   try {
-    const { campaignName, campaignDate, campaignType, campaignKind, priority } = req.body;
+    const {
+      campaignName,
+      campaignDate,
+      campaignType,
+      campaignKind,
+      campaignKinds,
+      priority,
+      existingCampaignId,
+    } = req.body;
     if (!req.file) fail("Choose an Excel campaign file to upload.");
     if (!String(campaignName || "").trim()) fail("Campaign name is required.");
     if (!["database", "day-to-day"].includes(campaignType)) fail("Choose a valid campaign type.");
-    if (!["CD", "CDQA"].includes(campaignKind)) fail("Choose CD or CDQA.");
+    const normalizedCampaignKinds = [
+      ...new Set(
+        (Array.isArray(campaignKinds)
+          ? campaignKinds
+          : campaignKinds
+            ? [campaignKinds]
+            : campaignKind
+              ? [campaignKind]
+              : []
+        ).map(String),
+      ),
+    ];
+    if (
+      !normalizedCampaignKinds.length ||
+      normalizedCampaignKinds.some((kind) => !["CD", "CDQA", "Calling File"].includes(kind))
+    ) {
+      fail("Choose CD, CDQA, or Calling File.");
+    }
+    const primaryCampaignKind =
+      ["CD", "CDQA"].includes(campaignKind)
+        ? campaignKind
+        : normalizedCampaignKinds.find((kind) => ["CD", "CDQA"].includes(kind)) || "CDQA";
     if (!["normal", "high", "urgent"].includes(priority || "normal")) fail("Choose a valid priority.");
 
     let workbook;
@@ -1228,7 +1793,14 @@ export const uploadQualityFile = async (req, res, next) => {
       }
     }
 
-    const campaignKey = String(campaignName).trim().toLowerCase();
+    const normalizedCampaignName = String(campaignName).trim();
+    const campaignKey = normalizedCampaignName.toLowerCase();
+    const existingFile = existingCampaignId
+      ? await QualityFile.findOne({ campaignId: String(existingCampaignId) })
+      : await QualityFile.findOne({ campaignKey });
+    if (!existingFile && !normalizedCampaignName) {
+      fail("Campaign name is required.");
+    }
     const contentHash = crypto.createHash("sha256").update(req.file.buffer).digest("hex");
     const extension = path.extname(req.file.originalname).toLowerCase();
     const storageKey = `${crypto.randomUUID()}${extension}`;
@@ -1237,12 +1809,39 @@ export const uploadQualityFile = async (req, res, next) => {
 
     let file;
     try {
-      file = await QualityFile.create({
+      if (existingFile) {
+        const campaignId =
+          existingFile.campaignId ||
+          existingFile.campaignKey;
+        file = await QualityFile.create({
+          campaignName: existingFile.campaignName,
+          campaignKey: existingFile.campaignKey,
+          campaignId,
+          campaignDate: parsedCampaignDate,
+          campaignType: existingFile.campaignType,
+          campaignKind: existingFile.campaignKind,
+          campaignKinds: existingFile.campaignKinds?.length
+            ? existingFile.campaignKinds
+            : [existingFile.campaignKind],
+          priority: existingFile.priority,
+          originalName: path.basename(req.file.originalname),
+          storageKey,
+          contentHash,
+          size: req.file.size,
+          leadCount,
+          columnNames,
+          uploadedBy: req.user._id,
+          status: "unassigned",
+        });
+      } else {
+        file = await QualityFile.create({
         campaignName: String(campaignName).trim(),
         campaignKey,
+        campaignId: campaignKey,
         campaignDate: parsedCampaignDate,
         campaignType,
-        campaignKind,
+        campaignKind: primaryCampaignKind,
+        campaignKinds: normalizedCampaignKinds,
         priority: priority || "normal",
         originalName: path.basename(req.file.originalname),
         storageKey,
@@ -1251,7 +1850,8 @@ export const uploadQualityFile = async (req, res, next) => {
         leadCount,
         columnNames,
         uploadedBy: req.user._id,
-      });
+        });
+      }
     } catch (error) {
       await fs.unlink(path.join(STORAGE_DIR, storageKey)).catch((unlinkError) => {
         if (unlinkError.code !== "ENOENT") throw unlinkError;
@@ -1264,19 +1864,6 @@ export const uploadQualityFile = async (req, res, next) => {
       throw error;
     }
     res.status(201).json({ file });
-  } catch (error) {
-    next(error);
-  }
-};
-
-export const listRectificationQualityUsers = async (req, res, next) => {
-  try {
-    const users = await User.find({
-      designation: { $in: RECTIFICATION_REVIEW_DESIGNATIONS },
-    })
-      .select("name username email employeeCode designation department")
-      .sort("name");
-    res.json(users);
   } catch (error) {
     next(error);
   }
@@ -1295,6 +1882,40 @@ export const listQualityCampaignManagers = async (req, res, next) => {
   }
 };
 
+export const listQualityCampaignGroups = async (req, res, next) => {
+  try {
+    const files = await QualityFile.find({})
+      .select("campaignName campaignKey campaignId campaignType campaignKind campaignKinds priority campaignDate leadCount")
+      .sort("-createdAt")
+      .lean();
+    const groups = new Map();
+    files.forEach((file) => {
+      const campaignId =
+        String(file.campaignId || file.campaignKey || file.campaignName)
+          .trim()
+          .toLowerCase();
+      if (!groups.has(campaignId)) {
+        groups.set(campaignId, {
+          campaignId,
+          campaignName: file.campaignName,
+          fileId: file._id,
+          campaignType: file.campaignType,
+          campaignKind: file.campaignKind,
+          campaignKinds: file.campaignKinds?.length
+            ? file.campaignKinds
+            : [file.campaignKind],
+          priority: file.priority,
+          campaignDate: file.campaignDate,
+          leadCount: file.leadCount,
+        });
+      }
+    });
+    res.json([...groups.values()]);
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const uploadQualityCampaignHandoff = async (req, res, next) => {
   try {
     if (!isSmeUser(req.user)) {
@@ -1303,20 +1924,10 @@ export const uploadQualityCampaignHandoff = async (req, res, next) => {
     if (!req.file) fail("Choose a campaign Excel workbook.");
     const month = safeNumber(req.body.month, "Month", { min: 1, max: 12 });
     const year = safeNumber(req.body.year, "Year", { min: 2000, max: 2100 });
+    const campaignName = String(req.body.campaignName || "").trim();
+    const campaignId = String(req.body.campaignId || "").trim();
     if (!Number.isInteger(month) || !Number.isInteger(year)) {
       fail("Month and year must be whole numbers.");
-    }
-    if (!mongoose.isValidObjectId(req.body.assignedTo)) {
-      fail("Select a Quality Analyst manager.");
-    }
-    const assignedTo = await User.findById(req.body.assignedTo).select(
-      "name username designation",
-    );
-    if (
-      !assignedTo ||
-      assignedTo.designation !== QUALITY_MANAGER_DESIGNATION
-    ) {
-      fail("The selected user must be a Quality Analyst manager.");
     }
     const sentAtText = String(req.body.sentAt || "").trim();
     const uploadedAt = sentAtText ? new Date(sentAtText) : new Date();
@@ -1361,9 +1972,89 @@ export const uploadQualityCampaignHandoff = async (req, res, next) => {
     await fs.writeFile(path.resolve(STORAGE_DIR, storageKey), req.file.buffer, {
       flag: "wx",
     });
+    if (!campaignName) {
+      await fs.unlink(path.resolve(STORAGE_DIR, storageKey)).catch(() => {});
+      fail("Select or enter a campaign name.");
+    }
+    const campaignType = req.body.campaignType;
+    if (!["database", "day-to-day"].includes(campaignType)) {
+      await fs.unlink(path.resolve(STORAGE_DIR, storageKey)).catch(() => {});
+      fail("Choose a valid campaign type.");
+    }
+    const campaignKind = req.body.campaignKind;
+    const campaignKinds = [
+      ...new Set(
+        (Array.isArray(req.body.campaignKinds)
+          ? req.body.campaignKinds
+          : req.body.campaignKinds
+            ? [req.body.campaignKinds]
+            : campaignKind
+              ? [campaignKind]
+              : []
+        ).map(String),
+      ),
+    ];
+    if (!campaignKinds.length || campaignKinds.some((kind) => !["CD", "CDQA", "Calling File"].includes(kind))) {
+      await fs.unlink(path.resolve(STORAGE_DIR, storageKey)).catch(() => {});
+      fail("Choose CD, CDQA, or Calling File.");
+    }
+    const primaryCampaignKind =
+      ["CD", "CDQA"].includes(campaignKind)
+        ? campaignKind
+        : campaignKinds.find((kind) => ["CD", "CDQA"].includes(kind)) || "CDQA";
+    const priority = req.body.priority || "normal";
+    if (!["normal", "high", "urgent"].includes(priority)) {
+      await fs.unlink(path.resolve(STORAGE_DIR, storageKey)).catch(() => {});
+      fail("Choose a valid priority.");
+    }
+    const campaignKey = campaignName.toLowerCase();
+    let campaignFile = campaignId
+      ? await QualityFile.findOne({ campaignId })
+      : await QualityFile.findOne({ campaignKey });
+    if (!campaignFile) {
+      campaignFile = await QualityFile.create({
+        campaignName,
+        campaignKey,
+        campaignId: campaignId || campaignKey,
+        campaignType,
+        campaignKind: primaryCampaignKind,
+        campaignKinds,
+        priority,
+        originalName: path.basename(req.file.originalname),
+        storageKey,
+        contentHash: crypto.createHash("sha256").update(req.file.buffer).digest("hex"),
+        size: req.file.size,
+        leadCount,
+        columnNames,
+        uploadedBy: req.user._id,
+        status: "unassigned",
+      });
+    } else {
+      campaignFile = await QualityFile.create({
+        campaignName: campaignFile.campaignName,
+        campaignKey: campaignFile.campaignKey,
+        campaignId:
+          campaignFile.campaignId ||
+          campaignFile.campaignKey,
+        campaignType,
+        campaignKind: campaignFile.campaignKind,
+        campaignKinds: campaignFile.campaignKinds?.length
+          ? campaignFile.campaignKinds
+          : [campaignFile.campaignKind],
+        priority: campaignFile.priority,
+        originalName: path.basename(req.file.originalname),
+        storageKey,
+        contentHash: crypto.createHash("sha256").update(req.file.buffer).digest("hex"),
+        size: req.file.size,
+        leadCount,
+        columnNames,
+        uploadedBy: req.user._id,
+        status: "unassigned",
+      });
+    }
     const handoff = await QualityCampaignHandoff.create({
       uploadedBy: req.user._id,
-      assignedTo: assignedTo._id,
+      assignedTo: req.user._id,
       month,
       year,
       originalName: path.basename(req.file.originalname),
@@ -1372,12 +2063,23 @@ export const uploadQualityCampaignHandoff = async (req, res, next) => {
       leadCount,
       columnNames,
       uploadedAt,
-      onTime: isBeforeEstNoonOnShift(uploadedAt),
+      onTime: isSmeCampaignDeliveryOnTime(uploadedAt),
+      campaignName: campaignFile.campaignName,
+      campaignId: campaignFile.campaignId || campaignFile.campaignKey,
+      campaignType: campaignFile.campaignType,
+      campaignKind: campaignFile.campaignKind,
+      campaignKinds: campaignFile.campaignKinds?.length
+        ? campaignFile.campaignKinds
+        : [campaignFile.campaignKind],
+      priority: campaignFile.priority,
+      status: "created",
+      createdFileId: campaignFile._id,
+      createdAtByManager: uploadedAt,
     });
     await notifyUsers(
       req,
-      [assignedTo._id],
-      `An SME campaign file "${handoff.originalName}" was uploaded for campaign creation.`,
+      [req.user._id],
+      `Campaign "${campaignFile.campaignName}" was created and sent for Quality assignment.`,
     );
     res.status(201).json({ handoff });
   } catch (error) {
@@ -1447,11 +2149,10 @@ export const getQualityCampaignHandoffRows = async (req, res, next) => {
       handoff.columnNames.forEach((_, columnIndex) => {
         const value = row[columnIndex];
         output[`column_${columnIndex}`] =
-          value == null
-            ? ""
-            : typeof value === "object"
-              ? JSON.stringify(value)
-              : value;
+          formatDateAwareWorkbookCell(
+            value,
+            handoff.columnNames[columnIndex],
+          );
       });
       return output;
     });
@@ -1524,14 +2225,45 @@ export const createQualityCampaignFromHandoff = async (req, res, next) => {
     }
     const campaignName = String(req.body.campaignName || "").trim();
     if (!campaignName) fail("Campaign name is required.");
+    const existingCampaignId = String(
+      req.body.existingCampaignId || handoff.campaignId || "",
+    ).trim();
+    const existingCampaign = existingCampaignId
+      ? await QualityFile.findOne({ campaignId: existingCampaignId })
+      : await QualityFile.findOne({
+          campaignKey: campaignName.toLowerCase(),
+        });
+    if (existingCampaign && existingCampaign.campaignName !== campaignName) {
+      fail("The selected existing campaign name does not match.", 409);
+    }
     const campaignType = req.body.campaignType;
     if (!["database", "day-to-day"].includes(campaignType)) {
       fail("Choose a valid campaign type.");
     }
     const campaignKind = req.body.campaignKind;
-    if (!["CD", "CDQA"].includes(campaignKind)) {
-      fail("Choose CD or CDQA.");
+    const rawCampaignKinds = req.body.campaignKinds;
+    const campaignKinds = [
+      ...new Set(
+        (Array.isArray(rawCampaignKinds)
+          ? rawCampaignKinds
+          : rawCampaignKinds
+            ? [rawCampaignKinds]
+            : campaignKind
+              ? [campaignKind]
+              : handoff.campaignKinds || []
+        ).map(String),
+      ),
+    ];
+    if (
+      !campaignKinds.length ||
+      campaignKinds.some((kind) => !["CD", "CDQA", "Calling File"].includes(kind))
+    ) {
+      fail("Choose CD, CDQA, or Calling File.");
     }
+    const primaryCampaignKind =
+      ["CD", "CDQA"].includes(campaignKind)
+        ? campaignKind
+        : campaignKinds.find((kind) => ["CD", "CDQA"].includes(kind)) || "CDQA";
     const priority = req.body.priority || "normal";
     if (!["normal", "high", "urgent"].includes(priority)) {
       fail("Choose a valid priority.");
@@ -1552,14 +2284,22 @@ export const createQualityCampaignFromHandoff = async (req, res, next) => {
     let file;
     try {
       file = await QualityFile.create({
-        campaignName,
-        campaignKey: campaignName.toLowerCase(),
+        campaignName: existingCampaign?.campaignName || campaignName,
+        campaignKey:
+          existingCampaign?.campaignKey || campaignName.toLowerCase(),
+        campaignId:
+          existingCampaign?.campaignId ||
+          existingCampaign?.campaignKey ||
+          campaignName.toLowerCase(),
         campaignDate: req.body.campaignDate
           ? new Date(`${req.body.campaignDate}T00:00:00.000Z`)
           : null,
-        campaignType,
-        campaignKind,
-        priority,
+        campaignType: existingCampaign?.campaignType || campaignType,
+        campaignKind: existingCampaign?.campaignKind || primaryCampaignKind,
+        campaignKinds: existingCampaign?.campaignKinds?.length
+          ? existingCampaign.campaignKinds
+          : campaignKinds,
+        priority: existingCampaign?.priority || priority,
         originalName: handoff.originalName,
         storageKey,
         contentHash,
@@ -1596,18 +2336,6 @@ export const uploadQualityRectification = async (req, res, next) => {
     if (!Number.isInteger(month) || !Number.isInteger(year)) {
       fail("Month and year must be whole numbers.");
     }
-    if (!mongoose.isValidObjectId(req.body.assignedTo)) {
-      fail("Select a Quality Analyst.");
-    }
-    const assignedTo = await User.findById(req.body.assignedTo).select(
-      "name username designation",
-    );
-    if (
-      !assignedTo ||
-      !RECTIFICATION_REVIEW_DESIGNATIONS.includes(assignedTo.designation)
-    ) {
-      fail("Select a Quality Analyst, Senior Quality Analyst, or Quality Analyst manager.");
-    }
     const preview = await buildRectificationPreview({
       buffer: req.file.buffer,
       month,
@@ -1623,16 +2351,18 @@ export const uploadQualityRectification = async (req, res, next) => {
       month,
       year,
       uploadedBy: req.user._id,
-      assignedTo: assignedTo._id,
       originalName: path.basename(req.file.originalname),
       storageKey,
       size: req.file.size,
       changes: preview.changes,
       unmatchedRows: preview.unmatchedRows,
     });
+    const reviewers = await User.find({
+      designation: { $in: RECTIFICATION_REVIEW_DESIGNATIONS },
+    }).select("_id");
     await notifyUsers(
       req,
-      [assignedTo._id],
+      reviewers.map((reviewer) => reviewer._id),
       `A month-end rectification workbook is ready for review (${preview.changes.length} corrected fields).`,
     );
     res.status(201).json({ rectification });
@@ -1649,13 +2379,14 @@ export const listQualityRectifications = async (req, res, next) => {
     } else if (isQualityManager(req.user) || isAdmin(req.user)) {
       query = {};
     } else if (isQualityEmployee(req.user)) {
-      query = { assignedTo: req.user._id };
+      query = {};
     } else {
       fail("You cannot view rectification workbooks.", 403);
     }
     const rectifications = await QualityRectification.find(query)
       .populate("uploadedBy", "name username employeeCode designation department")
       .populate("assignedTo", "name username employeeCode designation")
+      .populate("workingBy", "name username employeeCode designation")
       .populate("reviewedBy", "name username employeeCode designation")
       .sort("-createdAt")
       .limit(1000)
@@ -1673,22 +2404,204 @@ export const downloadQualityRectification = async (req, res, next) => {
     if (
       !isQualityManager(req.user) &&
       !isAdmin(req.user) &&
+      !isQualityEmployee(req.user) &&
       String(rectification.uploadedBy) !== String(req.user._id) &&
       String(rectification.assignedTo) !== String(req.user._id)
     ) {
       fail("You cannot download this rectification workbook.", 403);
     }
+    const workbook = new ExcelJS.Workbook();
+    workbook.creator = "Quality Management";
+    workbook.created = new Date();
+    const changesSheet = workbook.addWorksheet("Field Changes", {
+      views: [{ state: "frozen", ySplit: 1 }],
+    });
+    changesSheet.columns = [
+      { header: "Campaign", key: "campaign", width: 32 },
+      { header: "Employee Code", key: "employeeCode", width: 18 },
+      { header: "Employee Name", key: "employeeName", width: 26 },
+      { header: "Lead Email Address", key: "leadEmailAddress", width: 36 },
+      { header: "LinkedIn Profile Link", key: "linkedInProfileLink", width: 44 },
+      { header: "Field / Column", key: "field", width: 26 },
+      { header: "Current value (red)", key: "before", width: 42 },
+      { header: "Proposed value (green)", key: "after", width: 42 },
+      { header: "Campaign row", key: "row", width: 16 },
+    ];
+    changesSheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
+    changesSheet.getRow(1).fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: "FF334155" },
+    };
+    for (const change of rectification.changes) {
+      const row = changesSheet.addRow({
+        campaign: change.campaignName,
+        employeeCode: change.employeeCode,
+        employeeName: change.employeeName,
+        leadEmailAddress: change.leadEmailAddress,
+        linkedInProfileLink: change.linkedInProfileLink,
+        field: change.columnName,
+        before: formatWorkbookCell(change.before),
+        after: formatWorkbookCell(change.after),
+        row: change.sourceRowIndex,
+      });
+      row.getCell(7).fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb: "FFFFE4E6" },
+      };
+      row.getCell(7).font = { color: { argb: "FF9F1239" } };
+      row.getCell(8).fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb: "FFDCFCE7" },
+      };
+      row.getCell(8).font = { color: { argb: "FF166534" } };
+    }
+    if (!rectification.changes.length) {
+      changesSheet.addRow({
+        campaign: "No matched field changes found.",
+      });
+    }
+
+    const unmatchedSheet = workbook.addWorksheet("Unmatched Rows", {
+      views: [{ state: "frozen", ySplit: 1 }],
+    });
+    unmatchedSheet.columns = [
+      { header: "Upload row", key: "rowNumber", width: 14 },
+      { header: "Campaign", key: "campaignName", width: 32 },
+      { header: "Employee Code", key: "employeeCode", width: 18 },
+      { header: "Employee Name", key: "employeeName", width: 26 },
+      { header: "Email Address", key: "emailAddress", width: 36 },
+      { header: "LinkedIn Profile Link", key: "linkedInProfileLink", width: 44 },
+      { header: "Reason", key: "reason", width: 68 },
+    ];
+    unmatchedSheet.getRow(1).font = { bold: true, color: { argb: "FFFFFFFF" } };
+    unmatchedSheet.getRow(1).fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: "FF92400E" },
+    };
+    rectification.unmatchedRows.forEach((unmatchedRow) => {
+      unmatchedSheet.addRow({
+        rowNumber: unmatchedRow.rowNumber,
+        campaignName: unmatchedRow.campaignName || "(not provided)",
+        employeeCode: unmatchedRow.employeeCode,
+        employeeName: unmatchedRow.employeeName,
+        emailAddress: unmatchedRow.emailAddress,
+        linkedInProfileLink: unmatchedRow.linkedInProfileLink,
+        reason: unmatchedRow.reason,
+      });
+    });
+    if (!rectification.unmatchedRows.length) {
+      unmatchedSheet.addRow({ rowNumber: "All rows matched." });
+    }
+    const buffer = await workbook.xlsx.writeBuffer();
+    const safeBaseName = path
+      .parse(rectification.originalName)
+      .name.replace(/[<>:"/\\|?*]/g, "_");
+    res.setHeader(
+      "Content-Type",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${safeBaseName} - rectification review.xlsx"`,
+    );
+    res.send(buffer);
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const reanalyzeQualityRectification = async (req, res, next) => {
+  try {
+    if (!isQualityEmployee(req.user) && !isQualityManager(req.user)) {
+      fail("Only a Quality Analyst or manager can recheck rectification rows.", 403);
+    }
+    const rectification = await QualityRectification.findById(
+      req.params.rectificationId,
+    );
+    if (!rectification) fail("Rectification workbook not found.", 404);
+    if (rectification.status !== "pending") {
+      fail("Release the rectification before rechecking its rows.", 409);
+    }
     const resolvedPath = path.resolve(STORAGE_DIR, rectification.storageKey);
     if (path.dirname(resolvedPath) !== STORAGE_DIR) {
       fail("Invalid stored rectification file path.", 500);
     }
-    const buffer = await fs.readFile(resolvedPath);
-    res.setHeader("Content-Type", "application/octet-stream");
-    res.setHeader(
-      "Content-Disposition",
-      `attachment; filename="${rectification.originalName.replace(/["\\]/g, "_")}"`,
-    );
-    res.send(buffer);
+    const uploadBuffer = await fs.readFile(resolvedPath);
+    const preview = await buildRectificationPreview({
+      buffer: uploadBuffer,
+      month: rectification.month,
+      year: rectification.year,
+    });
+    rectification.changes = preview.changes;
+    rectification.unmatchedRows = preview.unmatchedRows;
+    await rectification.save();
+    res.json({ rectification });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const claimQualityRectification = async (req, res, next) => {
+  try {
+    if (!isQualityEmployee(req.user) && !isQualityManager(req.user)) {
+      fail("Only a Quality Analyst or manager can work on rectification.", 403);
+    }
+    const action = req.body.action;
+    if (action === "start") {
+      const rectification = await QualityRectification.findOneAndUpdate(
+        {
+          _id: req.params.rectificationId,
+          status: "pending",
+          $or: [{ workingBy: null }, { workingBy: { $exists: false } }],
+        },
+        {
+          $set: {
+            status: "in_review",
+            workingBy: req.user._id,
+            workStartedAt: new Date(),
+          },
+        },
+        { new: true },
+      );
+      if (!rectification) {
+        const existing = await QualityRectification.findById(
+          req.params.rectificationId,
+        ).populate("workingBy", "name username employeeCode designation");
+        if (!existing) fail("Rectification workbook not found.", 404);
+        if (existing.status === "in_review") {
+          fail(
+            `This rectification is already being worked on by ${existing.workingBy?.name || "another reviewer"}.`,
+            409,
+          );
+        }
+        fail("This rectification workbook is no longer available to start.", 409);
+      }
+      res.json({ rectification });
+      return;
+    }
+    if (action === "stop") {
+      const rectification = await QualityRectification.findOneAndUpdate(
+        {
+          _id: req.params.rectificationId,
+          status: "in_review",
+          workingBy: req.user._id,
+        },
+        {
+          $set: { status: "pending", workingBy: null, workStartedAt: null },
+        },
+        { new: true },
+      );
+      if (!rectification) {
+        fail("Only the current reviewer can release this rectification.", 409);
+      }
+      res.json({ rectification });
+      return;
+    }
+    fail("Choose start or stop.");
   } catch (error) {
     next(error);
   }
@@ -1699,18 +2612,8 @@ export const reviewQualityRectification = async (req, res, next) => {
     if (!isQualityEmployee(req.user) && !isQualityManager(req.user) && !isAdmin(req.user)) {
       fail("Only a Quality Analyst or manager can review rectification work.", 403);
     }
-    const rectification = await QualityRectification.findById(req.params.rectificationId);
+    let rectification = await QualityRectification.findById(req.params.rectificationId);
     if (!rectification) fail("Rectification workbook not found.", 404);
-    if (
-      !isQualityManager(req.user) &&
-      !isAdmin(req.user) &&
-      String(rectification.assignedTo) !== String(req.user._id)
-    ) {
-      fail("This rectification workbook is assigned to another Quality Analyst.", 403);
-    }
-    if (rectification.status !== "pending") {
-      fail("This rectification workbook has already been reviewed.", 409);
-    }
     const action = req.body.action;
     if (!["apply", "reject"].includes(action)) {
       fail("Choose apply or reject.");
@@ -1718,6 +2621,47 @@ export const reviewQualityRectification = async (req, res, next) => {
     const note = String(req.body.note || "").trim();
     if (action === "reject" && !note) {
       fail("A review note is required when rejecting rectification.");
+    }
+    if (action === "apply" && rectification.unmatchedRows.length) {
+      fail("Recheck or resolve all unmatched rows before approving.", 409);
+    }
+    if (action === "apply" && !rectification.changes.length) {
+      fail("No matched field changes are available to apply.", 409);
+    }
+    if (rectification.status === "pending") {
+      rectification = await QualityRectification.findOneAndUpdate(
+        {
+          _id: rectification._id,
+          status: "pending",
+          $or: [{ workingBy: null }, { workingBy: { $exists: false } }],
+        },
+        {
+          $set: {
+            status: "in_review",
+            workingBy: req.user._id,
+            workStartedAt: new Date(),
+          },
+        },
+        { new: true },
+      );
+      if (!rectification) {
+        const current = await QualityRectification.findById(
+          req.params.rectificationId,
+        ).populate("workingBy", "name username employeeCode designation");
+        if (!current) fail("Rectification workbook not found.", 404);
+        if (current.status === "in_review") {
+          fail(
+            `This rectification is being worked on by ${current.workingBy?.name || "another reviewer"}.`,
+            409,
+          );
+        }
+        fail("This rectification workbook has already been reviewed.", 409);
+      }
+    } else if (
+      rectification.status !== "in_review" ||
+      String(rectification.workingBy) !== String(req.user._id)
+    ) {
+      fail("Only the current reviewer can approve or reject this rectification.", 409);
     }
     rectification.reviewedBy = req.user._id;
     rectification.reviewedAt = new Date();
@@ -1734,12 +2678,21 @@ export const reviewQualityRectification = async (req, res, next) => {
       if (!changesByFile.has(key)) changesByFile.set(key, []);
       changesByFile.get(key).push(change);
     });
+    const preparedUpdates = [];
     for (const [fileId, changes] of changesByFile) {
       const file = await QualityFile.findById(fileId);
       if (!file) fail("A linked campaign file no longer exists.", 404);
       const sourceBuffer = await fs.readFile(path.resolve(STORAGE_DIR, file.storageKey));
       const source = readQualityWorkbook(sourceBuffer, "Campaign workbook");
       changes.forEach((change) => {
+        const currentValue =
+          source.rows[change.sourceRowIndex]?.[change.sourceColumnIndex] ?? "";
+        if (String(currentValue) !== String(change.before ?? "")) {
+          fail(
+            `Campaign data for ${change.campaignName} / ${change.employeeCode || change.employeeName} / ${change.columnName} changed after this rectification was uploaded. Upload a fresh workbook before approving.`,
+            409,
+          );
+        }
         source.rows[change.sourceRowIndex][change.sourceColumnIndex] = change.after;
       });
       const updatedWorkbook = XLSX.utils.book_new();
@@ -1749,6 +2702,9 @@ export const reviewQualityRectification = async (req, res, next) => {
         source.sheetName,
       );
       const buffer = XLSX.write(updatedWorkbook, { type: "buffer", bookType: "xlsx" });
+      preparedUpdates.push({ file, buffer });
+    }
+    for (const { file, buffer } of preparedUpdates) {
       const storageKey = `${crypto.randomUUID()}.xlsx`;
       await fs.writeFile(path.resolve(STORAGE_DIR, storageKey), buffer, { flag: "wx" });
       file.storageKey = storageKey;
@@ -1765,6 +2721,127 @@ export const reviewQualityRectification = async (req, res, next) => {
       `The rectification workbook was approved and applied to ${changesByFile.size} campaign file(s).`,
     );
     res.json({ rectification });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const renameQualityCampaign = async (req, res, next) => {
+  try {
+    if (
+      !isQualityManager(req.user) &&
+      !isSeniorQualityEmployee(req.user) &&
+      !isSmeUser(req.user)
+    ) {
+      fail("Only SME, Quality manager, or Senior Quality Analyst users can edit campaigns.", 403);
+    }
+    const file = await QualityFile.findById(req.params.fileId);
+    if (!file) fail("Campaign file not found.", 404);
+    const campaignName = String(req.body.campaignName || "").trim();
+    if (!campaignName) fail("Campaign name is required.");
+    const normalizedKey = campaignName.toLowerCase();
+    const oldCampaignKey = file.campaignKey;
+    const campaignId = file.campaignId || oldCampaignKey;
+    const duplicate = await QualityFile.findOne({
+      campaignKey: normalizedKey,
+    }).select("campaignId campaignKey");
+    if (
+      duplicate &&
+      String(duplicate.campaignId || duplicate.campaignKey) !== String(campaignId)
+    ) {
+      fail("A campaign with this name already exists.", 409);
+    }
+    const campaignType = req.body.campaignType;
+    if (
+      campaignType !== undefined &&
+      !["database", "day-to-day"].includes(String(campaignType))
+    ) {
+      fail("Choose a valid campaign type.");
+    }
+    const campaignKind = req.body.campaignKind;
+    if (
+      campaignKind !== undefined &&
+      !["CD", "CDQA"].includes(String(campaignKind))
+    ) {
+      fail("Choose a valid campaign type.");
+    }
+    const rawCampaignKinds = req.body.campaignKinds;
+    const campaignKinds = rawCampaignKinds === undefined
+      ? campaignKind !== undefined
+        ? [String(campaignKind)]
+        : undefined
+      : [
+          ...new Set(
+            (Array.isArray(rawCampaignKinds)
+              ? rawCampaignKinds
+              : [rawCampaignKinds]
+            ).map(String),
+          ),
+        ];
+    if (
+      campaignKinds &&
+      (
+        !campaignKinds.length ||
+        campaignKinds.some((kind) => !["CD", "CDQA", "Calling File"].includes(kind))
+      )
+    ) {
+      fail("Choose CD, CDQA, or Calling File.");
+    }
+    const primaryCampaignKind = campaignKind ||
+      campaignKinds?.find((kind) => ["CD", "CDQA"].includes(kind));
+    if (
+      req.body.priority !== undefined &&
+      !["normal", "high", "urgent"].includes(String(req.body.priority))
+    ) {
+      fail("Choose a valid priority.");
+    }
+    file.campaignName = campaignName;
+    file.campaignKey = normalizedKey;
+    file.campaignId = campaignId;
+    if (campaignType !== undefined) file.campaignType = campaignType;
+    if (primaryCampaignKind !== undefined) file.campaignKind = primaryCampaignKind;
+    if (campaignKinds) {
+      file.campaignKinds = campaignKinds;
+    }
+    if (req.body.priority !== undefined) file.priority = req.body.priority;
+    await file.save();
+    await QualityFile.updateMany(
+      {
+        $or: [
+          { campaignId },
+          { campaignKey: oldCampaignKey },
+        ],
+      },
+      {
+        $set: {
+          campaignName,
+          campaignKey: normalizedKey,
+          campaignId,
+          ...(campaignType !== undefined ? { campaignType } : {}),
+          ...(primaryCampaignKind !== undefined ? { campaignKind: primaryCampaignKind } : {}),
+          ...(campaignKinds ? { campaignKinds } : {}),
+          ...(req.body.priority !== undefined ? { priority: req.body.priority } : {}),
+        },
+      },
+    );
+    await QualityCampaignHandoff.updateMany(
+      {
+        $or: [
+          { campaignId },
+          { campaignId: oldCampaignKey },
+        ],
+      },
+      {
+        $set: {
+          campaignName,
+          ...(campaignType !== undefined ? { campaignType } : {}),
+          ...(primaryCampaignKind !== undefined ? { campaignKind: primaryCampaignKind } : {}),
+          ...(campaignKinds ? { campaignKinds } : {}),
+          ...(req.body.priority !== undefined ? { priority: req.body.priority } : {}),
+        },
+      },
+    );
+    res.json({ file });
   } catch (error) {
     next(error);
   }
@@ -1803,7 +2880,24 @@ export const assignQualityFile = async (req, res, next) => {
     const activeAssignments = await QualityAssignment.find({
       fileId: file._id,
       status: { $nin: ["reassigned", "cancelled"] },
-    }).select("leadRowIndices assignedLeadCount");
+    }).select("leadRowIndices assignedLeadCount employeeId seniorReviewerId");
+    if (
+      activeAssignments.some(
+        (existing) =>
+          String(existing.seniorReviewerId || "") !== String(seniorReviewer._id),
+      )
+    ) {
+      fail("All analysts assigned to a split campaign must use the same Senior Quality Analyst reviewer.", 409);
+    }
+    const duplicateEmployeeAssignment = activeAssignments.find(
+      (existing) => String(existing.employeeId || "") === String(employee._id),
+    );
+    if (duplicateEmployeeAssignment) {
+      fail(
+        `This campaign is already assigned to ${employee.name || "this Quality Analyst"} (${duplicateEmployeeAssignment.assignedLeadCount ?? file.leadCount} leads). Choose another Quality Analyst.`,
+        409,
+      );
+    }
     if (leadRowIndices) {
       const allocated = new Set();
       for (const existing of activeAssignments) {
@@ -1924,12 +3018,13 @@ export const listQualityAssignments = async (req, res, next) => {
       .sort("-assignedAt")
       .limit(1000)
       .lean();
-    res.json(
-      assignments.map((assignment) => ({
+    const formattedAssignments = assignments.map((assignment) => ({
         ...assignment,
         auditFileUploads: (assignment.auditFileUploads || []).map(
           ({ storageKey, ...upload }) => upload,
         ),
+        seniorRpfUploaded:
+          getLatestAuditUpload(assignment, "rpf")?.fileType === "senior-rpf",
         downloadDelayMinutes: calculateAssignmentDownloadDelayMinutes({
           ...assignment,
           shiftStartTime: assignment.shiftStartTime || settings.shiftStartTime,
@@ -1941,8 +3036,165 @@ export const listQualityAssignments = async (req, res, next) => {
           shiftEndTime: assignment.shiftEndTime || settings.shiftEndTime,
         }),
         auditUploadOnTime: isAssignmentAuditUploadOnTime(assignment),
-      })),
-    );
+      }));
+    if (manager) {
+      const byFile = new Map();
+      formattedAssignments.forEach((assignment) => {
+        const fileId = String(assignment.fileId?._id || assignment.fileId || "");
+        if (!fileId) return;
+        if (!byFile.has(fileId)) byFile.set(fileId, []);
+        byFile.get(fileId).push(assignment);
+      });
+      for (const group of byFile.values()) {
+        const active = group.filter(
+          (assignment) =>
+            !["reassigned", "cancelled", "approved"].includes(assignment.status),
+        );
+        const managerReview = active.filter(
+          (assignment) => assignment.status === "manager_review",
+        );
+        if (!managerReview.length) continue;
+        if (active.length > 1 && managerReview.length !== active.length) {
+          managerReview.forEach((assignment) => {
+            assignment.managerReviewBlocked = true;
+          });
+          continue;
+        }
+        const hasCombinedReviewFiles = active.every(
+          (assignment) =>
+            getLatestAuditUpload(assignment, "qa-comment") &&
+            getLatestAuditUpload(assignment, "rpf"),
+        );
+        if (!hasCombinedReviewFiles) continue;
+        const representative = managerReview[0];
+        representative.reviewGroupCount = active.length;
+        representative.reviewGroupAssignmentIds = active.map((item) =>
+          String(item._id),
+        );
+        representative.reviewAnalystNames = [
+          ...new Set(
+            active.map(
+              (item) =>
+                item.employeeId?.name ||
+                item.employeeId?.username ||
+                item.employeeId?.employeeCode ||
+                "Quality Analyst",
+            ),
+          ),
+        ];
+        representative.assignedLeadCount = active.reduce(
+          (total, item) =>
+            total + (item.assignedLeadCount ?? item.fileId?.leadCount ?? 0),
+          0,
+        );
+        representative.managerRpfUploaded = active.every(
+          (item) => getLatestAuditUpload(item, "rpf")?.fileType === "manager-rpf",
+        );
+        active
+          .filter((item) => String(item._id) !== String(representative._id))
+          .forEach((item) => {
+            item.managerReviewDuplicate = true;
+          });
+      }
+    }
+    if (!seniorReviewer) {
+      res.json(formattedAssignments);
+      return;
+    }
+
+    const assignmentsByFile = new Map();
+    formattedAssignments.forEach((assignment) => {
+      const fileId = String(assignment.fileId?._id || assignment.fileId || "");
+      if (!fileId) return;
+      const reviewerId = String(
+        assignment.seniorReviewerId?._id || assignment.seniorReviewerId || "",
+      );
+      const key = `${fileId}:${reviewerId}`;
+      if (!assignmentsByFile.has(key)) assignmentsByFile.set(key, []);
+      assignmentsByFile.get(key).push(assignment);
+    });
+
+    const hiddenAssignmentIds = new Set();
+    const reviewGroups = [];
+    for (const group of assignmentsByFile.values()) {
+      const active = group.filter(
+        (assignment) =>
+          !["reassigned", "cancelled", "approved"].includes(assignment.status),
+      );
+      if (active.length < 2) continue;
+      const awaitingReview = active.filter(
+        (assignment) => assignment.status === "senior_review",
+      );
+      if (!awaitingReview.length) continue;
+
+      awaitingReview.forEach((assignment) =>
+        hiddenAssignmentIds.add(String(assignment._id)),
+      );
+      const ready =
+        active.length === awaitingReview.length &&
+        active.every(
+          (assignment) =>
+            getLatestAuditUpload(assignment, "qa-comment") &&
+            getLatestAuditUpload(assignment, "rpf"),
+        );
+      if (!ready) continue;
+
+      const representative = [...active].sort(
+        (left, right) =>
+          new Date(left.assignedAt).getTime() -
+          new Date(right.assignedAt).getTime(),
+      )[0];
+      const latestUploadAt = active
+        .flatMap((assignment) => assignment.auditFileUploads || [])
+        .reduce(
+          (latest, upload) =>
+            !latest || new Date(upload.uploadedAt) > new Date(latest)
+              ? upload.uploadedAt
+              : latest,
+          null,
+        );
+      const reviewAnalystNames = [
+        ...new Set(
+          active.map(
+            (assignment) =>
+              assignment.employeeId?.name ||
+              assignment.employeeId?.username ||
+              assignment.employeeId?.employeeCode ||
+              "Quality Analyst",
+          ),
+        ),
+      ];
+      reviewGroups.push({
+        ...representative,
+        reviewGroupCount: active.length,
+        reviewGroupAssignmentIds: active.map((assignment) => String(assignment._id)),
+        reviewAnalystNames,
+        assignedLeadCount: active.reduce(
+          (total, assignment) =>
+            total + (assignment.assignedLeadCount ?? assignment.fileId?.leadCount ?? 0),
+          0,
+        ),
+        auditedLeadCount: active.reduce(
+          (total, assignment) => total + (assignment.auditedLeadCount || 0),
+          0,
+        ),
+        errorCount: active.reduce(
+          (total, assignment) => total + (assignment.errorCount || 0),
+          0,
+        ),
+        reviewGroupLatestUploadAt: latestUploadAt,
+        seniorRpfUploaded: active.every(
+          (assignment) =>
+            getLatestAuditUpload(assignment, "rpf")?.fileType === "senior-rpf",
+        ),
+      });
+    }
+    res.json([
+      ...formattedAssignments.filter(
+        (assignment) => !hiddenAssignmentIds.has(String(assignment._id)),
+      ),
+      ...reviewGroups,
+    ]);
   } catch (error) {
     next(error);
   }
@@ -2025,11 +3277,13 @@ export const downloadQualityFile = async (req, res, next) => {
 export const downloadQualityAuditFile = async (req, res, next) => {
   try {
     const { assignment, file } = await getFileForCurrentAssignment(req.params.assignmentId);
+    const seniorReviewer = isSeniorQualityEmployee(req.user);
+    const manager = isQualityManager(req.user);
     const assignedSeniorReviewer =
-      isSeniorQualityEmployee(req.user) &&
+      seniorReviewer &&
       String(assignment.seniorReviewerId || "") === String(req.user._id);
     const unassignedSeniorReview =
-      isSeniorQualityEmployee(req.user) &&
+      seniorReviewer &&
       !assignment.seniorReviewerId &&
       assignment.status === "senior_review";
     if (!isQualityManager(req.user) && !assignedSeniorReviewer && !unassignedSeniorReview) {
@@ -2040,56 +3294,75 @@ export const downloadQualityAuditFile = async (req, res, next) => {
       allowSeniorReviewer: true,
     });
     const requestedFileType = String(req.query.fileType || "");
-    if (isSeniorQualityEmployee(req.user) && requestedFileType && requestedFileType !== "rpf") {
-      fail("Senior Quality Analysts can download the RPF file only.", 403);
-    }
-    const auditFile = requestedFileType
-      ? [...assignment.auditFileUploads].reverse().find(
-          (upload) => upload.fileType === requestedFileType,
-        )
-      : isSeniorQualityEmployee(req.user)
-        ? [...assignment.auditFileUploads].reverse().find((upload) => upload.fileType === "rpf")
-        : assignment.auditFileUploads.at(-1);
-    if (!auditFile) fail("No completed audit workbook has been uploaded.", 404);
-    const now = new Date();
-    let shouldSaveTiming = false;
-    if (
-      isSeniorQualityEmployee(req.user) &&
-      assignment.status === "senior_review" &&
-      (
-        !assignment.seniorReviewStartedAt ||
-        assignment.seniorReviewStatus === "not_started"
-      )
-    ) {
-      assignment.seniorReviewStartedAt ||= now;
-      assignment.seniorReviewStatus = "in_progress";
-      shouldSaveTiming = true;
-    }
-    if (
-      isQualityManager(req.user) &&
+    let downloadBuffer;
+    let downloadName;
+    const groupedManagerReview =
+      manager &&
       assignment.status === "manager_review" &&
-      !assignment.managerReviewStartedAt
-    ) {
-      assignment.managerReviewStartedAt = now;
-      shouldSaveTiming = true;
+      getLatestAuditUpload(assignment, "qa-comment") &&
+      getLatestAuditUpload(assignment, "rpf");
+    const reviewGroup = seniorReviewer
+      ? await getSeniorReviewGroup(assignment, file)
+      : groupedManagerReview
+        ? await getManagerReviewGroup(req, assignment, file)
+        : [assignment];
+    if (seniorReviewer || groupedManagerReview) {
+      const fileType = requestedFileType || "rpf";
+      if (!["rpf", "qa-comment"].includes(fileType)) {
+        fail("Choose the combined RPF or QA comment workbook.", 400);
+      }
+      const combined = await buildMergedAuditWorkbook(reviewGroup, fileType);
+      downloadBuffer = combined.buffer;
+      const safeCampaignName = file.campaignName.replace(/[<>:"/\\|?*]/g, "_");
+      downloadName = `${safeCampaignName} - combined ${fileType}.xlsx`;
+    } else {
+      const auditFile = requestedFileType
+        ? getLatestAuditUpload(assignment, requestedFileType)
+        : assignment.auditFileUploads.at(-1);
+      if (!auditFile) fail("No completed audit workbook has been uploaded.", 404);
+      const resolvedPath = path.resolve(STORAGE_DIR, auditFile.storageKey);
+      if (path.dirname(resolvedPath) !== STORAGE_DIR) fail("Invalid stored audit file path.", 500);
+      downloadBuffer = await fs.readFile(resolvedPath);
+      downloadName = auditFile.originalName;
     }
-    if (unassignedSeniorReview) {
-      assignment.seniorReviewerId = req.user._id;
-      appendAssignmentActivity(assignment, "senior-reviewer-assigned", req.user, "Reviewer claimed the uploaded workbook.");
-      await assignment.save();
-    } else if (shouldSaveTiming) {
+
+    const now = new Date();
+    if (seniorReviewer && requestedFileType !== "qa-comment") {
+      for (const member of reviewGroup) {
+        member.seniorReviewStartedAt ||= now;
+        if (member.seniorReviewStatus === "not_started") {
+          member.seniorReviewStatus = "in_progress";
+        }
+        if (!member.seniorReviewerId) {
+          member.seniorReviewerId = req.user._id;
+          appendAssignmentActivity(
+            member,
+            "senior-reviewer-assigned",
+            req.user,
+            "Reviewer claimed the combined campaign workbooks.",
+          );
+        }
+      }
+      await Promise.all(reviewGroup.map((member) => member.save()));
+    } else if (
+      groupedManagerReview &&
+      (requestedFileType || "rpf") === "rpf"
+    ) {
+      for (const member of reviewGroup) {
+        member.managerReviewStartedAt ||= now;
+      }
+      await Promise.all(reviewGroup.map((member) => member.save()));
+    } else if (manager && assignment.status === "manager_review" && !assignment.managerReviewStartedAt) {
+      assignment.managerReviewStartedAt = now;
       await assignment.save();
     }
 
-    const resolvedPath = path.resolve(STORAGE_DIR, auditFile.storageKey);
-    if (path.dirname(resolvedPath) !== STORAGE_DIR) fail("Invalid stored audit file path.", 500);
-    const buffer = await fs.readFile(resolvedPath);
     res.setHeader("Content-Type", "application/octet-stream");
     res.setHeader(
       "Content-Disposition",
-      `attachment; filename="${path.basename(auditFile.originalName).replace(/["\\]/g, "_")}"`,
+      `attachment; filename="${path.basename(downloadName).replace(/["\\]/g, "_")}"`,
     );
-    res.send(buffer);
+    res.send(downloadBuffer);
   } catch (error) {
     next(error);
   }
@@ -2106,33 +3379,38 @@ export const getQualityAuditFileRows = async (req, res, next) => {
     if (!["qa-comment", "rpf"].includes(fileType)) {
       fail("Choose a QA comment or RPF workbook.");
     }
-    const upload = [...assignment.auditFileUploads]
-      .reverse()
-      .find((item) => item.fileType === fileType);
-    if (!upload) {
-      fail(`No ${fileType === "rpf" ? "RPF" : "QA comment"} workbook has been uploaded.`, 404);
-    }
     const offset = safeNumber(req.query.offset ?? 0, "Row offset", { min: 0 });
     const limit = safeNumber(req.query.limit ?? 200, "Page size", { min: 1, max: 500 });
     if (!Number.isInteger(offset) || !Number.isInteger(limit)) {
       fail("Row offset and page size must be whole numbers.");
     }
-    const resolvedPath = path.resolve(STORAGE_DIR, upload.storageKey);
-    if (path.dirname(resolvedPath) !== STORAGE_DIR) fail("Invalid stored audit file path.", 500);
-    const buffer = await fs.readFile(resolvedPath);
-    let workbook;
-    try {
-      workbook = XLSX.read(buffer, { type: "buffer", cellDates: false });
-    } catch {
-      fail("The stored audit workbook could not be read.", 500);
+    const seniorReviewer = isSeniorQualityEmployee(req.user);
+    const group = seniorReviewer
+      ? await getSeniorReviewGroup(assignment, file)
+      : [assignment];
+    const combined = seniorReviewer
+      ? await buildMergedAuditWorkbook(group, fileType)
+      : null;
+    const upload = seniorReviewer
+      ? null
+      : getLatestAuditUpload(assignment, fileType);
+    if (!seniorReviewer && !upload) {
+      fail(`No ${fileType === "rpf" ? "RPF" : "QA comment"} workbook has been uploaded.`, 404);
     }
-    const sheetName = workbook.SheetNames[0];
-    if (!sheetName) fail("The stored audit workbook has no worksheet.", 500);
-    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
-      header: 1,
-      blankrows: false,
-      raw: true,
-    });
+    let rows;
+    let originalName;
+    if (combined) {
+      const workbook = XLSX.read(combined.buffer, { type: "buffer", cellDates: false });
+      rows = XLSX.utils.sheet_to_json(workbook.Sheets[workbook.SheetNames[0]], {
+        header: 1,
+        blankrows: false,
+        raw: true,
+      });
+      originalName = combined.originalName;
+    } else {
+      rows = await readAuditWorkbookRows(upload);
+      originalName = upload.originalName;
+    }
     const dataRows = rows.slice(1).filter(
       (row) =>
         Array.isArray(row) &&
@@ -2146,14 +3424,14 @@ export const getQualityAuditFileRows = async (req, res, next) => {
       columnNames.forEach((_, columnIndex) => {
         const value = row[columnIndex];
         output[`column_${columnIndex}`] =
-          value == null ? "" : typeof value === "object" ? JSON.stringify(value) : value;
+          formatDateAwareWorkbookCell(value, columnNames[columnIndex]);
       });
       return output;
     });
     res.json({
       assignmentId: assignment._id,
       fileType,
-      originalName: upload.originalName,
+      originalName,
       leadCount: dataRows.length,
       offset,
       limit,
@@ -2176,8 +3454,8 @@ export const startQualityAssignment = async (req, res, next) => {
     if (!isQualityEmployee(req.user)) fail("Only the assigned Quality Analyst can start this work.", 403);
     const { assignment, file } = await getFileForCurrentAssignment(req.params.assignmentId);
     await assertAssignmentAccess(req, assignment, file);
-    if (!["assigned", "rework"].includes(assignment.status)) {
-      fail("Only assigned or returned work can be started.", 409);
+    if (assignment.status !== "assigned") {
+      fail("Only new assignments can be started. For rework, upload both updated workbooks without starting another audit timer.", 409);
     }
     if (String(assignment.lastDownloadedBy || "") !== String(req.user._id)) {
       fail("Download the assigned campaign file before starting the audit.", 409);
@@ -2276,28 +3554,23 @@ export const pauseQualitySeniorReview = async (req, res, next) => {
       requireCurrent: false,
       allowSeniorReviewer: true,
     });
-    if (assignment.status !== "senior_review") {
-      fail("Only work awaiting Senior QA review can be paused.", 409);
-    }
-    if (!assignment.seniorReviewStartedAt || assignment.seniorReviewStatus !== "in_progress") {
+    const group = await getSeniorReviewGroup(assignment, file);
+    if (group.some((member) => member.seniorReviewStatus !== "in_progress")) {
       fail("Start the Senior QA review by downloading the RPF file.", 409);
     }
     const reason = String(req.body.reason || "").trim();
     if (!reason) fail("A pause remark is required.");
     const pausedAt = new Date();
-    assignment.seniorReviewStatus = "paused";
-    assignment.seniorReviewPauseHistory.push({
-      reason,
-      pausedAt,
-      pausedBy: req.user._id,
+    group.forEach((member) => {
+      member.seniorReviewStatus = "paused";
+      member.seniorReviewPauseHistory.push({
+        reason,
+        pausedAt,
+        pausedBy: req.user._id,
+      });
+      appendAssignmentActivity(member, "senior-review-paused", req.user, reason);
     });
-    appendAssignmentActivity(
-      assignment,
-      "senior-review-paused",
-      req.user,
-      reason,
-    );
-    await assignment.save();
+    await Promise.all(group.map((member) => member.save()));
     res.json({ assignment });
   } catch (error) {
     next(error);
@@ -2314,26 +3587,22 @@ export const resumeQualitySeniorReview = async (req, res, next) => {
       requireCurrent: false,
       allowSeniorReviewer: true,
     });
-    if (assignment.status !== "senior_review") {
-      fail("Only work awaiting Senior QA review can be resumed.", 409);
-    }
-    if (assignment.seniorReviewStatus !== "paused") {
+    const group = await getSeniorReviewGroup(assignment, file);
+    if (group.some((member) => member.seniorReviewStatus !== "paused")) {
       fail("Only a paused Senior QA review can be resumed.", 409);
     }
-    const latestPause = assignment.seniorReviewPauseHistory.at(-1);
-    if (!latestPause || latestPause.resumedAt) {
-      fail("This review has no open pause to resume.", 409);
-    }
     const resumedAt = new Date();
-    latestPause.resumedAt = resumedAt;
-    latestPause.resumedBy = req.user._id;
-    assignment.seniorReviewStatus = "in_progress";
-    appendAssignmentActivity(
-      assignment,
-      "senior-review-resumed",
-      req.user,
-    );
-    await assignment.save();
+    for (const member of group) {
+      const latestPause = member.seniorReviewPauseHistory.at(-1);
+      if (!latestPause || latestPause.resumedAt) {
+        fail("This review has no open pause to resume.", 409);
+      }
+      latestPause.resumedAt = resumedAt;
+      latestPause.resumedBy = req.user._id;
+      member.seniorReviewStatus = "in_progress";
+      appendAssignmentActivity(member, "senior-review-resumed", req.user);
+    }
+    await Promise.all(group.map((member) => member.save()));
     res.json({ assignment });
   } catch (error) {
     next(error);
@@ -2350,8 +3619,9 @@ export const submitQualityAssignment = async (req, res, next) => {
     if (!qaCommentFile || !rpfFile) {
       fail("Upload both the QA comment workbook and RPF workbook.");
     }
-    if (assignment.status !== "in_progress") {
-      fail("Start this assignment before submitting it.", 409);
+    const wasRework = assignment.status === "rework";
+    if (!["in_progress", "rework"].includes(assignment.status)) {
+      fail("Start a new assignment before submitting it, or upload both files directly when it is returned for rework.", 409);
     }
     const uploadedFiles = [
       { file: qaCommentFile, fileType: "qa-comment" },
@@ -2404,12 +3674,16 @@ export const submitQualityAssignment = async (req, res, next) => {
     assignment.reviewNote = "";
     appendAssignmentActivity(
       assignment,
-      "audit-file-uploaded",
+      wasRework ? "rework-files-uploaded" : "audit-file-uploaded",
       req.user,
-      `QA comment and RPF workbooks uploaded.`,
+      "QA comment and RPF workbooks uploaded.",
     );
-    appendAssignmentActivity(assignment, "sent-for-senior-review", req.user);
-    file.status = "senior_review";
+    appendAssignmentActivity(
+      assignment,
+      "sent-for-senior-review",
+      req.user,
+      wasRework ? "Rework submitted without restarting the audit timer." : "",
+    );
     try {
       await assignment.save();
     } catch (error) {
@@ -2422,14 +3696,237 @@ export const submitQualityAssignment = async (req, res, next) => {
       );
       throw error;
     }
+    const activeAssignments = await QualityAssignment.find({
+      fileId: file._id,
+      status: { $nin: ["reassigned", "cancelled", "approved"] },
+    });
+    const allAnalystsSubmitted =
+      activeAssignments.length > 0 &&
+      activeAssignments.every(
+        (activeAssignment) =>
+          activeAssignment.status === "senior_review" &&
+          getLatestAuditUpload(activeAssignment, "qa-comment") &&
+          getLatestAuditUpload(activeAssignment, "rpf"),
+      );
+    file.status = allAnalystsSubmitted ? "senior_review" : "in_progress";
     await file.save();
-    await notifyUsers(
-      req,
-      [assignment.seniorReviewerId],
-      `The completed audit workbook for "${file.campaignName}" is ready for Senior QA review.`,
-    );
+    if (allAnalystsSubmitted) {
+      await notifyUsers(
+        req,
+        [
+          ...new Map(
+            activeAssignments
+              .filter((activeAssignment) => activeAssignment.seniorReviewerId)
+              .map((activeAssignment) => [
+                String(activeAssignment.seniorReviewerId),
+                activeAssignment.seniorReviewerId,
+              ]),
+          ).values(),
+        ],
+        `All analysts have submitted their work for "${file.campaignName}". The combined campaign is ready for Senior QA review.`,
+      );
+    }
     await notifyUsers(req, [assignment.assignedBy], `Work for "${file.campaignName}" was submitted for review.`);
     res.json({ assignment, file });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const uploadQualitySeniorReviewRpf = async (req, res, next) => {
+  try {
+    if (!isSeniorQualityEmployee(req.user)) {
+      fail("Only a Senior Quality Analyst can upload the reviewed RPF workbook.", 403);
+    }
+    if (!req.file?.buffer) fail("Choose the updated combined RPF workbook.");
+    const { assignment, file } = await getFileForCurrentAssignment(req.params.assignmentId);
+    await assertAssignmentAccess(req, assignment, file, {
+      requireCurrent: false,
+      allowSeniorReviewer: true,
+    });
+    const group = await getSeniorReviewGroup(assignment, file);
+    if (group.some((member) => member.seniorReviewStatus !== "in_progress")) {
+      fail("Start or resume the Senior QA review before uploading the updated RPF workbook.", 409);
+    }
+
+    const original = await buildMergedAuditWorkbook(group, "rpf");
+    const originalWorkbook = XLSX.read(original.buffer, { type: "buffer", cellDates: false });
+    const originalSheet = originalWorkbook.Sheets[originalWorkbook.SheetNames[0]];
+    const originalRows = XLSX.utils.sheet_to_json(originalSheet, {
+      header: 1,
+      blankrows: false,
+      raw: true,
+    });
+    let updatedWorkbook;
+    try {
+      updatedWorkbook = XLSX.read(req.file.buffer, { type: "buffer", cellDates: false });
+    } catch {
+      fail("The updated RPF workbook is not a valid Excel file.");
+    }
+    const updatedSheetName = updatedWorkbook.SheetNames[0];
+    if (!updatedSheetName) fail("The updated RPF workbook has no worksheet.");
+    const updatedRows = XLSX.utils.sheet_to_json(updatedWorkbook.Sheets[updatedSheetName], {
+      header: 1,
+      blankrows: false,
+      raw: true,
+    });
+    const originalHeader = originalRows[0]?.map((value) => String(value ?? "").trim()) || [];
+    const updatedHeader = updatedRows[0]?.map((value) => String(value ?? "").trim()) || [];
+    if (
+      !originalHeader.length ||
+      originalHeader.length !== updatedHeader.length ||
+      originalHeader.some((value, index) => value !== updatedHeader[index])
+    ) {
+      fail("The updated RPF workbook must keep the combined workbook's header columns unchanged.");
+    }
+    if (updatedRows.length !== originalRows.length) {
+      fail(
+        `The updated RPF workbook has ${Math.max(updatedRows.length - 1, 0)} data rows; the combined workbook has ${Math.max(originalRows.length - 1, 0)}. Keep every assigned lead row.`,
+        400,
+      );
+    }
+
+    await fs.mkdir(STORAGE_DIR, { recursive: true });
+    const originalName = path.basename(req.file.originalname);
+    const extension = path.extname(originalName).toLowerCase() || ".xlsx";
+    const storageKey = `${crypto.randomUUID()}${extension}`;
+    const storedPath = path.resolve(STORAGE_DIR, storageKey);
+    if (path.dirname(storedPath) !== STORAGE_DIR) fail("Invalid reviewed RPF file path.", 500);
+    await fs.writeFile(storedPath, req.file.buffer, { flag: "wx" });
+    const uploadedAt = new Date();
+    const upload = {
+      fileType: "senior-rpf",
+      storageKey,
+      originalName,
+      size: req.file.size,
+      uploadedAt,
+      uploadedBy: req.user._id,
+    };
+    group.forEach((member) => {
+      member.auditFileUploads.push(upload);
+      appendAssignmentActivity(
+        member,
+        "senior-rpf-uploaded",
+        req.user,
+        "Updated combined RPF workbook uploaded.",
+      );
+    });
+    try {
+      await Promise.all(group.map((member) => member.save()));
+    } catch (error) {
+      await fs.unlink(storedPath).catch((cleanupError) => {
+        if (cleanupError.code !== "ENOENT") throw cleanupError;
+      });
+      throw error;
+    }
+    await notifyUsers(
+      req,
+      [...new Map(group.map((member) => [String(member.employeeId), member.employeeId])).values()],
+      `Senior QA uploaded the updated combined RPF workbook for "${file.campaignName}".`,
+    );
+    res.json({
+      assignment,
+      seniorRpfUploaded: true,
+      reviewGroupCount: group.length,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const uploadQualityManagerReviewRpf = async (req, res, next) => {
+  try {
+    if (!isQualityManager(req.user)) {
+      fail("Only a Quality manager can upload the reviewed RPF workbook.", 403);
+    }
+    if (!req.file?.buffer) fail("Choose the updated combined RPF workbook.");
+    const { assignment, file } = await getFileForCurrentAssignment(req.params.assignmentId);
+    await assertAssignmentAccess(req, assignment, file);
+    const group = await getManagerReviewGroup(req, assignment, file);
+    if (group.some((member) => !member.managerReviewStartedAt)) {
+      fail("Download the combined RPF workbook to start the Manager review before uploading.", 409);
+    }
+
+    const original = await buildMergedAuditWorkbook(group, "rpf");
+    const originalWorkbook = XLSX.read(original.buffer, { type: "buffer", cellDates: false });
+    const originalSheet = originalWorkbook.Sheets[originalWorkbook.SheetNames[0]];
+    const originalRows = XLSX.utils.sheet_to_json(originalSheet, {
+      header: 1,
+      blankrows: false,
+      raw: true,
+    });
+    let updatedWorkbook;
+    try {
+      updatedWorkbook = XLSX.read(req.file.buffer, { type: "buffer", cellDates: false });
+    } catch {
+      fail("The updated RPF workbook is not a valid Excel file.");
+    }
+    const updatedSheetName = updatedWorkbook.SheetNames[0];
+    if (!updatedSheetName) fail("The updated RPF workbook has no worksheet.");
+    const updatedRows = XLSX.utils.sheet_to_json(updatedWorkbook.Sheets[updatedSheetName], {
+      header: 1,
+      blankrows: false,
+      raw: true,
+    });
+    const originalHeader = originalRows[0]?.map((value) => String(value ?? "").trim()) || [];
+    const updatedHeader = updatedRows[0]?.map((value) => String(value ?? "").trim()) || [];
+    if (
+      !originalHeader.length ||
+      originalHeader.length !== updatedHeader.length ||
+      originalHeader.some((value, index) => value !== updatedHeader[index])
+    ) {
+      fail("The updated RPF workbook must keep the combined workbook's header columns unchanged.");
+    }
+    if (updatedRows.length !== originalRows.length) {
+      fail(
+        `The updated RPF workbook has ${Math.max(updatedRows.length - 1, 0)} data rows; the combined workbook has ${Math.max(originalRows.length - 1, 0)}. Keep every assigned lead row.`,
+        400,
+      );
+    }
+
+    await fs.mkdir(STORAGE_DIR, { recursive: true });
+    const originalName = path.basename(req.file.originalname);
+    const extension = path.extname(originalName).toLowerCase() || ".xlsx";
+    const storageKey = `${crypto.randomUUID()}${extension}`;
+    const storedPath = path.resolve(STORAGE_DIR, storageKey);
+    if (path.dirname(storedPath) !== STORAGE_DIR) fail("Invalid reviewed RPF file path.", 500);
+    await fs.writeFile(storedPath, req.file.buffer, { flag: "wx" });
+    const uploadedAt = new Date();
+    const upload = {
+      fileType: "manager-rpf",
+      storageKey,
+      originalName,
+      size: req.file.size,
+      uploadedAt,
+      uploadedBy: req.user._id,
+    };
+    group.forEach((member) => {
+      member.auditFileUploads.push(upload);
+      appendAssignmentActivity(
+        member,
+        "manager-rpf-uploaded",
+        req.user,
+        "Updated combined RPF workbook uploaded.",
+      );
+    });
+    try {
+      await Promise.all(group.map((member) => member.save()));
+    } catch (error) {
+      await fs.unlink(storedPath).catch((cleanupError) => {
+        if (cleanupError.code !== "ENOENT") throw cleanupError;
+      });
+      throw error;
+    }
+    await notifyUsers(
+      req,
+      [...new Map(group.map((member) => [String(member.employeeId), member.employeeId])).values()],
+      `Manager uploaded the updated combined RPF workbook for "${file.campaignName}".`,
+    );
+    res.json({
+      assignment,
+      managerRpfUploaded: true,
+      reviewGroupCount: group.length,
+    });
   } catch (error) {
     next(error);
   }
@@ -2452,25 +3949,60 @@ export const reviewQualityAssignment = async (req, res, next) => {
     if (assignment.status !== "manager_review" && !legacyManagerReview) {
       fail("Senior Quality Analyst review must be completed before manager approval.", 409);
     }
+    const hasCombinedUploads =
+      assignment.status === "manager_review" &&
+      getLatestAuditUpload(assignment, "qa-comment") &&
+      getLatestAuditUpload(assignment, "rpf");
+    const group = hasCombinedUploads
+      ? await getManagerReviewGroup(req, assignment, file)
+      : [assignment];
     const note = String(req.body.note || "").trim();
     if (action === "rework" && !note) fail("A reason is required when returning work for rework.");
+    if (
+      hasCombinedUploads &&
+      group.some((member) => !member.managerReviewStartedAt)
+    ) {
+      fail("Download the combined RPF workbook to start the Manager review before deciding.", 409);
+    }
+    if (
+      hasCombinedUploads &&
+      action === "approve" &&
+      group.some(
+        (member) => getLatestAuditUpload(member, "rpf")?.fileType !== "manager-rpf",
+      )
+    ) {
+      fail("Upload the updated combined RPF workbook before approving Manager review.", 409);
+    }
     const now = new Date();
-    assignment.managerReviewStartedAt ||= now;
-    assignment.status = action === "approve" ? "approved" : "rework";
-    assignment.reviewNote = note;
-    assignment.managerReviewedAt = now;
-    if (action === "approve") assignment.approvedAt = now;
-    appendAssignmentActivity(assignment, action === "approve" ? "approved" : "returned", req.user, note);
+    group.forEach((member) => {
+      member.managerReviewStartedAt ||= now;
+      member.status = action === "approve" ? "approved" : "rework";
+      member.reviewNote = note;
+      member.managerReviewedAt = now;
+      if (action === "approve") {
+        member.approvedAt = now;
+      } else {
+        member.managerReviewDueAt = null;
+        member.seniorReviewStartedAt = null;
+        member.seniorReviewStatus = "not_started";
+      }
+      appendAssignmentActivity(
+        member,
+        action === "approve" ? "approved" : "returned",
+        req.user,
+        note,
+      );
+    });
     file.status = action === "approve" ? "approved" : "rework";
-    await Promise.all([assignment.save(), file.save()]);
+    await Promise.all([...group.map((member) => member.save()), file.save()]);
     await notifyUsers(
       req,
-      [assignment.employeeId],
+      [...new Map(group.map((member) => [String(member.employeeId), member.employeeId])).values()],
       action === "approve"
-        ? `Your work for "${file.campaignName}" was approved.`
-        : `Your work for "${file.campaignName}" was returned for rework: ${note}`,
+        ? `The combined work for "${file.campaignName}" was approved by the Manager.`
+        : `The combined work for "${file.campaignName}" was returned for rework: ${note}`,
     );
-    res.json({ assignment, file });
+    res.json({ assignment, file, reviewGroupCount: group.length });
   } catch (error) {
     next(error);
   }
@@ -2601,7 +4133,7 @@ export const getQualityNewsletterHandoffRows = async (req, res, next) => {
       columnNames.forEach((_, columnIndex) => {
         const value = row[columnIndex];
         output[`column_${columnIndex}`] =
-          value == null ? "" : typeof value === "object" ? JSON.stringify(value) : value;
+          formatDateAwareWorkbookCell(value, columnNames[columnIndex]);
       });
       return output;
     });
@@ -2701,18 +4233,24 @@ export const reviewQualitySeniorAssignment = async (req, res, next) => {
     if (!["approve", "rework"].includes(action)) fail("Choose approve or return for rework.");
     const { assignment, file } = await getFileForCurrentAssignment(req.params.assignmentId);
     await assertAssignmentAccess(req, assignment, file, { allowSeniorReviewer: true });
-    if (assignment.status !== "senior_review") {
-      fail("Only work awaiting Senior Quality Analyst review can be reviewed.", 409);
-    }
-    if (!assignment.seniorReviewStartedAt) {
-      fail("Download the RPF workbook before starting Senior QA review.", 409);
-    }
-    if (assignment.seniorReviewStatus !== "in_progress") {
+    const group = await getSeniorReviewGroup(assignment, file);
+    if (
+      group.some(
+        (member) =>
+          !member.seniorReviewStartedAt ||
+          member.seniorReviewStatus !== "in_progress",
+      )
+    ) {
       fail("Resume the Senior QA review before approving or returning it.", 409);
     }
-    if (!assignment.seniorReviewerId) {
-      assignment.seniorReviewerId = req.user._id;
-      appendAssignmentActivity(assignment, "senior-reviewer-assigned", req.user, "Reviewer claimed the uploaded workbook.");
+    if (
+      action === "approve" &&
+      group.some(
+        (member) =>
+          getLatestAuditUpload(member, "rpf")?.fileType !== "senior-rpf",
+      )
+    ) {
+      fail("Upload the updated combined RPF workbook before approving Senior QA review.", 409);
     }
     const note = String(req.body.note || "").trim();
     if (action === "rework" && !note) {
@@ -2720,38 +4258,57 @@ export const reviewQualitySeniorAssignment = async (req, res, next) => {
     }
 
     const now = new Date();
-    assignment.seniorReviewStartedAt ||= now;
-    assignment.seniorReviewedAt = now;
-    assignment.seniorReviewNote = note;
-    assignment.reviewNote = note;
-    if (action === "approve") {
-      assignment.status = "manager_review";
-      assignment.managerReviewStartedAt ||= now;
-      assignment.managerReviewDueAt = assignment.managerReviewMinutes == null
-        ? null
-        : addQualityShiftHours( now, assignment.managerReviewMinutes / 60, {
-          shiftStartTime: assignment.shiftStartTime,
-          shiftEndTime: assignment.shiftEndTime,
-        });
-      assignment.managerReviewedAt = null;
-      file.status = "manager_review";
-      appendAssignmentActivity(assignment, "senior-approved", req.user, note);
-    } else {
-      assignment.status = "rework";
-      assignment.managerReviewDueAt = null;
-      file.status = "rework";
-      appendAssignmentActivity(assignment, "senior-returned", req.user, note);
-    }
-
-    await Promise.all([assignment.save(), file.save()]);
+    group.forEach((member) => {
+      if (!member.seniorReviewerId) {
+        member.seniorReviewerId = req.user._id;
+        appendAssignmentActivity(
+          member,
+          "senior-reviewer-assigned",
+          req.user,
+          "Reviewer claimed the combined campaign workbooks.",
+        );
+      }
+      member.seniorReviewStartedAt ||= now;
+      member.seniorReviewedAt = now;
+      member.seniorReviewNote = note;
+      member.reviewNote = note;
+      if (action === "approve") {
+        member.status = "manager_review";
+        member.managerReviewStartedAt ||= now;
+        member.managerReviewDueAt = member.managerReviewMinutes == null
+          ? null
+          : addQualityShiftHours(now, member.managerReviewMinutes / 60, {
+              shiftStartTime: member.shiftStartTime,
+              shiftEndTime: member.shiftEndTime,
+            });
+        member.managerReviewedAt = null;
+        appendAssignmentActivity(member, "senior-approved", req.user, note);
+      } else {
+        member.status = "rework";
+        member.managerReviewDueAt = null;
+        member.seniorReviewStartedAt = null;
+        member.seniorReviewStatus = "not_started";
+        appendAssignmentActivity(member, "senior-returned", req.user, note);
+      }
+    });
+    file.status = action === "approve" ? "manager_review" : "rework";
+    await Promise.all([...group.map((member) => member.save()), file.save()]);
+    const notificationRecipients = [
+      ...new Map(
+        group.map((member) => [
+          String(action === "approve" ? member.assignedBy : member.employeeId),
+          action === "approve" ? member.assignedBy : member.employeeId,
+        ]),
+      ).values(),
+    ];
     await notifyUsers(
       req,
-      action === "approve" ? [assignment.assignedBy] : [assignment.employeeId],
+      notificationRecipients,
       action === "approve"
-        ? `Senior QA approved the workbook for "${file.campaignName}". It is ready for final manager approval.`
-        : `Senior QA returned "${file.campaignName}" for rework: ${note}`,
+        ? `Senior QA approved the combined workbook for "${file.campaignName}". It is ready for final manager approval.`
+        : `Senior QA returned the combined workbook for "${file.campaignName}" for rework: ${note}`,
     );
-    res.json({ assignment, file });
+    res.json({ assignment, file, reviewGroupCount: group.length });
   } catch (error) {
     next(error);
   }
@@ -3134,54 +4691,100 @@ export const createQualityIssue = async (req, res, next) => {
     const type = req.body.type;
     if (!["accuracy", "escalation"].includes(type)) fail("Choose accuracy or escalation.");
     const employee = await assertEmployeeVisible(req.user, req.body.employeeId);
-    const description = String(req.body.description || "").trim();
-    if (!description) fail("A description is required.");
-    let linkedAssignment = null;
-    if (req.body.fileId) {
-      if (!mongoose.isValidObjectId(req.body.fileId)) fail("Select a valid campaign.");
-      if (req.body.assignmentId && !mongoose.isValidObjectId(req.body.assignmentId)) {
-        fail("Select a valid campaign assignment.");
-      }
-      linkedAssignment = req.body.assignmentId
-        ? await QualityAssignment.findById(req.body.assignmentId).select("_id fileId employeeId assignedLeadCount")
-        : await QualityAssignment.findOne({
-            fileId: req.body.fileId,
-            employeeId: employee._id,
-          }).select("_id fileId employeeId assignedLeadCount");
-      if (
-        !linkedAssignment ||
-        String(linkedAssignment.fileId) !== String(req.body.fileId) ||
-        String(linkedAssignment.employeeId) !== String(employee._id)
-      ) {
-        fail("The selected campaign has no assignment for this Quality employee.");
-      }
+    const escalationType = type === "escalation"
+      ? String(req.body.escalationType || "none")
+      : "none";
+    if (!["minor", "major", "none"].includes(escalationType)) {
+      fail("Choose minor, major, or no client escalation.");
     }
-    const linkedFile = req.body.fileId
-      ? await QualityFile.findById(req.body.fileId).select("leadCount")
-      : null;
-    const leadCount = type === "accuracy"
-      ? linkedAssignment
-        ? linkedAssignment.assignedLeadCount ?? linkedFile?.leadCount ?? 0
-        : safeNumber(req.body.leadCount ?? 0, "Audited lead count", { min: 0 })
-      : 0;
-    const errorCount = type === "accuracy"
-      ? safeNumber(req.body.errorCount ?? 0, "Error count", { min: 0 })
-      : 0;
-    if (errorCount > leadCount) fail("Error count cannot exceed audited lead count.");
-    const issue = await QualityIssue.create({
-      type,
-      employeeId: employee._id,
-      fileId: req.body.fileId || undefined,
-      assignmentId: linkedAssignment?._id || undefined,
-      taskId: req.body.taskId || undefined,
-      leadCount,
-      errorCount,
-      description,
-      status: "pending",
-      recordedBy: req.user._id,
-    });
-    await notifyUsers(req, [employee._id], `A ${type} item was recorded for review.`);
-    res.status(201).json({ issue });
+    const campaigns = Array.isArray(req.body.campaigns)
+      ? req.body.campaigns
+      : [];
+    if (campaigns.length > 100) fail("Select no more than 100 campaigns at a time.");
+    if (
+      campaigns.some(
+        (campaign) =>
+          !campaign?.fileId || !mongoose.isValidObjectId(campaign.fileId),
+      )
+    ) {
+      fail("Select valid related campaigns.");
+    }
+    const campaignIds = campaigns.map((campaign) => String(campaign.fileId));
+    if (new Set(campaignIds).size !== campaignIds.length) {
+      fail("A campaign can only be selected once.");
+    }
+    const entries = campaigns.length
+      ? campaigns
+      : [{
+          fileId: req.body.fileId || "",
+          assignmentId: req.body.assignmentId || "",
+          leadCount: req.body.leadCount,
+          errorCount: req.body.errorCount,
+          description: req.body.description,
+        }];
+    const issueDocuments = [];
+    for (const entry of entries) {
+      const description = String(entry.description || req.body.description || "").trim();
+      if (!description) fail("A description is required for every selected campaign.");
+      let linkedAssignment = null;
+      let linkedFile = null;
+      if (entry.fileId) {
+        if (!mongoose.isValidObjectId(entry.fileId)) fail("Select a valid campaign.");
+        if (entry.assignmentId && !mongoose.isValidObjectId(entry.assignmentId)) {
+          fail("Select a valid campaign assignment.");
+        }
+        linkedAssignment = entry.assignmentId
+          ? await QualityAssignment.findById(entry.assignmentId)
+              .select("_id fileId employeeId assignedLeadCount")
+          : await QualityAssignment.findOne({
+              fileId: entry.fileId,
+              employeeId: employee._id,
+            }).select("_id fileId employeeId assignedLeadCount");
+        if (
+          !linkedAssignment ||
+          String(linkedAssignment.fileId) !== String(entry.fileId) ||
+          String(linkedAssignment.employeeId) !== String(employee._id)
+        ) {
+          fail("The selected campaign has no assignment for this Quality employee.");
+        }
+        linkedFile = await QualityFile.findById(entry.fileId).select("leadCount");
+        if (!linkedFile) fail("The selected campaign file no longer exists.", 404);
+      }
+      const leadCount = type === "accuracy"
+        ? entry.leadCount !== undefined
+          ? safeNumber(entry.leadCount, "Audited lead count", { min: 0 })
+          : linkedAssignment
+            ? linkedAssignment.assignedLeadCount ?? linkedFile?.leadCount ?? 0
+            : 0
+        : 0;
+      const errorCount = type === "accuracy"
+        ? safeNumber(entry.errorCount ?? 0, "Error count", { min: 0 })
+        : 0;
+      if (!Number.isInteger(leadCount) || !Number.isInteger(errorCount)) {
+        fail("Audited leads and error counts must be whole numbers.");
+      }
+      if (errorCount > leadCount) fail("Error count cannot exceed audited lead count.");
+      issueDocuments.push({
+        type,
+        escalationType,
+        employeeId: employee._id,
+        fileId: entry.fileId || undefined,
+        assignmentId: linkedAssignment?._id || undefined,
+        taskId: req.body.taskId || undefined,
+        leadCount,
+        errorCount,
+        description,
+        status: "pending",
+        recordedBy: req.user._id,
+      });
+    }
+    const issues = await QualityIssue.insertMany(issueDocuments);
+    await notifyUsers(
+      req,
+      [employee._id],
+      `${issues.length} ${type} item${issues.length === 1 ? "" : "s"} recorded for review.`,
+    );
+    res.status(201).json({ issue: issues[0], issues });
   } catch (error) {
     next(error);
   }
@@ -3285,12 +4888,25 @@ export const updateQualitySettings = async (req, res, next) => {
       }
       for (const config of input.designations) {
         const weightFields = [
-          "deliveryPoints",
-          "accuracyPoints",
-          "escalationPoints",
-          "adHocPoints",
-          "auditPoints",
-          "attendancePoints",
+          "kpiDeliveryPoints",
+          "kpiAccuracyPoints",
+          "kpiEscalationPoints",
+          "kpiAdHocPoints",
+          "kpiQualityOperationalImpactPoints",
+          "kpiRaFeedbackPoints",
+          "kpiLearningPoints",
+          "kpiAttendancePoints",
+          "kpiManagerPoints",
+          "kpiErrorRatePoints",
+          "kpiTeamMoralePoints",
+        ];
+        const incentiveWeightFields = [
+          "incentiveDeliveryPoints",
+          "incentiveAccuracyPoints",
+          "incentiveEscalationPoints",
+          "incentiveAdHocPoints",
+          "incentiveAuditPoints",
+          "incentiveAttendancePoints",
         ];
         let total = 0;
         weightFields.forEach((field) => {
@@ -3299,6 +4915,18 @@ export const updateQualitySettings = async (req, res, next) => {
         });
         if (Math.abs(total - 100) > 0.01) {
           fail(`${config.designation} KPI points must total 100 (currently ${round(total)}).`);
+        }
+        let incentiveTotal = 0;
+        incentiveWeightFields.forEach((field) => {
+          config[field] = safeNumber(
+            config[field],
+            `${config.designation} ${field}`,
+            { min: 0, max: 100 },
+          );
+          incentiveTotal += config[field];
+        });
+        if (Math.abs(incentiveTotal - 100) > 0.01) {
+          fail(`${config.designation} incentive KPI points must total 100 (currently ${round(incentiveTotal)}).`);
         }
         config.monthlyAuditTarget = safeNumber(
           config.monthlyAuditTarget,
@@ -3318,7 +4946,7 @@ export const updateQualitySettings = async (req, res, next) => {
         config.minimumTenureMonths = safeNumber(
           config.minimumTenureMonths,
           `${config.designation} minimum tenure`,
-          { min: 0, max: 1200 },
+          { min: 3, max: 1200 },
         );
         if (!["lead-based", "error-tier"].includes(config.accuracyMethod)) {
           fail("Select a valid accuracy formula.");
@@ -3354,12 +4982,33 @@ export const updateQualitySettings = async (req, res, next) => {
   }
 };
 
-const scoreEmployee = async (employee, month, year, allTeamUsers, settings) => {
+const scoreEmployee = async (
+  employee,
+  month,
+  year,
+  allTeamUsers,
+  settings,
+  feedbackKpi = null,
+  managerPoints = 0,
+  learningPercentage = 100,
+  teamSatisfactionPercentage = 0,
+  engagementActivitiesPercentage = 0,
+  reportingQualityChecklist = {},
+) => {
   const periodStart = startOfMonth(month, year);
   const periodEnd = endOfMonth(month, year);
   const config = settings.designations.find((item) => item.designation === employee.designation);
   if (!config) fail(`No scoring settings configured for ${employee.designation}.`);
-  const [assignments, completedTasks, teamTasks, issues, attendance] = await Promise.all([
+  const isSeniorQualityAnalyst =
+    employee.designation === SENIOR_QUALITY_ANALYST_DESIGNATION;
+  const [
+    assignments,
+    completedTasks,
+    teamTasks,
+    issues,
+    attendance,
+    seniorReviewedAssignments,
+  ] = await Promise.all([
     QualityAssignment.find({
       employeeId: employee._id,
       assignedAt: { $gte: periodStart, $lt: periodEnd },
@@ -3389,12 +5038,24 @@ const scoreEmployee = async (employee, month, year, allTeamUsers, settings) => {
         $lt: nextMonthDateString(month, year),
       },
     }).select("status"),
+    isSeniorQualityAnalyst
+      ? QualityAssignment.find({
+          seniorReviewerId: employee._id,
+          seniorReviewedAt: { $gte: periodStart, $lt: periodEnd },
+        }).populate("fileId", "leadCount")
+      : Promise.resolve([]),
   ]);
   const approvedAssignments = assignments.filter((assignment) => assignment.status === "approved");
   const deliveryResult = calculateDeliveryPercentage(assignments);
   const deliveryPercentage = deliveryResult.percentage;
+  const assignmentAuditLeadCount = isSeniorQualityAnalyst
+    ? calculateSeniorReviewedLeadCount(seniorReviewedAssignments)
+    : approvedAssignments.reduce(
+        (total, assignment) => total + assignment.auditedLeadCount,
+        0,
+      );
   const auditLeadCount =
-    approvedAssignments.reduce((total, assignment) => total + assignment.auditedLeadCount, 0) +
+    assignmentAuditLeadCount +
     completedTasks.reduce((total, task) => total + task.auditedLeadCount, 0);
   const submittedErrors =
     approvedAssignments.reduce((total, assignment) => total + assignment.errorCount, 0) +
@@ -3406,7 +5067,18 @@ const scoreEmployee = async (employee, month, year, allTeamUsers, settings) => {
   const accuracyPercentage = auditLeadCount
     ? Math.max(0, ((auditLeadCount - totalErrors) / auditLeadCount) * 100)
     : 0;
-  const escalationCount = issues.filter((issue) => issue.type === "escalation").length;
+  const confirmedEscalations = issues.filter(
+    (issue) => issue.type === "escalation" && issue.escalationType !== "none",
+  );
+  const minorEscalationCount = confirmedEscalations.filter(
+    (issue) => !issue.escalationType || issue.escalationType === "minor",
+  ).length;
+  const majorEscalationCount = confirmedEscalations.filter(
+    (issue) => issue.escalationType === "major",
+  ).length;
+  const escalationCount = confirmedEscalations.length;
+  const escalationDeduction =
+    minorEscalationCount * 5 + majorEscalationCount * 10;
   const taskCount = completedTasks.length;
   const teamTaskCounts = new Map();
   teamTasks.forEach((task) => {
@@ -3429,28 +5101,49 @@ const scoreEmployee = async (employee, month, year, allTeamUsers, settings) => {
     accuracyPercentage,
     totalErrors,
     escalationCount,
+    minorEscalationCount,
+    majorEscalationCount,
     completedTaskCount: taskCount,
     maxTeamTaskCount,
     auditedLeadCount: auditLeadCount,
     attendancePercentage,
+    feedbackKpi,
+    managerPoints,
+    learningPercentage,
+    teamSatisfactionPercentage,
+    engagementActivitiesPercentage,
+    reportingQualityChecklist,
   });
   const {
     scoredAccuracyPercentage,
     adhocPercentage,
     auditPercentage,
+    errorRatePercentage,
+    teamMoralePercentage,
+    teamSatisfactionPercentage: scoredTeamSatisfactionPercentage,
+    engagementActivitiesPercentage: scoredEngagementActivitiesPercentage,
+    reportingQualityPercentage,
+    reportingQualityChecklist: scoredReportingQualityChecklist,
+    completedReportingQualityCriteria,
+    totalReportingQualityCriteria,
+    learningPercentage: scoredLearningPercentage,
+    learningPoints,
     components,
+    incentiveComponents,
     kpiPoints,
+    incentivePoints,
+    managerPoints: calculatedManagerPoints,
   } = pointResult;
   const dateOfJoining = employee.dateOfJoining ? new Date(employee.dateOfJoining) : null;
   const tenureMonths = dateOfJoining
-    ? Math.max(0, (year - dateOfJoining.getUTCFullYear()) * 12 + month - 1 - dateOfJoining.getUTCMonth())
+    ? calculateCompletedTenureMonths(dateOfJoining, endOfMonth(month, year))
     : 0;
   const incentiveEligible =
     config.monthlyIncentiveAmount > 0 &&
-    kpiPoints >= config.incentiveMinimumPoints &&
+    incentivePoints >= config.incentiveMinimumPoints &&
     tenureMonths >= config.minimumTenureMonths;
   const incentiveAmount = incentiveEligible
-    ? round((config.monthlyIncentiveAmount * kpiPoints) / 100)
+    ? round((config.monthlyIncentiveAmount * incentivePoints) / 100)
     : 0;
   return {
     employeeId: employee._id,
@@ -3468,31 +5161,64 @@ const scoreEmployee = async (employee, month, year, allTeamUsers, settings) => {
       accuracyPercentage: round(accuracyPercentage),
       scoredAccuracyPercentage: round(scoredAccuracyPercentage),
       confirmedEscalations: escalationCount,
+      confirmedMinorEscalations: minorEscalationCount,
+      confirmedMajorEscalations: majorEscalationCount,
+      clientEscalationDeduction: escalationDeduction,
       completedAdHocTasks: taskCount,
       bestTeamAdHocCount: maxTeamTaskCount,
       auditTarget: config.monthlyAuditTarget,
       auditPercentage: round(auditPercentage),
+      errorRatePercentage,
+      teamMoralePercentage,
+      teamSatisfactionPercentage: scoredTeamSatisfactionPercentage,
+      engagementActivitiesPercentage: scoredEngagementActivitiesPercentage,
+      reportingQualityPercentage,
+      reportingQualityChecklist: scoredReportingQualityChecklist,
+      completedReportingQualityCriteria,
+      totalReportingQualityCriteria,
       attendanceDays: workingDays,
       presentDays,
       attendancePercentage: round(attendancePercentage),
       components,
+      incentiveComponents,
+      learningPercentage: scoredLearningPercentage,
+      learningPoints,
       incentiveEligible,
       incentiveAmount,
     },
     formulaSnapshot: {
       ...config.toObject(),
       delivery: "On-time manager-approved primary assignments / all manager-approved primary assignments × delivery points.",
-      accuracy: config.accuracyMethod === "lead-based"
-        ? "(audited leads - confirmed errors) / audited leads × accuracy points."
-        : "Configured confirmed-error tier percentage × accuracy points.",
-      escalation: "max(0, escalation points - 3 × confirmed escalations).",
+      accuracy: employee.designation === QUALITY_ANALYST_DESIGNATION
+        ? "Monthly confirmed errors: 0=100%, 1=92%, 2=80%, 3=65%, 4=45%, 5=20%, 6 or more=0%; percentage × 15 KPI points and × 15 incentive points."
+        : employee.designation === SENIOR_QUALITY_ANALYST_DESIGNATION &&
+            config.accuracyMethod === "error-tier"
+          ? "Configured confirmed-error tier percentage × 15 accuracy points for appraisal and incentive."
+        : config.accuracyMethod === "lead-based"
+          ? "(audited leads - confirmed errors) / audited leads × accuracy points."
+          : "Configured confirmed-error tier percentage × accuracy points.",
+      clientEscalation:
+        employee.designation === QUALITY_ANALYST_DESIGNATION ||
+        employee.designation === SENIOR_QUALITY_ANALYST_DESIGNATION
+        ? "max(0, 10 - 5 × confirmed minor escalations - 10 × confirmed major escalations); no escalation has no deduction."
+        : "Not scored for this designation.",
       adHocTasks: "validated completed tasks / highest validated completed task count in the team × ad-hoc points.",
+      qualityOperationalImpact: employee.designation === QUALITY_ANALYST_DESIGNATION
+        ? "Four equal checklist items: clarity of comments, proper RCA, completeness of fields, and correct error categorization. Each met item earns one quarter of the configured points."
+        : "Not scored for this designation.",
+      raFeedback: employee.designation === QUALITY_ANALYST_DESIGNATION
+        ? "Monthly validated RA feedback tracker points / tracker maximum × configured RA feedback points; included in the appraisal KPI."
+        : "Not scored for this designation.",
+      errorRate: "Senior QA appraisal: 0% = full configured points; >0–2% = half; >2–4% = one quarter; >4% = 0. No audited leads = 0 points.",
+      teamMorale: "Senior QA appraisal: average of the manager-entered team satisfaction survey and engagement activities percentages × configured points (50% each).",
+      learning: "100% certification + improvements = full points; 80% certification only = 80%; 50% in progress = 60%; 25% partial = 50%; none = 0.",
       fileAuditing: "min(validated audited leads / monthly audit target, 100%) × audit points.",
       attendance: "attendance point awarded at 90% or higher.",
-      incentive: "Configured monthly amount × KPI points / 100; paid only when minimum points and tenure requirements are met.",
+      incentive: "Configured monthly amount × incentive KPI points / 100; paid only when minimum points and tenure requirements are met.",
     },
     kpiPoints,
-    incentivePoints: kpiPoints,
+    incentivePoints,
+    managerPoints: calculatedManagerPoints,
     incentiveAmount,
   };
 };
@@ -3515,7 +5241,18 @@ export const getQualityScores = async (req, res, next) => {
         month,
         year,
       });
-      if (existing?.finalized) {
+      const scoringVersion = getQualityScoringVersion(employee.designation);
+      const finalizedMigrationVersion =
+        employee.designation === QUALITY_ANALYST_DESIGNATION
+          ? QUALITY_ANALYST_FINALIZED_MIGRATION_VERSION
+          : scoringVersion;
+      const recalculateFinalizedScore =
+        [QUALITY_ANALYST_DESIGNATION, SENIOR_QUALITY_ANALYST_DESIGNATION].includes(
+          employee.designation,
+        ) &&
+        existing?.finalized &&
+        (existing.scoringVersion || 1) < finalizedMigrationVersion;
+      if (existing?.finalized && !recalculateFinalizedScore) {
         const savedScore = existing.toObject();
         results.push({
           ...savedScore,
@@ -3533,12 +5270,22 @@ export const getQualityScores = async (req, res, next) => {
         });
         continue;
       }
-      const calculated = await scoreEmployee(employee, month, year, users, settings);
+      const calculated = await scoreEmployee(
+        employee,
+        month,
+        year,
+        users,
+        settings,
+        feedbackKpi,
+        existing?.managerPoints ?? 0,
+        getScoreLearningPercentage(employee.designation, existing),
+        existing?.teamSatisfactionPercentage ?? 0,
+        existing?.engagementActivitiesPercentage ?? 0,
+        normalizeQualityReportingChecklist(
+          existing?.reportingQualityChecklist,
+        ),
+      );
       calculated.metrics.feedbackKpi = feedbackKpi;
-      if (employee.designation === QUALITY_ANALYST_DESIGNATION) {
-        calculated.formulaSnapshot.raFeedback =
-          "Standalone monthly score out of 10; displayed separately and excluded from the existing 100-point KPI and incentive amount.";
-      }
       const score = await QualityMonthlyScore.findOneAndUpdate(
         { employeeId: employee._id, month, year },
         {
@@ -3549,6 +5296,18 @@ export const getQualityScores = async (req, res, next) => {
             kpiPoints: calculated.kpiPoints,
             incentivePoints: calculated.incentivePoints,
             incentiveAmount: calculated.incentiveAmount,
+            scoringVersion,
+            managerPoints: existing?.managerPoints ?? 0,
+            learningPercentage: getScoreLearningPercentage(employee.designation, existing),
+            teamSatisfactionPercentage:
+              existing?.teamSatisfactionPercentage ?? 0,
+            engagementActivitiesPercentage:
+              existing?.engagementActivitiesPercentage ?? 0,
+            reportingQualityChecklist: normalizeQualityReportingChecklist(
+              existing?.reportingQualityChecklist,
+            ),
+            qualityOperationalImpactReviewed:
+              existing?.qualityOperationalImpactReviewed ?? false,
           },
           $setOnInsert: { employeeId: employee._id, month, year },
         },
@@ -3577,13 +5336,33 @@ export const finalizeQualityScore = async (req, res, next) => {
       year,
     });
     if (existing?.finalized) fail("This monthly score has already been finalized.", 409);
+    if (
+      employee.designation === QUALITY_ANALYST_DESIGNATION &&
+      !existing?.qualityOperationalImpactReviewed
+    ) {
+      fail("Save the QA reporting-quality checklist before finalizing the score.", 409);
+    }
     const users = await getVisibleUsers(req.user);
     const settings = await getSettings();
-    const calculated = await scoreEmployee(employee, month, year, users, settings);
+    const calculated = await scoreEmployee(
+      employee,
+      month,
+      year,
+      users,
+      settings,
+      employee.designation === QUALITY_ANALYST_DESIGNATION
+        ? await getEmployeeFeedbackKpi(employee._id, month, year)
+        : null,
+      existing?.managerPoints ?? 0,
+      getScoreLearningPercentage(employee.designation, existing),
+      existing?.teamSatisfactionPercentage ?? 0,
+      existing?.engagementActivitiesPercentage ?? 0,
+      normalizeQualityReportingChecklist(
+        existing?.reportingQualityChecklist,
+      ),
+    );
     if (employee.designation === QUALITY_ANALYST_DESIGNATION) {
       calculated.metrics.feedbackKpi = await getEmployeeFeedbackKpi(employee._id, month, year);
-      calculated.formulaSnapshot.raFeedback =
-        "Standalone monthly score out of 10; displayed separately and excluded from the existing 100-point KPI and incentive amount.";
     }
     const score = await QualityMonthlyScore.findOneAndUpdate(
       { employeeId: employee._id, month, year },
@@ -3595,6 +5374,18 @@ export const finalizeQualityScore = async (req, res, next) => {
           kpiPoints: calculated.kpiPoints,
           incentivePoints: calculated.incentivePoints,
           incentiveAmount: calculated.incentiveAmount,
+          scoringVersion: getQualityScoringVersion(employee.designation),
+          managerPoints: calculated.managerPoints,
+          learningPercentage: getScoreLearningPercentage(employee.designation, existing),
+          teamSatisfactionPercentage:
+            calculated.metrics.teamSatisfactionPercentage,
+          engagementActivitiesPercentage:
+            calculated.metrics.engagementActivitiesPercentage,
+          reportingQualityChecklist: normalizeQualityReportingChecklist(
+            existing?.reportingQualityChecklist,
+          ),
+          qualityOperationalImpactReviewed:
+            existing?.qualityOperationalImpactReviewed ?? false,
           finalized: true,
           finalizedBy: req.user._id,
           finalizedAt: new Date(),
@@ -3609,6 +5400,119 @@ export const finalizeQualityScore = async (req, res, next) => {
   }
 };
 
+export const saveQualityManagerPoints = async (req, res, next) => {
+  try {
+    const employee = await assertEmployeeVisible(req.user, req.params.employeeId);
+    if (
+      !QA_DESIGNATIONS.includes(employee.designation)
+    ) {
+      fail("Manager points can only be assigned to Quality Analyst or Senior Quality Analyst users.");
+    }
+    const month = safeNumber(req.body.month, "Month", { min: 1, max: 12 });
+    const year = safeNumber(req.body.year, "Year", { min: 2000, max: 2100 });
+    const existing = await QualityMonthlyScore.findOne({
+      employeeId: employee._id,
+      month,
+      year,
+    });
+    const settings = await getSettings();
+    const config = settings.designations.find(
+      (item) => item.designation === employee.designation,
+    );
+    if (!config) fail(`No scoring settings configured for ${employee.designation}.`);
+    const managerPoints = safeNumber(req.body.managerPoints, "Manager points", {
+      min: 0,
+      max: config.kpiManagerPoints,
+    });
+    const learningPercentage = safeNumber(
+      req.body.learningPercentage,
+      "Learning percentage",
+      { min: 0, max: 100 },
+    );
+    const allowedLearningPercentages =
+      [0, 25, 50, 80, 100];
+    if (!allowedLearningPercentages.includes(learningPercentage)) {
+      fail("Select a valid learning and skill development level.");
+    }
+    const teamSatisfactionPercentage = safeNumber(
+      req.body.teamSatisfactionPercentage ??
+        existing?.teamSatisfactionPercentage ??
+        0,
+      "Team satisfaction percentage",
+      { min: 0, max: 100 },
+    );
+    const engagementActivitiesPercentage = safeNumber(
+      req.body.engagementActivitiesPercentage ??
+        existing?.engagementActivitiesPercentage ??
+        0,
+      "Engagement activities percentage",
+      { min: 0, max: 100 },
+    );
+    const reportingQualityChecklist =
+      employee.designation === QUALITY_ANALYST_DESIGNATION
+        ? validateQualityReportingChecklist(
+            req.body.reportingQualityChecklist,
+          )
+        : normalizeQualityReportingChecklist(
+            req.body.reportingQualityChecklist ??
+              existing?.reportingQualityChecklist,
+          );
+    if (existing?.finalized) {
+      fail("Finalized Quality scores cannot be changed.", 409);
+    }
+    const users = await getVisibleUsers(req.user);
+    const feedbackKpi =
+      employee.designation === QUALITY_ANALYST_DESIGNATION
+        ? await getEmployeeFeedbackKpi(employee._id, month, year)
+        : null;
+    const calculated = await scoreEmployee(
+      employee,
+      month,
+      year,
+      users,
+      settings,
+      feedbackKpi,
+      managerPoints,
+      learningPercentage,
+      teamSatisfactionPercentage,
+      engagementActivitiesPercentage,
+      reportingQualityChecklist,
+    );
+    if (employee.designation === QUALITY_ANALYST_DESIGNATION) {
+      calculated.metrics.feedbackKpi = feedbackKpi;
+    }
+    const score = await QualityMonthlyScore.findOneAndUpdate(
+      { employeeId: employee._id, month, year },
+      {
+        $set: {
+          designation: employee.designation,
+          metrics: calculated.metrics,
+          formulaSnapshot: calculated.formulaSnapshot,
+          kpiPoints: calculated.kpiPoints,
+          incentivePoints: calculated.incentivePoints,
+          incentiveAmount: calculated.incentiveAmount,
+          scoringVersion: getQualityScoringVersion(employee.designation),
+          managerPoints,
+          learningPercentage,
+          teamSatisfactionPercentage,
+          engagementActivitiesPercentage,
+          reportingQualityChecklist,
+          qualityOperationalImpactReviewed:
+            employee.designation === QUALITY_ANALYST_DESIGNATION
+              ? true
+              : existing?.qualityOperationalImpactReviewed ?? false,
+        },
+        $setOnInsert: { employeeId: employee._id, month, year },
+      },
+      { new: true, upsert: true, runValidators: true },
+    );
+    res.json(score);
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const qualityAccess = requireQualityAccess;
 export const qualityManagerAccess = requireQualityManager;
 export const qualityCampaignAssignmentAccess = requireQualityCampaignAssignmentAccess;
+export const qualityCampaignMetadataAccess = requireQualityCampaignMetadataAccess;

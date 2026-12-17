@@ -97,6 +97,31 @@ test("uses each selected month's end date for historical tenure eligibility", ()
   assert.equal(december.incentiveAmount, 4621);
 });
 
+test("Quality Analyst and Senior Quality Analyst qualify after three months at 79.99 points", () => {
+  for (const designation of ["Quality Analyst", "Senior Quality Analyst"]) {
+    const common = {
+      designation,
+      dateOfJoining: "2026-09-30T00:00:00.000Z",
+      finalPoints: 79.99,
+      year: 2026,
+    };
+    const beforeThreeMonths = calculateMonthlyIncentive({
+      ...common,
+      month: 11,
+    });
+    const atThreeMonths = calculateMonthlyIncentive({
+      ...common,
+      month: 12,
+    });
+
+    assert.equal(beforeThreeMonths.incentiveEligible, false);
+    assert.match(beforeThreeMonths.incentiveEligibilityReason, /3 months/);
+    assert.equal(atThreeMonths.incentiveEligible, true);
+    assert.equal(atThreeMonths.monthlyIncentive, 5000);
+    assert.equal(atThreeMonths.incentiveAmount, 3999.5);
+  }
+});
+
 test("applies designation-specific amounts and requires minimum final points", () => {
   const common = {
     dateOfJoining: "2021-01-01T00:00:00.000Z",

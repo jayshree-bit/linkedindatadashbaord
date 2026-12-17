@@ -62,6 +62,9 @@ export const getQualityFeedback = (params) =>
 export const getQualityCampaignManagers = () =>
   api.get(`${ROOT}/campaign-handoff-managers`).then((response) => response.data);
 
+export const getQualityCampaignGroups = () =>
+  api.get(`${ROOT}/campaign-groups`).then((response) => response.data);
+
 export const getQualityCampaignHandoffs = () =>
   api.get(`${ROOT}/campaign-handoffs`).then((response) => response.data);
 
@@ -71,6 +74,16 @@ export const uploadQualityCampaignHandoff = (input) => {
   formData.append("month", String(input.month));
   formData.append("year", String(input.year));
   formData.append("assignedTo", input.assignedTo);
+  if (input.campaignName) formData.append("campaignName", input.campaignName);
+  if (input.campaignId) formData.append("campaignId", input.campaignId);
+  if (input.campaignType) formData.append("campaignType", input.campaignType);
+  if (input.campaignKind) formData.append("campaignKind", input.campaignKind);
+  if (input.campaignKinds?.length) {
+    input.campaignKinds.forEach((kind) =>
+      formData.append("campaignKinds", kind),
+    );
+  }
+  if (input.campaignPriority) formData.append("priority", input.campaignPriority);
   formData.append("sentAt", input.sentAt);
   return api
     .post(`${ROOT}/campaign-handoffs`, formData)
@@ -94,9 +107,6 @@ export const createQualityCampaignFromHandoff = (handoffId, input) =>
     .post(`${ROOT}/campaign-handoffs/${handoffId}/create-campaign`, input)
     .then((response) => response.data);
 
-export const getRectificationQualityUsers = () =>
-  api.get(`${ROOT}/rectification-users`).then((response) => response.data);
-
 export const getQualityRectifications = () =>
   api.get(`${ROOT}/rectifications`).then((response) => response.data);
 
@@ -105,7 +115,6 @@ export const uploadQualityRectification = (input) => {
   formData.append("file", input.file);
   formData.append("month", String(input.month));
   formData.append("year", String(input.year));
-  formData.append("assignedTo", input.assignedTo);
   return api
     .post(`${ROOT}/rectifications`, formData)
     .then((response) => response.data);
@@ -116,6 +125,16 @@ export const downloadQualityRectification = (rectificationId) =>
     .get(`${ROOT}/rectifications/${rectificationId}/download`, {
       responseType: "blob",
     })
+    .then((response) => response.data);
+
+export const reanalyzeQualityRectification = (rectificationId) =>
+  api
+    .post(`${ROOT}/rectifications/${rectificationId}/reanalyze`)
+    .then((response) => response.data);
+
+export const claimQualityRectification = (rectificationId, input) =>
+  api
+    .post(`${ROOT}/rectifications/${rectificationId}/work`, input)
     .then((response) => response.data);
 
 export const reviewQualityRectification = (rectificationId, input) =>
@@ -154,6 +173,11 @@ export const uploadQualityCampaignFile = (input) => {
 
 export const assignQualityCampaignFile = (fileId, input) =>
   api.post(`${ROOT}/files/${fileId}/assign`, input).then((response) => response.data);
+
+export const renameQualityCampaign = (fileId, input) =>
+  api
+    .put(`${ROOT}/files/${fileId}/rename`, input)
+    .then((response) => response.data);
 
 export const downloadQualityCampaignFile = (assignmentId) =>
   api
@@ -203,6 +227,22 @@ export const submitQualityAssignment = (assignmentId, input) => {
     .then((response) => response.data);
 };
 
+export const uploadQualitySeniorReviewRpf = (assignmentId, file) => {
+  const formData = new FormData();
+  formData.append("file", file);
+  return api
+    .post(`${ROOT}/assignments/${assignmentId}/senior-review/rpf`, formData)
+    .then((response) => response.data);
+};
+
+export const uploadQualityManagerReviewRpf = (assignmentId, file) => {
+  const formData = new FormData();
+  formData.append("file", file);
+  return api
+    .post(`${ROOT}/assignments/${assignmentId}/manager-review/rpf`, formData)
+    .then((response) => response.data);
+};
+
 export const reviewQualityAssignment = (assignmentId, input) =>
   api.post(`${ROOT}/assignments/${assignmentId}/review`, input).then((response) => response.data);
 
@@ -248,3 +288,8 @@ export const getQualityMonthlyScores = (params) =>
 
 export const finalizeQualityMonthlyScore = (employeeId, input) =>
   api.post(`${ROOT}/scores/${employeeId}/finalize`, input).then((response) => response.data);
+
+export const saveQualityManagerPoints = (employeeId, input) =>
+  api
+    .put(`${ROOT}/scores/${employeeId}/manager-points`, input)
+    .then((response) => response.data);

@@ -106,6 +106,7 @@ export default function QualityManagementFeedbackTab({ workspace }) {
     Input,
     Panel,
     QualityDataGrid,
+    ReactSelect,
     RefreshCw,
     Select,
     StatusBadge,
@@ -179,12 +180,19 @@ export default function QualityManagementFeedbackTab({ workspace }) {
 
   useEffect(() => {
     if (
-      feedbackEntryForm.fileId &&
-      !campaignOptions.some((file) => idOf(file) === feedbackEntryForm.fileId)
+      feedbackEntryForm.campaigns.some(
+        (campaign) =>
+          !campaignOptions.some((file) => idOf(file) === campaign.fileId),
+      )
     ) {
-      setFeedbackEntryForm((current) => ({ ...current, fileId: "" }));
+      setFeedbackEntryForm((current) => ({
+        ...current,
+        campaigns: current.campaigns.filter((campaign) =>
+          campaignOptions.some((file) => idOf(file) === campaign.fileId),
+        ),
+      }));
     }
-  }, [campaignOptions, feedbackEntryForm.fileId, setFeedbackEntryForm]);
+  }, [campaignOptions, feedbackEntryForm.campaigns, setFeedbackEntryForm]);
 
   const changeAnalyst = (employeeId) => {
     const current = feedbackTrackers.find((tracker) => idOf(tracker.employeeId) === employeeId);
@@ -357,50 +365,114 @@ export default function QualityManagementFeedbackTab({ workspace }) {
                     ))}
                   </Select>
                 </Field>
-                <Field label="Campaign created in this month">
-                  <Select
-                    required
-                    value={feedbackEntryForm.fileId}
-                    onChange={(event) =>
+                <Field label="Campaigns created this month (select multiple)">
+                  <ReactSelect
+                    isMulti
+                    closeMenuOnSelect={false}
+                    isDisabled={!feedbackEntryForm.resourceId}
+                    options={campaignOptions.map((file) => ({
+                      value: idOf(file),
+                      label: `${file.campaignName} — ${file.campaignType}`,
+                    }))}
+                    value={feedbackEntryForm.campaigns.map((campaign) => {
+                      const file = campaignOptions.find(
+                        (item) => idOf(item) === campaign.fileId,
+                      );
+                      return {
+                        value: campaign.fileId,
+                        label: file
+                          ? `${file.campaignName} — ${file.campaignType}`
+                          : "Selected campaign",
+                      };
+                    })}
+                    classNamePrefix="quality-feedback-campaign"
+                    onChange={(selectedOptions) => {
+                      const selectedCampaigns = (selectedOptions || []).map(
+                        (option) =>
+                          feedbackEntryForm.campaigns.find(
+                            (campaign) => campaign.fileId === option.value,
+                          ) || {
+                            fileId: option.value,
+                            feedbackDate: "",
+                            feedback: "",
+                          },
+                      );
                       setFeedbackEntryForm({
                         ...feedbackEntryForm,
-                        fileId: event.target.value,
-                      })
-                    }
-                  >
-                    <option value="">Select campaign</option>
-                    {campaignOptions.map((file) => (
-                      <option key={file._id} value={file._id}>
-                        {file.campaignName} — {file.campaignType}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                <Field label="Feedback date">
-                  <Input
-                    required
-                    type="date"
-                    min={dateMin}
-                    max={dateMax}
-                    value={feedbackEntryForm.feedbackDate}
-                    onChange={(event) => setFeedbackEntryForm({ ...feedbackEntryForm, feedbackDate: event.target.value })}
+                        campaigns: selectedCampaigns,
+                      });
+                    }}
                   />
+                  <p className="mt-1 text-xs text-slate-500">
+                    Add a separate feedback date and description for each campaign.
+                  </p>
                 </Field>
-                <Field label="Feedback details" className="md:col-span-2">
-                  <textarea
-                    required
-                    rows={4}
-                    value={feedbackEntryForm.feedback}
-                    onChange={(event) => setFeedbackEntryForm({ ...feedbackEntryForm, feedback: event.target.value })}
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-orange-500 focus:ring-2 focus:ring-orange-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:focus:ring-orange-950"
-                    placeholder="Audit observations, recurring errors, or data-quality issues"
-                  />
-                </Field>
+                {feedbackEntryForm.campaigns.length ? (
+                  <div className="space-y-4 md:col-span-2">
+                    {feedbackEntryForm.campaigns.map((campaign) => {
+                      const file = campaignOptions.find(
+                        (item) => idOf(item) === campaign.fileId,
+                      );
+                      return (
+                        <section
+                          key={campaign.fileId}
+                          className="grid gap-4 rounded-xl border border-slate-200 p-4 dark:border-slate-800 md:grid-cols-2"
+                        >
+                          <h3 className="font-semibold text-slate-900 dark:text-white md:col-span-2">
+                            {file?.campaignName || "Selected campaign"}
+                          </h3>
+                          <Field label="Feedback date">
+                            <Input
+                              required
+                              type="date"
+                              min={dateMin}
+                              max={dateMax}
+                              value={campaign.feedbackDate}
+                              onChange={(event) =>
+                                setFeedbackEntryForm({
+                                  ...feedbackEntryForm,
+                                  campaigns: feedbackEntryForm.campaigns.map((item) =>
+                                    item.fileId === campaign.fileId
+                                      ? { ...item, feedbackDate: event.target.value }
+                                      : item,
+                                  ),
+                                })
+                              }
+                            />
+                          </Field>
+                          <Field label="Feedback description" className="md:col-span-2">
+                            <textarea
+                              required
+                              rows={3}
+                              value={campaign.feedback}
+                              onChange={(event) =>
+                                setFeedbackEntryForm({
+                                  ...feedbackEntryForm,
+                                  campaigns: feedbackEntryForm.campaigns.map((item) =>
+                                    item.fileId === campaign.fileId
+                                      ? { ...item, feedback: event.target.value }
+                                      : item,
+                                  ),
+                                })
+                              }
+                              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-orange-500 focus:ring-2 focus:ring-orange-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100 dark:focus:ring-orange-950"
+                              placeholder="Audit observations, recurring errors, or data-quality issues"
+                            />
+                          </Field>
+                        </section>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-sm text-slate-500 md:col-span-2">
+                    Select one or more campaigns to enter campaign-specific feedback.
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-3 md:col-span-2">
                   <p className="text-xs text-slate-500 dark:text-slate-400">
                     Feedback must be communicated verbally and documented by email before you submit.
                   </p>
-                  <Button disabled={busy || !feedbackEntryForm.resourceId || !feedbackEntryForm.fileId || !feedbackEntryForm.feedback.trim()}>
+                  <Button disabled={busy || !feedbackEntryForm.resourceId || !feedbackEntryForm.campaigns.length || feedbackEntryForm.campaigns.some((campaign) => !campaign.feedbackDate || !campaign.feedback.trim())}>
                     Submit feedback
                   </Button>
                 </div>

@@ -3,6 +3,11 @@ import mongoose from "mongoose";
 const qualityIssueSchema = new mongoose.Schema(
   {
     type: { type: String, enum: ["accuracy", "escalation"], required: true },
+    escalationType: {
+      type: String,
+      enum: ["minor", "major", "none"],
+      default: "minor",
+    },
     employeeId: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "User",

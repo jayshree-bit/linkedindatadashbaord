@@ -1,3 +1,10 @@
+const QA_REPORTING_CHECKLIST_ITEMS = [
+  ["clarityOfComments", "Clear audit comments"],
+  ["properRca", "Root cause analysis included"],
+  ["completenessOfFields", "All required fields completed"],
+  ["correctErrorCategorization", "Errors categorized correctly"],
+];
+
 export default function QualityManagementReportsTab({ workspace }) {
   const {
     Button,
@@ -14,6 +21,7 @@ export default function QualityManagementReportsTab({ workspace }) {
     formatElapsedMinutes,
     formatNumber,
     handleFinalize,
+    handleSaveManagerPoints,
     loadScores,
     manager,
     monthlyAssignmentRows,
@@ -22,6 +30,8 @@ export default function QualityManagementReportsTab({ workspace }) {
     period,
     personName,
     scores,
+    qualityManagerPointsDraft,
+    setQualityManagerPointsDraft,
     setPeriod,
     users,
   } = workspace;
@@ -41,21 +51,205 @@ export default function QualityManagementReportsTab({ workspace }) {
                       const employee = users.find((person) => String(person._id) === employeeId);
                       const metrics = score.metrics || {};
                       const points = metrics.components || {};
+                      const incentivePoints = metrics.incentiveComponents || {};
+                      const reportingQualityChecklist =
+                        qualityManagerPointsDraft[`${employeeId}-reporting-checklist`] ??
+                        score.reportingQualityChecklist ??
+                        {};
                       return (
                         <article key={employeeId} className="rounded-xl border border-slate-200 p-4 dark:border-slate-800">
                           <div className="flex flex-wrap items-start justify-between gap-3">
                             <div><h3 className="font-bold text-slate-900 dark:text-white">{score.employeeName || personName(employee)}</h3><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{score.employeeCode || employee?.employeeCode || ""} · {score.designation || employee?.designation}</p></div>
-                            <div className="flex items-center gap-3"><p className="text-lg font-extrabold text-orange-700 dark:text-orange-300">{Number(score.kpiPoints || 0).toFixed(2)} / 100 KPI</p>{score.finalized ? <StatusBadge value="approved" /> : manager && <Button onClick={() => handleFinalize(score)}>Finalize</Button>}</div>
+                            <div className="flex items-center gap-3"><p className="text-lg font-extrabold text-orange-700 dark:text-orange-300">{Number(score.kpiPoints || 0).toFixed(2)} / 100 KPI</p>{score.finalized ? <StatusBadge value="approved" /> : manager && <Button disabled={score.designation === "Quality Analyst" && !score.qualityOperationalImpactReviewed} onClick={() => handleFinalize(score)}>Finalize</Button>}</div>
                           </div>
+                          {!score.finalized && manager && (
+                            <div className="mt-4 flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                              {score.designation === "Quality Analyst" && (
+                                <div className="w-full">
+                                  <p className="mb-2 text-sm font-semibold text-slate-800 dark:text-slate-200">
+                                    Reporting quality checklist (one point per item)
+                                  </p>
+                                  <div className="grid gap-2 sm:grid-cols-2">
+                                    {QA_REPORTING_CHECKLIST_ITEMS.map(([key, label]) => (
+                                      <label
+                                        key={key}
+                                        className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700"
+                                      >
+                                        <input
+                                          type="checkbox"
+                                          checked={reportingQualityChecklist[key] === true}
+                                          onChange={(event) =>
+                                            setQualityManagerPointsDraft((current) => ({
+                                              ...current,
+                                              [`${employeeId}-reporting-checklist`]: {
+                                                ...(current[`${employeeId}-reporting-checklist`] ??
+                                                  score.reportingQualityChecklist ??
+                                                  {}),
+                                                [key]: event.target.checked,
+                                              },
+                                            }))
+                                          }
+                                        />
+                                        {label}
+                                      </label>
+                                    ))}
+                                  </div>
+                                  {!score.qualityOperationalImpactReviewed && (
+                                    <p className="mt-2 text-xs text-amber-700 dark:text-amber-300">
+                                      Save the checklist before finalizing this QA score.
+                                    </p>
+                                  )}
+                                </div>
+                              )}
+                              <Field label="Manager points (0–5)">
+                                <Input
+                                  min="0"
+                                  max="5"
+                                  step="0.25"
+                                  type="number"
+                                  value={
+                                    qualityManagerPointsDraft[employeeId] ??
+                                    score.managerPoints ??
+                                    0
+                                  }
+                                  onChange={(event) =>
+                                    setQualityManagerPointsDraft((current) => ({
+                                      ...current,
+                                      [employeeId]: event.target.value,
+                                    }))
+                                  }
+                                />
+                              </Field>
+                              {score.designation === "Senior Quality Analyst" && (
+                                <>
+                                  <Field label="Team satisfaction survey (%)">
+                                    <Input
+                                      min="0"
+                                      max="100"
+                                      step="0.25"
+                                      type="number"
+                                      value={
+                                        qualityManagerPointsDraft[`${employeeId}-team-satisfaction`] ??
+                                        score.teamSatisfactionPercentage ??
+                                        0
+                                      }
+                                      onChange={(event) =>
+                                        setQualityManagerPointsDraft((current) => ({
+                                          ...current,
+                                          [`${employeeId}-team-satisfaction`]: event.target.value,
+                                        }))
+                                      }
+                                    />
+                                  </Field>
+                                  <Field label="Engagement activities (%)">
+                                    <Input
+                                      min="0"
+                                      max="100"
+                                      step="0.25"
+                                      type="number"
+                                      value={
+                                        qualityManagerPointsDraft[`${employeeId}-engagement-activities`] ??
+                                        score.engagementActivitiesPercentage ??
+                                        0
+                                      }
+                                      onChange={(event) =>
+                                        setQualityManagerPointsDraft((current) => ({
+                                          ...current,
+                                          [`${employeeId}-engagement-activities`]: event.target.value,
+                                        }))
+                                      }
+                                    />
+                                  </Field>
+                                </>
+                              )}
+                              <Field label="Learning & skill development (%)">
+                                <Select
+                                  value={
+                                    qualityManagerPointsDraft[`${employeeId}-learning`] ??
+                                    score.learningPercentage ??
+                                    100
+                                  }
+                                  onChange={(event) =>
+                                    setQualityManagerPointsDraft((current) => ({
+                                      ...current,
+                                      [`${employeeId}-learning`]: event.target.value,
+                                    }))
+                                  }
+                                >
+                                  <option value="100">100% — Certification + improvements</option>
+                                  <option value="80">80% — Certification only</option>
+                                  <option value="50">50% — In progress</option>
+                                  <option value="25">25% — Partial</option>
+                                  <option value="0">0% — None</option>
+                                </Select>
+                              </Field>
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                onClick={() => handleSaveManagerPoints(score)}
+                              >
+                                Save appraisal inputs
+                              </Button>
+                            </div>
+                          )}
                           <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
                             {[
-                              ["Delivery", points.delivery, `${metrics.onTimeFiles || 0}/${metrics.eligibleFiles || 0} on time`],
-                              ["Accuracy", points.accuracy, `${metrics.accuracyPercentage || 0}% · ${metrics.confirmedErrors || 0} errors`],
-                              ["Escalations", points.escalation, `${metrics.confirmedEscalations || 0} confirmed`],
-                              ["Ad-hoc tasks", points.adHocTasks, `${metrics.completedAdHocTasks || 0} validated`],
-                              ["File auditing", points.fileAuditing, `${formatNumber(metrics.auditedLeads)} / ${formatNumber(metrics.auditTarget)} leads`],
+                              ["Delivery", points.delivery, `${metrics.onTimeFiles || 0}/${metrics.eligibleFiles || 0} on time · ${metrics.deliveryPercentage || 0}%`],
+                              ["Accuracy", points.accuracy, `${metrics.scoredAccuracyPercentage || metrics.accuracyPercentage || 0}% · ${metrics.confirmedErrors || 0} errors`],
+                              ...(["Quality Analyst", "Senior Quality Analyst"].includes(score.designation)
+                                ? [
+                                    ["Client escalation", points.clientEscalation, `${metrics.confirmedMinorEscalations || 0} minor · ${metrics.confirmedMajorEscalations || 0} major · −${metrics.clientEscalationDeduction || 0} points`],
+                                  ]
+                                : []),
+                              ["Ad-hoc tasks", points.adHocTasks, `${metrics.completedAdHocTasks || 0} validated · ${metrics.adhocPercentage || 0}%`],
+                              ...(score.designation === "Senior Quality Analyst"
+                                ? [
+                                    [
+                                      "Error rate",
+                                      points.errorRate,
+                                      metrics.errorRatePercentage == null
+                                        ? "No audited leads this month"
+                                        : `${metrics.errorRatePercentage}% · ${formatNumber(metrics.confirmedErrors || 0)} errors / ${formatNumber(metrics.auditedLeads || 0)} audited leads`,
+                                    ],
+                                    [
+                                      "Team morale & engagement",
+                                      points.teamMorale,
+                                      `${metrics.teamSatisfactionPercentage || 0}% survey · ${metrics.engagementActivitiesPercentage || 0}% activities · ${metrics.teamMoralePercentage || 0}% combined`,
+                                    ],
+                                  ]
+                                : [
+                                    [
+                                      "Reporting quality & documentation",
+                                      points.qualityOperationalImpact,
+                                      `${metrics.completedReportingQualityCriteria || 0}/${metrics.totalReportingQualityCriteria || 4} checklist items · ${metrics.reportingQualityPercentage || 0}%`,
+                                    ],
+                                    [
+                                      "RA feedback",
+                                      points.raFeedback,
+                                      `${metrics.feedbackKpi?.points || 0}/${metrics.feedbackKpi?.maxPoints || 10} tracker points · ${metrics.feedbackKpi?.missedFeedbacks || 0} missed · ${metrics.feedbackKpi?.incorrectFeedbackCount || 0} incorrect`,
+                                    ],
+                                  ]),
+                              ["Learning & skill development (Self)", points.learning, `${metrics.learningPercentage ?? 100}% · ${formatNumber(points.learning || 0)} pts`],
                               ["Attendance", points.attendance, `${metrics.attendancePercentage || 0}%`],
+                              ["Manager points", points.manager, `${Number(score.managerPoints || 0).toFixed(2)} / 5 points`],
                             ].map(([label, value, detail]) => <div key={label} className="rounded-lg bg-slate-50 p-3 dark:bg-slate-950"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p><p className="mt-1 font-bold text-slate-900 dark:text-white">{Number(value || 0).toFixed(2)} points</p><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{detail}</p></div>)}
+                          </div>
+                          <div className="mt-4">
+                            <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">Incentive KPI</p>
+                            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+                              {[
+                                ["Delivery", incentivePoints.delivery, `${metrics.deliveryPercentage || 0}%`],
+                                ["Accuracy", incentivePoints.accuracy, `${metrics.scoredAccuracyPercentage || 0}%`],
+                                ...(["Quality Analyst", "Senior Quality Analyst"].includes(score.designation)
+                                  ? [
+                                      ["Client escalation", incentivePoints.clientEscalation, `${metrics.confirmedMinorEscalations || 0} minor · ${metrics.confirmedMajorEscalations || 0} major · −${metrics.clientEscalationDeduction || 0} points`],
+                                    ]
+                                  : []),
+                                ["Ad-hoc tasks", incentivePoints.adHocTasks, `${metrics.adhocPercentage || 0}%`],
+                                ["File auditing", incentivePoints.fileAuditing, `${formatNumber(metrics.auditedLeads || 0)} / ${formatNumber(metrics.auditTarget || 0)} leads · ${metrics.auditPercentage || 0}%`],
+                                ["Attendance", incentivePoints.attendance, `${metrics.attendancePercentage || 0}%`],
+                              ].map(([label, value, detail]) => <div key={label} className="rounded-lg border border-orange-200 bg-orange-50 p-3 dark:border-orange-500/20 dark:bg-orange-500/10"><p className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</p><p className="mt-1 font-bold text-slate-900 dark:text-white">{Number(value || 0).toFixed(2)} points</p><p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{detail}</p></div>)}
+                            </div>
                           </div>
                           {metrics.feedbackKpi && (
                             <div className="mt-3 rounded-lg border border-indigo-200 bg-indigo-50 p-3 dark:border-indigo-500/30 dark:bg-indigo-500/10">

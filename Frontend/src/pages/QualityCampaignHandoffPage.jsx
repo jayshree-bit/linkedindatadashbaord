@@ -6,6 +6,7 @@ import {
   downloadQualityCampaignHandoff,
   getQualityCampaignHandoffRows,
   getQualityCampaignHandoffs,
+  getQualityManagementFiles,
 } from "../services/qualityManagementService";
 
 const personName = (person) =>
@@ -23,6 +24,8 @@ const dateTime = (value) =>
 export default function QualityCampaignHandoffPage() {
   const toast = useToast();
   const [handoffs, setHandoffs] = useState([]);
+  const [campaignFiles, setCampaignFiles] = useState([]);
+  const [existingCampaignId, setExistingCampaignId] = useState("");
   const [selectedId, setSelectedId] = useState("");
   const [rowData, setRowData] = useState(null);
   const [campaignForm, setCampaignForm] = useState({
@@ -38,7 +41,12 @@ export default function QualityCampaignHandoffPage() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      setHandoffs(await getQualityCampaignHandoffs());
+      const [handoffRows, files] = await Promise.all([
+        getQualityCampaignHandoffs(),
+        getQualityManagementFiles(),
+      ]);
+      setHandoffs(handoffRows);
+      setCampaignFiles(files);
     } catch (error) {
       toast.error(error.response?.data?.message || "Unable to load campaign handoffs.");
     } finally {
@@ -100,7 +108,10 @@ export default function QualityCampaignHandoffPage() {
     }
     setBusy(true);
     try {
-      await createQualityCampaignFromHandoff(selected._id, campaignForm);
+      await createQualityCampaignFromHandoff(selected._id, {
+        ...campaignForm,
+        existingCampaignId,
+      });
       toast.success("Campaign created from the SME handoff.");
       setCampaignForm({
         campaignName: "",
@@ -189,6 +200,39 @@ export default function QualityCampaignHandoffPage() {
 
           {selected.status !== "created" ? (
             <form onSubmit={handleCreateCampaign} className="mt-5 grid gap-4 border-t border-slate-200 pt-5 dark:border-slate-800 md:grid-cols-2 xl:grid-cols-5">
+              <label className="grid gap-1.5 text-sm font-medium">
+                Existing campaign
+                <select
+                  value={existingCampaignId}
+                  onChange={(event) => {
+                    const campaignId = event.target.value;
+                    setExistingCampaignId(campaignId);
+                    const existing = campaignFiles.find(
+                      (file) => String(file.campaignId || file.campaignKey) === campaignId,
+                    );
+                    if (existing) {
+                      setCampaignForm((current) => ({
+                        ...current,
+                        campaignName: existing.campaignName,
+                        campaignType: existing.campaignType,
+                        campaignKind: existing.campaignKind,
+                        priority: existing.priority,
+                      }));
+                    }
+                  }}
+                  className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="">Create new campaign</option>
+                  {campaignFiles.map((file) => {
+                    const campaignId = String(file.campaignId || file.campaignKey);
+                    return (
+                      <option key={campaignId} value={campaignId}>
+                        {file.campaignName}
+                      </option>
+                    );
+                  })}
+                </select>
+              </label>
               <label className="grid gap-1.5 text-sm font-medium">Campaign name<input required value={campaignForm.campaignName} onChange={(event) => setCampaignForm({ ...campaignForm, campaignName: event.target.value })} className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950" /></label>
               <label className="grid gap-1.5 text-sm font-medium">Campaign date<input type="date" value={campaignForm.campaignDate} onChange={(event) => setCampaignForm({ ...campaignForm, campaignDate: event.target.value })} className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950" /></label>
               <label className="grid gap-1.5 text-sm font-medium">Campaign type<select value={campaignForm.campaignType} onChange={(event) => setCampaignForm({ ...campaignForm, campaignType: event.target.value })} className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"><option value="database">Database</option><option value="day-to-day">Day-to-day</option></select></label>

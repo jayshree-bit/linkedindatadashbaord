@@ -16,9 +16,11 @@ import { useSelector } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import { useConfirm, useToast } from "../components/Feedbackprovider";
 import { can } from "../features/authSlice";
+import ReactSelect from "react-select";
 import {
   assignQualityCampaignFile,
   createQualityCampaignFromHandoff,
+  renameQualityCampaign,
   createQualityIssue,
   createQualityTask,
   downloadQualityAuditFile,
@@ -31,6 +33,7 @@ import {
   downloadQualityNewsletterHandoffFile,
   uploadQualityNewsletterHandoff,
   finalizeQualityMonthlyScore,
+  saveQualityManagerPoints,
   getQualityCampaignFileRows,
   getQualityCampaignHandoffs,
   getQualityManagementAssignments,
@@ -61,6 +64,8 @@ import {
   saveQualityFeedbackTracker,
   submitQualityFeedbackEntry,
   submitQualityAssignment,
+  uploadQualityManagerReviewRpf,
+  uploadQualitySeniorReviewRpf,
   submitQualityTask,
   updateQualityManagementSettings,
   uploadQualityCampaignFile,
@@ -73,6 +78,11 @@ const initialForm = {
   campaignKind: "CDQA",
   priority: "normal",
 };
+const CAMPAIGN_WORK_TYPES = [
+  { value: "CD", label: "CD" },
+  { value: "CDQA", label: "CDQA" },
+  { value: "Calling File", label: "Calling File" },
+];
 import QualityManagementFilesTab from "./qualityManagementTabs/QualityManagementFilesTab";
 import QualityManagementNewsletterTab from "./qualityManagementTabs/QualityManagementNewsletterTab";
 import QualityManagementAssignmentsTab from "./qualityManagementTabs/QualityManagementAssignmentsTab";
@@ -93,7 +103,12 @@ const formatActiveElapsed = (startedAt, pauseHistory = [], status, now) => {
     if (!pause?.resumedAt) return;
     const pausedAt = new Date(pause.pausedAt).getTime();
     const resumedAt = new Date(pause.resumedAt).getTime();
-    if (Number.isNaN(pausedAt) || Number.isNaN(resumedAt) || resumedAt > end) return;
+    if (
+      Number.isNaN(pausedAt) ||
+      Number.isNaN(resumedAt) ||
+      pausedAt < start ||
+      resumedAt > end
+    ) return;
     pausedMilliseconds += Math.max(0, resumedAt - pausedAt);
   });
   const elapsedSeconds = Math.max(0, Math.floor((end - start - pausedMilliseconds) / 1000));
@@ -630,11 +645,13 @@ export default function QualityManagementWorkspace({ tab }) {
   });
   const [settings, setSettings] = useState(null);
   const [scores, setScores] = useState([]);
+  const [qualityManagerPointsDraft, setQualityManagerPointsDraft] = useState({});
   const [feedbackTrackers, setFeedbackTrackers] = useState([]);
   const [feedbackOptions, setFeedbackOptions] = useState({ qualityAnalysts: [], researchResources: [] });
   const [period, setPeriod] = useState(defaultMonth);
   const [uploadForm, setUploadForm] = useState(initialForm);
   const [upload, setUpload] = useState(null);
+  const [campaignEdit, setCampaignEdit] = useState(null);
   const [selectedFileId, setSelectedFileId] = useState("");
   const [selectedLeadIndices, setSelectedLeadIndices] = useState([]);
   const [leadSelectionCount, setLeadSelectionCount] = useState("250");
@@ -649,6 +666,8 @@ export default function QualityManagementWorkspace({ tab }) {
   const [taskPauseReason, setTaskPauseReason] = useState("");
   const [clockNow, setClockNow] = useState(Date.now());
   const [workForm, setWorkForm] = useState({ qaCommentFile: null, rpfFile: null });
+  const [seniorRpfFile, setSeniorRpfFile] = useState(null);
+  const [managerRpfFile, setManagerRpfFile] = useState(null);
   const [auditRowData, setAuditRowData] = useState(null);
   const [auditRowsLoading, setAuditRowsLoading] = useState(false);
   const [pauseReason, setPauseReason] = useState("");
@@ -659,9 +678,7 @@ export default function QualityManagementWorkspace({ tab }) {
   const [feedbackTrackerForm, setFeedbackTrackerForm] = useState({ employeeId: "", assignedRaIds: [] });
   const [feedbackEntryForm, setFeedbackEntryForm] = useState({
     resourceId: "",
-    fileId: "",
-    feedbackDate: "",
-    feedback: "",
+    campaigns: [],
   });
   const [feedbackReviewNotes, setFeedbackReviewNotes] = useState({});
   const [taskForm, setTaskForm] = useState({
@@ -677,6 +694,8 @@ export default function QualityManagementWorkspace({ tab }) {
     employeeId: "",
     fileId: "",
     assignmentId: "",
+    campaigns: [],
+    escalationType: "none",
     leadCount: "0",
     errorCount: "0",
     description: "",
@@ -872,35 +891,6 @@ export default function QualityManagementWorkspace({ tab }) {
     String(tracker.employeeId?._id || tracker.employeeId) === String(user?._id),
   );
 
-  useEffect(() => {
-    if (!issueForm.fileId || !issueForm.employeeId) {
-      setIssueForm((current) => ({
-        ...current,
-        assignmentId: "",
-      }));
-      return;
-    }
-    const assignment = assignments.find(
-      (item) =>
-        referenceId(item.fileId) === issueForm.fileId &&
-        referenceId(item.employeeId) === issueForm.employeeId,
-    );
-    setIssueForm((current) => {
-      if (
-        current.assignmentId === (assignment?._id || "") &&
-        current.leadCount === String(assignment?.assignedLeadCount ?? assignment?.fileId?.leadCount ?? 0)
-      ) {
-        return current;
-      }
-      return {
-        ...current,
-        assignmentId: assignment?._id || "",
-        leadCount: assignment
-          ? String(assignment.assignedLeadCount ?? assignment.fileId?.leadCount ?? 0)
-          : "0",
-      };
-    });
-  }, [assignments, issueForm.fileId, issueForm.employeeId]);
   const feedbackEntries = feedbackTrackers.flatMap((tracker) =>
     (tracker.entries || []).map((entry) => ({
       ...entry,
@@ -975,7 +965,11 @@ export default function QualityManagementWorkspace({ tab }) {
           uploadForm,
         );
       } else {
-        await uploadQualityCampaignFile({ ...uploadForm, file: upload });
+        await uploadQualityCampaignFile({
+          ...uploadForm,
+          existingCampaignId: selectedFileId || undefined,
+          file: upload,
+        });
       }
       setUpload(null);
       setSelectedCampaignHandoffId("");
@@ -983,6 +977,46 @@ export default function QualityManagementWorkspace({ tab }) {
     }, selectedCampaignHandoffId
       ? "Campaign created from the received SME file."
       : "Campaign file uploaded.");
+  };
+
+  const handleRenameCampaign = (file) => {
+    setCampaignEdit({
+      fileId: file._id,
+      campaignName: file.campaignName || "",
+      campaignType: file.campaignType || "database",
+      campaignKinds: file.campaignKinds?.length
+        ? file.campaignKinds
+        : [file.campaignKind].filter(Boolean),
+      priority: file.priority || "normal",
+    });
+  };
+
+  const handleSaveCampaignEdit = async (event) => {
+    event.preventDefault();
+    if (!campaignEdit?.campaignName.trim()) {
+      toast.error("Campaign name is required.");
+      return;
+    }
+    if (!campaignEdit.campaignKinds.length) {
+      toast.error("Choose at least one work type.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await renameQualityCampaign(campaignEdit.fileId, {
+        campaignName: campaignEdit.campaignName.trim(),
+        campaignType: campaignEdit.campaignType,
+        campaignKinds: campaignEdit.campaignKinds,
+        priority: campaignEdit.priority,
+      });
+      setCampaignEdit(null);
+      toast.success("Campaign details updated.");
+      await refresh();
+    } catch (error) {
+      toast.error(error.response?.data?.message || "Unable to update campaign details.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleDownloadCampaignHandoff = async (handoff) => {
@@ -1125,7 +1159,9 @@ export default function QualityManagementWorkspace({ tab }) {
             (item) => item.fileType === fileType,
           )
         : assignment.auditFileUploads?.at(-1);
-      link.download = upload?.originalName || "quality-audit.xlsx";
+      link.download = assignment.reviewGroupCount
+        ? `${assignment.fileId?.campaignName || "Campaign"} - combined ${fileType || "audit"}.xlsx`
+        : upload?.originalName || "quality-audit.xlsx";
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -1136,6 +1172,30 @@ export default function QualityManagementWorkspace({ tab }) {
     } catch (error) {
       toast.error(error.response?.data?.message || "Unable to download the completed audit workbook.");
     }
+  };
+
+  const handleUploadSeniorRpf = (event) => {
+    event.preventDefault();
+    if (!selectedAssignment || !seniorRpfFile) {
+      toast.error("Choose the updated combined RPF workbook.");
+      return;
+    }
+    run(async () => {
+      await uploadQualitySeniorReviewRpf(selectedAssignment._id, seniorRpfFile);
+      setSeniorRpfFile(null);
+    }, "Updated combined RPF uploaded.");
+  };
+
+  const handleUploadManagerRpf = (event) => {
+    event.preventDefault();
+    if (!selectedAssignment || !managerRpfFile) {
+      toast.error("Choose the updated combined RPF workbook.");
+      return;
+    }
+    run(async () => {
+      await uploadQualityManagerReviewRpf(selectedAssignment._id, managerRpfFile);
+      setManagerRpfFile(null);
+    }, "Updated combined RPF uploaded.");
   };
 
   const handleViewAuditRows = async (fileType) => {
@@ -1169,7 +1229,7 @@ export default function QualityManagementWorkspace({ tab }) {
         await submitQualityAssignment(selectedAssignment._id, workForm);
         setWorkForm({ qaCommentFile: null, rpfFile: null });
       },
-      "Completed workbook uploaded for Senior QA review.",
+      "Both workbooks uploaded. Combined Senior QA review opens after all assigned analysts submit.",
     );
   };
 
@@ -1283,12 +1343,36 @@ export default function QualityManagementWorkspace({ tab }) {
 
   const handleCreateIssue = (event) => {
     event.preventDefault();
+    if (
+      issueForm.campaigns.some(
+        (campaign) =>
+          !String(campaign.description || "").trim() ||
+          (issueForm.type === "accuracy" &&
+            (!campaign.leadCount || !campaign.errorCount)),
+      )
+    ) {
+      toast.error("Complete the description and audit counts for every selected campaign.");
+      return;
+    }
     run(async () => {
       await createQualityIssue({
         ...issueForm,
+        campaigns: issueForm.campaigns.map((campaign) => ({
+          ...campaign,
+          leadCount: campaign.leadCount || "0",
+          errorCount: campaign.errorCount || "0",
+        })),
         fileId: issueForm.fileId || undefined,
       });
-      setIssueForm((current) => ({ ...current, description: "", errorCount: "0" }));
+      setIssueForm((current) => ({
+        ...current,
+        fileId: "",
+        assignmentId: "",
+        campaigns: [],
+        escalationType: "none",
+        errorCount: "0",
+        description: "",
+      }));
     }, "Issue recorded for manager validation.");
   };
 
@@ -1310,6 +1394,20 @@ export default function QualityManagementWorkspace({ tab }) {
 
   const handleSubmitFeedbackEntry = (event) => {
     event.preventDefault();
+    if (!feedbackEntryForm.resourceId || !feedbackEntryForm.campaigns.length) {
+      toast.error("Choose an Operation user and at least one campaign.");
+      return;
+    }
+    if (
+      feedbackEntryForm.campaigns.some(
+        (campaign) =>
+          !campaign.feedbackDate ||
+          !String(campaign.feedback || "").trim(),
+      )
+    ) {
+      toast.error("Enter a feedback date and description for each selected campaign.");
+      return;
+    }
     run(
       async () => {
         await submitQualityFeedbackEntry({
@@ -1321,8 +1419,7 @@ export default function QualityManagementWorkspace({ tab }) {
         });
         setFeedbackEntryForm((current) => ({
           ...current,
-          feedback: "",
-          fileId: "",
+          campaigns: [],
         }));
       },
       "RA feedback submitted for manager validation.",
@@ -1418,6 +1515,74 @@ export default function QualityManagementWorkspace({ tab }) {
     });
   };
 
+  const handleSaveManagerPoints = async (score) => {
+    const employeeId = String(score.employeeId?._id || score.employeeId);
+    const managerPoints = Number(
+      qualityManagerPointsDraft[employeeId] ?? score.managerPoints ?? 0,
+    );
+    const learningPercentage = Number(
+      qualityManagerPointsDraft[`${employeeId}-learning`] ??
+      score.learningPercentage ??
+      100,
+    );
+    const teamSatisfactionPercentage = Number(
+      qualityManagerPointsDraft[`${employeeId}-team-satisfaction`] ??
+      score.teamSatisfactionPercentage ??
+      0,
+    );
+    const engagementActivitiesPercentage = Number(
+      qualityManagerPointsDraft[`${employeeId}-engagement-activities`] ??
+      score.engagementActivitiesPercentage ??
+      0,
+    );
+    const reportingQualityChecklist =
+      qualityManagerPointsDraft[`${employeeId}-reporting-checklist`] ??
+      score.reportingQualityChecklist ??
+      {};
+    const managerPointsLimit =
+      settings?.designations?.find(
+        (config) => config.designation === score.designation,
+      )?.kpiManagerPoints ?? 5;
+    if (
+      !Number.isFinite(managerPoints) ||
+      managerPoints < 0 ||
+      managerPoints > managerPointsLimit
+    ) {
+      toast.error(`Manager points must be between 0 and ${managerPointsLimit}.`);
+      return;
+    }
+    if (
+      [teamSatisfactionPercentage, engagementActivitiesPercentage].some(
+        (value) => !Number.isFinite(value) || value < 0 || value > 100,
+      )
+    ) {
+      toast.error("Team satisfaction and engagement activities must be between 0 and 100%.");
+      return;
+    }
+    run(
+      async () => {
+        await saveQualityManagerPoints(employeeId, {
+          month: period.month,
+          year: period.year,
+          managerPoints,
+          learningPercentage,
+          teamSatisfactionPercentage,
+          engagementActivitiesPercentage,
+          reportingQualityChecklist: {
+            clarityOfComments: reportingQualityChecklist.clarityOfComments === true,
+            properRca: reportingQualityChecklist.properRca === true,
+            completenessOfFields:
+              reportingQualityChecklist.completenessOfFields === true,
+            correctErrorCategorization:
+              reportingQualityChecklist.correctErrorCategorization === true,
+          },
+        });
+        await loadScores();
+      },
+      "Appraisal inputs saved.",
+    );
+  };
+
   const fileColumns = useMemo(() => [
     { key: "campaignName", name: "Campaign", width: 190 },
     { key: "campaignKind", name: "Type", width: 90 },
@@ -1426,10 +1591,29 @@ export default function QualityManagementWorkspace({ tab }) {
     { key: "priority", name: "Priority", width: 100 },
     {
       key: "owner",
-      name: "Primary QA",
-      width: 170,
+      name: "Quality analysts",
+      width: 220,
       getValue: (row) => personName(row.primaryAssignmentId?.employeeId),
-      renderCell: ({ row }) => personName(row.primaryAssignmentId?.employeeId),
+      renderCell: ({ row }) => {
+        const currentAssignments = (row.assignmentSummaries || []).filter(
+          (assignment) => !["reassigned", "cancelled", "approved"].includes(assignment.status),
+        );
+        const visibleAssignments = currentAssignments.length
+          ? currentAssignments
+          : row.assignmentSummaries || [];
+        return visibleAssignments.length ? (
+          <div className="space-y-1">
+            {visibleAssignments.map((assignment) => (
+              <p key={assignment._id}>
+                {personName(assignment.employeeId)}
+                <span className="text-xs text-slate-500">
+                  {" "}· {formatNumber(assignment.assignedLeadCount ?? row.leadCount)} leads
+                </span>
+              </p>
+            ))}
+          </div>
+        ) : personName(row.primaryAssignmentId?.employeeId);
+      },
     },
     { key: "status", name: "Status", width: 120, getValue: (row) => row.status, renderCell: ({ row }) => <StatusBadge value={row.status} /> },
     { key: "createdAt", name: "Uploaded", width: 170, renderCell: ({ row }) => dateTime(row.createdAt) },
@@ -1460,7 +1644,8 @@ export default function QualityManagementWorkspace({ tab }) {
       name: "File history",
       width: 125,
       renderCell: ({ row }) => {
-        const primaryAssignmentId = referenceId(row.primaryAssignmentId);
+        const primaryAssignmentId =
+          referenceId(row.primaryAssignmentId) || row.assignmentSummaries?.[0]?._id;
         return primaryAssignmentId ? (
           <button
             type="button"
@@ -1477,7 +1662,24 @@ export default function QualityManagementWorkspace({ tab }) {
         );
       },
     },
-    ...(manager ? [{
+    {
+      key: "editCampaign",
+      name: "Campaign details",
+      width: 150,
+      renderCell: ({ row }) =>
+        manager || seniorReviewer ? (
+          <button
+          type="button"
+          onClick={() => handleRenameCampaign(row)}
+          className="rounded-md bg-slate-100 px-2 py-1 font-semibold text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+        >
+          Edit details
+        </button>
+        ) : (
+          <span className="text-slate-400">—</span>
+        ),
+    },
+    ...(manager || seniorReviewer ? [{
       key: "assign",
       name: "Assign",
       width: 110,
@@ -1494,7 +1696,7 @@ export default function QualityManagementWorkspace({ tab }) {
         </button>
       ),
     }] : []),
-  ], [manager]);
+  ], [manager, seniorReviewer]);
 
   const updateDesignation = (index, key, value) => {
     setSettings((current) => ({
@@ -1617,6 +1819,18 @@ export default function QualityManagementWorkspace({ tab }) {
   const numberOfFiles = Number(overview.files) || 0;
   const lastDayOfPeriod = new Date(period.year, period.month, 0).getDate();
   const displayName = user?.name || user?.username || user?.email || "Quality team";
+  const monthAssignments = assignments.filter((assignment) =>
+    isInReportingMonth(assignment.assignedAt, period.month, period.year),
+  );
+  const monthTasks = tasks.filter((task) =>
+    isInReportingMonth(task.assignedAt, period.month, period.year),
+  );
+  const monthIssues = issues.filter((issue) =>
+    isInReportingMonth(issue.createdAt, period.month, period.year),
+  );
+  const monthFiles = files.filter((file) =>
+    isInReportingMonth(file.createdAt, period.month, period.year),
+  );
 
     const workspace = {
     BadgeCheck,
@@ -1628,6 +1842,7 @@ export default function QualityManagementWorkspace({ tab }) {
     Panel,
     QualityDataGrid,
     RefreshCw,
+    ReactSelect,
     Select,
     Settings,
     StatusBadge,
@@ -1640,7 +1855,7 @@ export default function QualityManagementWorkspace({ tab }) {
     allocatedLeadCount,
     approvedExtensionHours,
     assignmentForm,
-    assignments,
+    assignments: monthAssignments,
     auditRowData,
     busy,
     campaignHandoffs,
@@ -1662,7 +1877,7 @@ export default function QualityManagementWorkspace({ tab }) {
     feedbackTrackerForm,
     feedbackTrackers,
     fileColumns,
-    files,
+    files: monthFiles,
     formatActiveElapsed,
     formatAssignedToCompleted,
     formatAuditUploadResult,
@@ -1677,9 +1892,12 @@ export default function QualityManagementWorkspace({ tab }) {
     handleCreateTask,
     handleDownload,
     handleDownloadAudit,
+    handleUploadManagerRpf,
     handleDownloadCampaignHandoff,
+    handleRenameCampaign,
     handleDownloadNewsletter,
     handleFinalize,
+    handleSaveManagerPoints,
     handleNewsletterUpload,
     handlePauseAssignment,
     handlePauseSeniorReview,
@@ -1691,6 +1909,7 @@ export default function QualityManagementWorkspace({ tab }) {
     handleReviewFeedbackEntry,
     handleSaveFeedbackTracker,
     handleSubmitAssignment,
+    handleUploadSeniorRpf,
     handleSubmitFeedbackEntry,
     handleUpload,
     handleViewAuditRows,
@@ -1698,7 +1917,7 @@ export default function QualityManagementWorkspace({ tab }) {
     isCampaignFullyAssigned,
     isInReportingMonth,
     issueForm,
-    issues,
+    issues: monthIssues,
     lastDayOfPeriod,
     leadSelectionCount,
     loadFeedback,
@@ -1740,6 +1959,10 @@ export default function QualityManagementWorkspace({ tab }) {
     scores,
     selectedAssignment,
     selectedAssignmentId,
+    managerRpfFile,
+    setManagerRpfFile,
+    seniorRpfFile,
+    setSeniorRpfFile,
     selectedCampaignHandoffId,
     selectedFile,
     selectedFileId,
@@ -1759,6 +1982,8 @@ export default function QualityManagementWorkspace({ tab }) {
     setNewsletterForm,
     setPauseReason,
     setPeriod,
+    qualityManagerPointsDraft,
+    setQualityManagerPointsDraft,
     setPreviewData,
     setPreviewFile,
     setPreviewOffset,
@@ -1786,7 +2011,7 @@ export default function QualityManagementWorkspace({ tab }) {
     taskForm,
     taskPauseReason,
     taskWorkForm,
-    tasks,
+    tasks: monthTasks,
     toast,
     updateAccuracyTier,
     updateDesignation,
@@ -1838,6 +2063,42 @@ return (
         ))}
       </div>
 
+      <div className="flex flex-wrap items-end justify-between gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div>
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">Reporting period</p>
+          <p className="mt-1 text-sm font-semibold text-slate-900 dark:text-white">
+            {new Date(period.year, period.month - 1, 1).toLocaleString("en", { month: "long" })} {period.year}
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-3">
+          <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+            Month
+            <select
+              value={period.month}
+              onChange={(event) => setPeriod((current) => ({ ...current, month: Number(event.target.value) }))}
+              className="min-h-10 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            >
+              {Array.from({ length: 12 }, (_, index) => (
+                <option key={index + 1} value={index + 1}>
+                  {new Date(2025, index, 1).toLocaleString("en", { month: "long" })}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="grid gap-1 text-xs font-semibold text-slate-600 dark:text-slate-300">
+            Year
+            <input
+              type="number"
+              min="2000"
+              max="2100"
+              value={period.year}
+              onChange={(event) => setPeriod((current) => ({ ...current, year: Number(event.target.value) }))}
+              className="min-h-10 w-28 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
+            />
+          </label>
+        </div>
+      </div>
+
       {tab === "files" && <QualityManagementFilesTab workspace={workspace} />}
 
       {tab === "assignments" && <QualityManagementAssignmentsTab workspace={workspace} />}
@@ -1854,6 +2115,105 @@ return (
 
       {tab === "settings" && manager && settings && <QualityManagementSettingsTab workspace={workspace} />}
       {tab === "settings" && manager && !settings && <EmptyState>Loading Quality settings…</EmptyState>}
+      {campaignEdit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4">
+          <form
+            onSubmit={handleSaveCampaignEdit}
+            className="w-full max-w-2xl space-y-4 rounded-2xl bg-white p-6 shadow-2xl dark:bg-slate-900"
+          >
+            <div>
+              <h2 className="text-xl font-bold text-slate-900 dark:text-white">Edit campaign details</h2>
+              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                Changes apply to every workbook in this campaign.
+              </p>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <label className="grid gap-1.5 text-sm font-medium sm:col-span-2">
+                Campaign name
+                <input
+                  required
+                  value={campaignEdit.campaignName}
+                  onChange={(event) =>
+                    setCampaignEdit((current) => ({
+                      ...current,
+                      campaignName: event.target.value,
+                    }))
+                  }
+                  className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </label>
+              <label className="grid gap-1.5 text-sm font-medium">
+                Campaign type
+                <select
+                  value={campaignEdit.campaignType}
+                  onChange={(event) =>
+                    setCampaignEdit((current) => ({
+                      ...current,
+                      campaignType: event.target.value,
+                    }))
+                  }
+                  className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="database">Database</option>
+                  <option value="day-to-day">Day-to-day</option>
+                </select>
+              </label>
+              <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+                Work type
+                <ReactSelect
+                  isMulti
+                  closeMenuOnSelect={false}
+                  options={CAMPAIGN_WORK_TYPES}
+                  value={CAMPAIGN_WORK_TYPES.filter((option) =>
+                    campaignEdit.campaignKinds.includes(option.value),
+                  )}
+                  onChange={(selected) =>
+                    setCampaignEdit((current) => ({
+                      ...current,
+                      campaignKinds: (selected || []).map((option) => option.value),
+                    }))
+                  }
+                  classNamePrefix="campaign-work-type"
+                />
+              </label>
+              <label className="grid gap-1.5 text-sm font-medium">
+                Priority
+                <select
+                  value={campaignEdit.priority}
+                  onChange={(event) =>
+                    setCampaignEdit((current) => ({
+                      ...current,
+                      priority: event.target.value,
+                    }))
+                  }
+                  className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                >
+                  <option value="normal">Normal</option>
+                  <option value="high">High</option>
+                  <option value="urgent">Urgent</option>
+                </select>
+              </label>
+            </div>
+            <div className="flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => setCampaignEdit(null)}
+                disabled={busy}
+                className="min-h-10 rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold dark:border-slate-700"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={busy}
+                className="min-h-10 rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+              >
+                {busy ? "Saving…" : "Save changes"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

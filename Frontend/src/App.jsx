@@ -35,7 +35,6 @@ import EmailMarketingProductivity from "./pages/EmailMarketingProductivity";
 import QualityConsolePage from "./pages/QualityConsolePage";
 import QualityManagementPage from "./pages/QualityManagementPage";
 import QualityRectificationPage from "./pages/QualityRectificationPage";
-import QualityCampaignHandoffPage from "./pages/QualityCampaignHandoffPage";
 import ResearchAnalystFeedbackPage from "./pages/ResearchAnalystFeedbackPage";
 
 const getLandingPath = (user) => {
@@ -248,19 +247,6 @@ export default function App() {
               allowedRoles={["Admin"]}
             >
               <QualityRectificationPage />
-            </ProtectedRoute>
-          }
-        />
-        <Route
-          path="/quality-campaign-handoff"
-          element={
-            <ProtectedRoute
-              resource="qualityManagement"
-              designations={["Assistant Manager – Quality"]}
-              teamPermissionDesignation="Assistant Manager – Quality"
-              allowedRoles={["Admin"]}
-            >
-              <QualityCampaignHandoffPage />
             </ProtectedRoute>
           }
         />

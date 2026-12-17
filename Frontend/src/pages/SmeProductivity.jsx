@@ -403,7 +403,7 @@ export default function SmeProductivity() {
                 <p className="mt-1 text-xl font-bold text-slate-900 dark:text-white">{formatNumber(score.deliveryIncentivePoints)} / 8</p>
               </div>
               <p className="max-w-sm text-xs text-slate-500 dark:text-slate-400">
-                Calculated from files sent for Quality inspection: {formatNumber(score.deliveryOnTimeCount)} sent before 12:00 PM EST (10:30 PM IST) / {formatNumber(score.deliveryTaskCount)} total files this month. Supervision uses finalized monthly scores from direct-report Research Analysts/Senior Research Analysts who have completed at least six months of service. {formatNumber(score.supervisedTeamCount)} eligible team member(s); {formatNumber(score.missedTeamTargetCount)} missed target(s).
+                Delivery KPI = on-time files ÷ total files × 6; delivery incentive = on-time files ÷ total files × 8. On-time files are sent by 12:00 AM IST (midnight): {formatNumber(score.deliveryOnTimeCount)} / {formatNumber(score.deliveryTaskCount)} files this month. Supervision uses finalized monthly scores from direct-report Research Analysts/Senior Research Analysts who have completed at least six months of service. {formatNumber(score.supervisedTeamCount)} eligible team member(s); {formatNumber(score.missedTeamTargetCount)} missed target(s).
               </p>
             </div>
           )}

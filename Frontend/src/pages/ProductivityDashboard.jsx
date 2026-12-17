@@ -210,6 +210,15 @@ const getFiniteNumber = (value) => {
   return Number.isFinite(parsed) ? parsed : null;
 };
 
+const formatQualityCategory = (points, percentage, maximum) => {
+  const pointValue = getFiniteNumber(points) ?? 0;
+  const maxValue = getFiniteNumber(maximum);
+  const percentageValue =
+    getFiniteNumber(percentage) ??
+    (maxValue > 0 ? (pointValue / maxValue) * 100 : 0);
+  return `${formatNumber(pointValue)} pts · ${formatNumber(percentageValue)}%`;
+};
+
 const formatNumber = (value) => {
   const number = getFiniteNumber(value);
 
@@ -612,7 +621,24 @@ function EmployeePerformanceCard({
     String(designation).trim().toLowerCase() ===
     "subject matter expert (sme)";
   const isQualityAnalyst =
-    String(designation).trim() === "Quality Analyst";
+    ["Quality Analyst", "Senior Quality Analyst"].includes(
+      String(designation).trim(),
+    );
+  const cardKpiPoints =
+    isQualityAnalyst && qualityScore
+      ? qualityScore.kpiPoints
+      : record.totalScore;
+  const cardIncentivePoints =
+    isQualityAnalyst && qualityScore
+      ? qualityScore.incentivePoints
+      : record.finalPoints;
+  const qualityComponents = qualityScore?.metrics?.components || {};
+  const qualityIncentiveComponents =
+    qualityScore?.metrics?.incentiveComponents || {};
+  const qualityMetrics = qualityScore?.metrics || {};
+  const qualitySnapshot = qualityScore?.formulaSnapshot || {};
+  const qualityCategory = (points, percentage, maximum) =>
+    formatQualityCategory(points, percentage, maximum);
   const managerPointMaximum =
     Number(record.pointSetting?.kpiPoints?.manager ?? 5);
   const learningPointMaximum =
@@ -752,18 +778,12 @@ function EmployeePerformanceCard({
           : "text-indigo-700 dark:text-indigo-200"
       }`}
     >
-      {formatNumber(record.totalScore)}
+      {formatNumber(cardKpiPoints)}
     </p>
 
     <p className="mt-1 text-[10px] font-bold text-slate-600 dark:text-slate-300">
-      Incentive Final Points: {formatNumber(record.finalPoints)}
+      Incentive Final Points: {formatNumber(cardIncentivePoints)}
     </p>
-    {isQualityAnalyst && qualityScore && (
-      <p className="mt-1 text-[10px] font-bold text-slate-600 dark:text-slate-300">
-        Quality KPI: {formatNumber(qualityScore.kpiPoints)} / 100 ·
-        Quality Incentive: {formatNumber(qualityScore.incentivePoints)} / 100
-      </p>
-    )}
 
     <div className="mt-1 flex items-center justify-end gap-1.5">
       <span
@@ -837,26 +857,6 @@ function EmployeePerformanceCard({
                 value: formatNumber(netDays),
               },
               {
-                label: "Overall CDQA",
-                value: formatNumber(
-                  record.convertedProductivity ?? record.cdqaCount
-                ),
-              },
-              {
-                label: "Productivity",
-                value:
-                  productivityPercentage == null
-                    ? "N/A"
-                    : `${formatNumber(productivityPercentage)}%`,
-              },
-              {
-                label: "Quality",
-                value:
-                  record.qualityPercentage == null
-                    ? "N/A"
-                    : `${formatNumber(record.qualityPercentage)}%`,
-              },
-              {
                 label: "Attendance",
                 value:
                   attendancePercentage == null
@@ -866,12 +866,170 @@ function EmployeePerformanceCard({
               ...(isQualityAnalyst && qualityScore
                 ? [
                     {
-                      label: "Quality Analyst KPI",
-                      value: `${formatNumber(qualityScore.kpiPoints)} / 100`,
+                      label: "Delivery KPI",
+                      value: qualityCategory(
+                        qualityComponents.delivery,
+                        qualityMetrics.deliveryPercentage,
+                        qualitySnapshot.kpiDeliveryPoints,
+                      ),
                     },
                     {
-                      label: "Quality Incentive points",
-                      value: `${formatNumber(qualityScore.incentivePoints)} / 100`,
+                      label: "Accuracy KPI",
+                      value: qualityCategory(
+                        qualityComponents.accuracy,
+                        qualityMetrics.scoredAccuracyPercentage,
+                        qualitySnapshot.kpiAccuracyPoints,
+                      ),
+                    },
+                    ...(isQualityAnalyst
+                      ? [
+                          {
+                            label: "Client escalation KPI",
+                            value: qualityCategory(
+                              qualityComponents.clientEscalation,
+                              qualitySnapshot.kpiEscalationPoints
+                                ? (qualityComponents.clientEscalation /
+                                    qualitySnapshot.kpiEscalationPoints) *
+                                    100
+                                : 0,
+                              qualitySnapshot.kpiEscalationPoints,
+                            ),
+                          },
+                        ]
+                      : []),
+                    {
+                      label: "Ad-hoc KPI",
+                      value: qualityCategory(
+                        qualityComponents.adHocTasks,
+                        qualityMetrics.adhocPercentage,
+                        qualitySnapshot.kpiAdHocPoints,
+                      ),
+                    },
+                    {
+                      label:
+                        String(designation).trim() === "Senior Quality Analyst"
+                          ? "Error rate KPI"
+                          : "Quality operational impact KPI",
+                      value: qualityCategory(
+                        String(designation).trim() === "Senior Quality Analyst"
+                          ? qualityComponents.errorRate
+                          : qualityComponents.qualityOperationalImpact,
+                        String(designation).trim() === "Senior Quality Analyst"
+                          ? qualityMetrics.auditedLeads
+                            ? Math.max(
+                                0,
+                                100 -
+                                  (qualityMetrics.confirmedErrors /
+                                    qualityMetrics.auditedLeads) *
+                                    100,
+                              )
+                            : 0
+                          : 100,
+                        String(designation).trim() === "Senior Quality Analyst"
+                          ? qualitySnapshot.kpiErrorRatePoints
+                          : qualitySnapshot.kpiQualityOperationalImpactPoints,
+                      ),
+                    },
+                    {
+                      label:
+                        String(designation).trim() === "Senior Quality Analyst"
+                          ? "Team morale KPI"
+                          : "RA feedback KPI",
+                      value: qualityCategory(
+                        String(designation).trim() === "Senior Quality Analyst"
+                          ? qualityComponents.teamMorale
+                          : qualityComponents.raFeedback,
+                        String(designation).trim() === "Senior Quality Analyst"
+                          ? 100
+                          : qualityScore.metrics?.feedbackKpi?.maxPoints
+                            ? (qualityScore.metrics.feedbackKpi.points /
+                                qualityScore.metrics.feedbackKpi.maxPoints) *
+                              100
+                            : 0,
+                        String(designation).trim() === "Senior Quality Analyst"
+                          ? qualitySnapshot.kpiTeamMoralePoints
+                          : qualitySnapshot.kpiRaFeedbackPoints,
+                      ),
+                    },
+                    {
+                      label: "Learning KPI",
+                      value: qualityCategory(
+                        qualityComponents.learning,
+                        qualityMetrics.learningPercentage ?? 100,
+                        qualitySnapshot.kpiLearningPoints,
+                      ),
+                    },
+                    {
+                      label: "Attendance KPI",
+                      value: qualityCategory(
+                        qualityComponents.attendance,
+                        qualityMetrics.attendancePercentage,
+                        qualitySnapshot.kpiAttendancePoints,
+                      ),
+                    },
+                    {
+                      label: "Manager KPI",
+                      value: qualityCategory(
+                        qualityComponents.manager,
+                        100,
+                        qualitySnapshot.kpiManagerPoints,
+                      ),
+                    },
+                    {
+                      label: "Incentive delivery",
+                      value: qualityCategory(
+                        qualityIncentiveComponents.delivery,
+                        qualityMetrics.deliveryPercentage,
+                        qualitySnapshot.incentiveDeliveryPoints,
+                      ),
+                    },
+                    {
+                      label: "Incentive accuracy",
+                      value: qualityCategory(
+                        qualityIncentiveComponents.accuracy,
+                        qualityMetrics.scoredAccuracyPercentage,
+                        qualitySnapshot.incentiveAccuracyPoints,
+                      ),
+                    },
+                    ...(isQualityAnalyst
+                      ? [
+                          {
+                            label: "Incentive client escalation",
+                            value: qualityCategory(
+                              qualityIncentiveComponents.clientEscalation,
+                              qualitySnapshot.incentiveEscalationPoints
+                                ? (qualityIncentiveComponents.clientEscalation /
+                                    qualitySnapshot.incentiveEscalationPoints) *
+                                    100
+                                : 0,
+                              qualitySnapshot.incentiveEscalationPoints,
+                            ),
+                          },
+                        ]
+                      : []),
+                    {
+                      label: "Incentive ad-hoc",
+                      value: qualityCategory(
+                        qualityIncentiveComponents.adHocTasks,
+                        qualityMetrics.adhocPercentage,
+                        qualitySnapshot.incentiveAdHocPoints,
+                      ),
+                    },
+                    {
+                      label: "Incentive file auditing",
+                      value: qualityCategory(
+                        qualityIncentiveComponents.fileAuditing,
+                        qualityMetrics.auditPercentage,
+                        qualitySnapshot.incentiveAuditPoints,
+                      ),
+                    },
+                    {
+                      label: "Incentive attendance",
+                      value: qualityCategory(
+                        qualityIncentiveComponents.attendance,
+                        qualityMetrics.attendancePercentage,
+                        qualitySnapshot.incentiveAttendancePoints,
+                      ),
                     },
                   ]
                 : []),
@@ -889,7 +1047,7 @@ function EmployeePerformanceCard({
                       value:
                         getSmeDeliveryPercentage(record) == null
                           ? "N/A"
-                          : `${formatNumber(getSmeDeliveryPercentage(record))}% · ${formatNumber(record.deliveryOnTimeCount)} / ${formatNumber(record.deliveryTaskCount)} before 12 PM EST`,
+                          : `${formatNumber(record.deliveryKpiPoints)} / 6 KPI points · ${formatNumber(record.deliveryOnTimeCount)} / ${formatNumber(record.deliveryTaskCount)} by 12:00 AM IST`,
                     },
                     {
                       label: "Ad-hoc tasks",
@@ -1126,18 +1284,6 @@ function EmployeePerformanceCard({
               ["Date of Joining", formatDateOfJoining(record.dateOfJoining)],
               ["Completed tenure", completedTenure],
               ["Monthly incentive", formatCurrency(record.monthlyIncentive)],
-              [
-                "Productivity",
-                productivityPercentage == null
-                  ? "N/A"
-                  : `${formatNumber(productivityPercentage)}%`,
-              ],
-              [
-                "Quality",
-                record.qualityPercentage == null
-                  ? "N/A"
-                  : `${formatNumber(record.qualityPercentage)}%`,
-              ],
               ...(isEmailMarketingKpi
                 ? [
                     [
@@ -1158,7 +1304,7 @@ function EmployeePerformanceCard({
                     ],
                     [
                       "Deliveries",
-                      `${getSmeDeliveryPercentage(record) == null ? "N/A" : `${formatNumber(getSmeDeliveryPercentage(record))}%`} (${formatNumber(record.incentiveDeliveryPoints)} / 8 points) · ${formatNumber(record.deliveryOnTimeCount)} / ${formatNumber(record.deliveryTaskCount)} before 12 PM EST`,
+                      `${getSmeDeliveryPercentage(record) == null ? "N/A" : `${formatNumber(getSmeDeliveryPercentage(record))}%`} (${formatNumber(record.incentiveDeliveryPoints)} / 8 points) · ${formatNumber(record.deliveryOnTimeCount)} / ${formatNumber(record.deliveryTaskCount)} by 12:00 AM IST`,
                     ],
                   ]
                 : []),
@@ -1170,14 +1316,58 @@ function EmployeePerformanceCard({
               ],
               ...(isQualityAnalyst && qualityScore
                 ? [
-                    ["Quality Analyst KPI", `${formatNumber(qualityScore.kpiPoints)} / 100`],
-                    ["Quality incentive points", `${formatNumber(qualityScore.incentivePoints)} / 100`],
+                    ["Quality KPI", `${formatNumber(qualityScore.kpiPoints)} / 100`],
+                    ["Quality incentive KPI", `${formatNumber(qualityScore.incentivePoints)} / 100`],
+                    [
+                      "Incentive delivery",
+                      qualityCategory(
+                        qualityIncentiveComponents.delivery,
+                        qualityMetrics.deliveryPercentage,
+                        qualitySnapshot.incentiveDeliveryPoints,
+                      ),
+                    ],
+                    [
+                      "Incentive accuracy",
+                      qualityCategory(
+                        qualityIncentiveComponents.accuracy,
+                        qualityMetrics.scoredAccuracyPercentage,
+                        qualitySnapshot.incentiveAccuracyPoints,
+                      ),
+                    ],
+                    [
+                      "Incentive ad-hoc",
+                      qualityCategory(
+                        qualityIncentiveComponents.adHocTasks,
+                        qualityMetrics.adhocPercentage,
+                        qualitySnapshot.incentiveAdHocPoints,
+                      ),
+                    ],
+                    [
+                      "Incentive file auditing",
+                      qualityCategory(
+                        qualityIncentiveComponents.fileAuditing,
+                        qualityMetrics.auditPercentage,
+                        qualitySnapshot.incentiveAuditPoints,
+                      ),
+                    ],
+                    [
+                      "Incentive attendance",
+                      qualityCategory(
+                        qualityIncentiveComponents.attendance,
+                        qualityMetrics.attendancePercentage,
+                        qualitySnapshot.incentiveAttendancePoints,
+                      ),
+                    ],
                     ["Quality incentive amount", formatCurrency(qualityScore.incentiveAmount)],
                   ]
                 : []),
               [
                 "Incentive final points",
-                formatNumber(record.finalPoints),
+                formatNumber(
+                  isQualityAnalyst && qualityScore
+                    ? qualityScore.incentivePoints
+                    : record.finalPoints,
+                ),
               ],
               [
                 "Minimum required points",
@@ -2176,103 +2366,6 @@ export function ProductivityDashboard() {
 />
         </div>
       </section>
-
-      {isQualityDepartmentSelected && canViewQualityManagement && (
-        <section className={`${cardClass} overflow-hidden`}>
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b border-slate-100 p-5 dark:border-slate-800">
-            <div>
-              <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                Quality Analyst performance
-              </h2>
-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                {monthLabel} {year} · Quality &amp; Performance team
-              </p>
-            </div>
-            <Link to="/quality-management" className={secondaryButton}>
-              Open Quality Management
-            </Link>
-          </div>
-
-          {qualityKpiLoading ? (
-            <p className="p-5 text-sm text-slate-500 dark:text-slate-400">
-              Loading Quality Analyst KPI information…
-            </p>
-          ) : qualityKpiError ? (
-            <p role="alert" className="p-5 text-sm text-rose-700 dark:text-rose-300">
-              Could not load Quality Analyst KPI information: {qualityKpiError}
-            </p>
-          ) : filteredQualityKpiRows.length === 0 ? (
-            <p className="p-5 text-sm text-slate-500 dark:text-slate-400">
-              No Quality Analyst scores match the selected employee filter.
-            </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="min-w-[1180px] w-full text-left text-xs">
-                <thead className="bg-slate-50 text-[10px] uppercase tracking-wide text-slate-500 dark:bg-slate-800 dark:text-slate-300">
-                  <tr>
-                    {[
-                      "Quality Analyst",
-                      "KPI points",
-                      "Incentive points",
-                      "RA feedback KPI",
-                      "Delivery on time",
-                      "Accuracy",
-                      "Confirmed escalations",
-                      "Validated ad-hoc tasks",
-                      "Audited leads",
-                      "Attendance",
-                      "Incentive",
-                      "Status",
-                    ].map((heading) => (
-                      <th key={heading} className="px-3 py-3">{heading}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {filteredQualityKpiRows.map((row) => {
-                    const employeeId = String(row.employeeId?._id || row.employeeId);
-                    const employee = employeesById.get(employeeId);
-                    const metrics = row.metrics || {};
-                    return (
-                      <tr key={employeeId} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                        <td className="px-3 py-3">
-                          <p className="font-semibold text-slate-900 dark:text-white">
-                            {row.employeeName || employee?.name || employee?.username || employee?.email || "Quality Analyst"}
-                          </p>
-                          <p className="mt-1 text-[10px] text-slate-500">{row.designation || employee?.designation}</p>
-                        </td>
-                        <td className="px-3 py-3 font-bold">{formatNumber(row.kpiPoints)} / 100</td>
-                        <td className="px-3 py-3">{formatNumber(row.incentivePoints)} / 100</td>
-                        <td className="px-3 py-3">
-                          {metrics.feedbackKpi
-                            ? `${formatNumber(metrics.feedbackKpi.points)} / ${formatNumber(metrics.feedbackKpi.maxPoints)} pts · ${formatNumber(metrics.feedbackKpi.feedbackGiven)}/${formatNumber(metrics.feedbackKpi.requiredFeedbacks)}`
-                            : "—"}
-                        </td>
-                        <td className="px-3 py-3">{formatNumber(metrics.onTimeFiles)} / {formatNumber(metrics.eligibleFiles)} · {formatNumber(metrics.deliveryPercentage)}%</td>
-                        <td className="px-3 py-3">{formatNumber(metrics.accuracyPercentage)}%</td>
-                        <td className="px-3 py-3">{formatNumber(metrics.confirmedEscalations)}</td>
-                        <td className="px-3 py-3">{formatNumber(metrics.completedAdHocTasks)}</td>
-                        <td className="px-3 py-3">{formatNumber(metrics.auditedLeads)} / {formatNumber(metrics.auditTarget)}</td>
-                        <td className="px-3 py-3">{formatNumber(metrics.attendancePercentage)}%</td>
-                        <td className="px-3 py-3">{formatCurrency(row.incentiveAmount)}</td>
-                        <td className="px-3 py-3">
-                          <span className={`rounded-full px-2 py-1 font-semibold ${
-                            row.finalized
-                              ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300"
-                              : "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"
-                          }`}>
-                            {row.finalized ? "Finalized" : "Draft"}
-                          </span>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      )}
 
       {/* ERRORS */}
 

@@ -3,6 +3,7 @@ import Abm from "../models/Abm.js";
 import { emitImportCompleted } from "../utils/importNotifications.js";
 import {
   getShiftDate,
+  isEmailMarketingUser,
   stampShiftUploadRecord,
 } from "../utils/shiftDate.js";
 import {
@@ -25,6 +26,7 @@ const ABM_FIELDS = [
   "disposition",
   "employeeCode",
   "employeeName",
+  "date",
 ];
 const HEADER_FIELDS = new Map([
   ["company", "companyName"],
@@ -35,6 +37,7 @@ const HEADER_FIELDS = new Map([
   ["employeecode", "employeeCode"],
   ["employeeid", "employeeCode"],
   ["employeename", "employeeName"],
+  ["date", "date"],
 ]);
 const normalizeHeader = (value) =>
   String(value ?? "")
@@ -85,10 +88,24 @@ const readCell = (cell) => {
   }
   return String(value).trim();
 };
+const parseDateValue = (raw) => {
+  if (raw instanceof Date) return Number.isNaN(raw.getTime()) ? null : raw;
+  if (typeof raw === "number") {
+    const date = new Date(Date.UTC(1899, 11, 30) + raw * 24 * 60 * 60 * 1000);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+  const value = String(raw ?? "").trim();
+  if (!value) return null;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? null : date;
+};
 const normalizeRecord = (source, req) => {
   const record = {};
   for (const field of ABM_FIELDS) {
-    record[field] = String(source[field] ?? "").trim();
+    record[field] =
+      field === "date"
+        ? parseDateValue(source[field])
+        : String(source[field] ?? "").trim();
   }
   if (!record.companyName && !record.domain) {
     throw new Error("Company Name or Domain is required.");
@@ -173,9 +190,13 @@ const duplicateDetails = ({ rowNumber, record, reason }) => ({
 export const createAbm = async (req, res, next) => {
   try {
     const uploadedAt = new Date();
+    const shiftDate = isEmailMarketingUser(req.user)
+      ? null
+      : getShiftDate(uploadedAt);
     const record = stampShiftUploadRecord(
       normalizeRecord(req.body || {}, req),
       uploadedAt,
+      shiftDate,
     );
     const existing = await findExisting([record]);
     const duplicate = checkAbmDuplicates([{ record }], existing)[0];
@@ -218,7 +239,9 @@ export const updateAbm = async (req, res, next) => {
       { ...current.toObject(), ...(req.body || {}) },
       req,
     );
-    const shiftDate = getShiftDate(editedAt);
+    const shiftDate = isEmailMarketingUser(req.user)
+      ? null
+      : getShiftDate(editedAt);
     if (shiftDate) {
       record.date = new Date(`${shiftDate}T00:00:00.000Z`);
     }
@@ -268,7 +291,9 @@ export const importAbmExcel = async (req, res, next) => {
     return res.status(400).json({ message: "Choose an .xlsx file to import." });
   }
   const uploadedAt = new Date();
-  const shiftDate = getShiftDate(uploadedAt);
+  const shiftDate = isEmailMarketingUser(req.user)
+    ? null
+    : getShiftDate(uploadedAt);
 
   const workbook = new ExcelJS.Workbook();
   try {

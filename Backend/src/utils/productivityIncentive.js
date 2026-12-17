@@ -1,9 +1,15 @@
 const INCENTIVE_AMOUNTS_BY_DESIGNATION = new Map([
+  ["quality analyst", 5000],
+  ["senior quality analyst", 5000],
   ["research analyst", 5000],
   ["senior research analyst", 5000],
   ["email marketing executive", 5000],
   ["lead generation executive", 5000],
   ["subject matter expert (sme)", 7000],
+]);
+const THREE_MONTH_TENURE_DESIGNATIONS = new Set([
+  "quality analyst",
+  "senior quality analyst",
 ]);
 const INCENTIVE_THRESHOLD = 79.99;
 import { isSmeDesignation } from "./smeKpi.js";
@@ -173,6 +179,11 @@ export const calculateMonthlyIncentive = ({
   const monthlyIncentive =
     INCENTIVE_AMOUNTS_BY_DESIGNATION.get(normalizedDesignation) || 0;
   const isEligibleDesignation = monthlyIncentive > 0;
+  const minimumCompletedMonths = THREE_MONTH_TENURE_DESIGNATIONS.has(
+    normalizedDesignation,
+  )
+    ? 3
+    : 6;
   const incentiveThreshold = INCENTIVE_THRESHOLD;
   const incentiveMonth = `${year}-${String(month).padStart(2, "0")}`;
   const monthEnd = new Date(Date.UTC(year, month, 0));
@@ -191,9 +202,9 @@ export const calculateMonthlyIncentive = ({
   } else if (incentiveCompletedMonths == null) {
     incentiveEligibilityReason =
       "A valid Date of Joining is required for this incentive month.";
-  } else if (incentiveCompletedMonths < 6) {
+  } else if (incentiveCompletedMonths < minimumCompletedMonths) {
     incentiveEligibilityReason =
-      "Minimum 6 months of completed service required.";
+      `Minimum ${minimumCompletedMonths} months of completed service required.`;
   } else if (!validFinalPoints) {
     incentiveEligibilityReason = "Final Points are not available.";
   } else if (finalPointValue < incentiveThreshold) {

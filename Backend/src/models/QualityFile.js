@@ -4,6 +4,12 @@ const qualityFileSchema = new mongoose.Schema(
   {
     campaignName: { type: String, required: true, trim: true },
     campaignKey: { type: String, required: true, trim: true, lowercase: true },
+    campaignId: {
+      type: String,
+      trim: true,
+      index: true,
+      default: null,
+    },
     campaignDate: { type: Date, default: null },
     campaignType: {
       type: String,
@@ -11,6 +17,11 @@ const qualityFileSchema = new mongoose.Schema(
       required: true,
     },
     campaignKind: { type: String, enum: ["CD", "CDQA"], required: true },
+    campaignKinds: {
+      type: [String],
+      enum: ["CD", "CDQA", "Calling File"],
+      default: [],
+    },
     priority: {
       type: String,
       enum: ["normal", "high", "urgent"],

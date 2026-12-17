@@ -140,7 +140,15 @@
 
 .dgp-alert { margin: 0 20px 12px; padding: 10px 14px; border-radius: 8px; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
 
-.dgp-grid { position: relative; height: calc(100vh - 420px); min-height: 460px; margin: 0 20px; }
+.dgp-grid {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+  height: clamp(420px, calc(100dvh - 360px), 680px);
+  min-height: 460px;
+  margin: 0;
+  overflow: hidden;
+}
 .dgp-grid.is-loading { opacity: .55; transition: opacity .15s; }
 .dgp-empty { position: absolute; inset: 130px 0 0 0; display: flex; align-items: center; justify-content: center; color: #64748b; pointer-events: none; }
 
@@ -1214,6 +1222,19 @@ body.dark .dgp {
   min-height: 0;
   max-height: none;
   overflow: visible;
+}
+
+/* Keep grid controls and columns inside the available page width. */
+.dgp-grid > .rdg,
+.dgp-grid .rdg {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.dgp-grid {
+  margin-inline: 0;
+  box-sizing: border-box;
 }
 
 .dgp-cards {

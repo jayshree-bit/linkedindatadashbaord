@@ -29,6 +29,13 @@ export const getShiftDate = (timestamp) => {
   return `${date.getUTCFullYear()}-${dateMonth}-${dateDay}`;
 };
 
+export const isEmailMarketingUser = (user) =>
+  String(
+    user?.designation ||
+      user?.role?.designation ||
+      "",
+  ).trim().toLowerCase() === "email marketing executive";
+
 export const stampShiftUploadRecord = (
   record,
   uploadedAt,

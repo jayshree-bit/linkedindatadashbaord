@@ -27,7 +27,7 @@ const auditFileUploadSchema = new mongoose.Schema(
   {
     fileType: {
       type: String,
-      enum: ["qa-comment", "rpf", "legacy"],
+      enum: ["qa-comment", "rpf", "senior-rpf", "manager-rpf", "legacy"],
       default: "legacy",
     },
     storageKey: { type: String, required: true },

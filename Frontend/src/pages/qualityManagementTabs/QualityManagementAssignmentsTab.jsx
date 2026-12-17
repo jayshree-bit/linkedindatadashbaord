@@ -7,8 +7,10 @@ import { useMemo, useRef, useState } from "react";
 const WORKING_STATUSES = ["assigned", "in_progress", "paused", "rework"];
 const prettyStatus = (value) => String(value || "unknown").replaceAll("_", " ");
 const isManagerReviewable = (assignment) =>
-  assignment?.status === "manager_review" ||
-  (assignment?.status === "submitted" && !assignment?.seniorReviewerId);
+  !assignment?.managerReviewDuplicate &&
+  !assignment?.managerReviewBlocked &&
+  (assignment?.status === "manager_review" ||
+    (assignment?.status === "submitted" && !assignment?.seniorReviewerId));
 
 const PIPELINE = ["Assigned", "In audit", "Senior QA", "Manager", "Approved"];
 const pipelineIndex = (status) =>
@@ -195,12 +197,14 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
     formatShiftTime,
     handleDownload,
     handleDownloadAudit,
+    handleUploadManagerRpf,
     handlePauseAssignment,
     handlePauseSeniorReview,
     handleRequestExtension,
     handleResumeAssignment,
     handleResumeSeniorReview,
     handleSubmitAssignment,
+    handleUploadSeniorRpf,
     handleViewAuditRows,
     historyAssignment,
     manager,
@@ -217,6 +221,8 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
     run,
     selectedAssignment,
     selectedAssignmentId,
+    managerRpfFile,
+    setManagerRpfFile,
     seniorReviewPauseReason,
     seniorReviewer,
     setExtensionForm,
@@ -225,6 +231,8 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
     setSelectedAssignmentId,
     setSelectedHistoryId,
     setSeniorReviewPauseReason,
+    seniorRpfFile,
+    setSeniorRpfFile,
     setWorkForm,
     startQualityAssignment,
     user,
@@ -238,7 +246,11 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
 
   const isAnalyst = !manager && !seniorReviewer;
   const selectedId = selectedAssignmentId;
-  const onSelect = (event) => setSelectedAssignmentId(event.target.value);
+  const onSelect = (event) => {
+    setSelectedAssignmentId(event.target.value);
+    setSeniorRpfFile(null);
+    setManagerRpfFile(null);
+  };
   const person = (p) => `${personName(p)} · ${personEmail(p)}`;
 
   /* ---------- derived data (computed once, not per JSX branch) ---------- */
@@ -250,13 +262,34 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
     () => assignments.filter((item) => item.status === "senior_review"),
     [assignments],
   );
-  const managerQueue = useMemo(() => assignments.filter(isManagerReviewable), [assignments]);
+  const managerQueue = useMemo(
+    () => assignments.filter(isManagerReviewable),
+    [assignments],
+  );
+  const historyAssignments = useMemo(() => {
+    if (!historyAssignment) return [];
+    const fileId = String(
+      historyAssignment.fileId?._id || historyAssignment.fileId || "",
+    );
+    const group = assignments.filter(
+      (assignment) =>
+        String(assignment.fileId?._id || assignment.fileId || "") === fileId,
+    );
+    return group.length ? group : [historyAssignment];
+  }, [assignments, historyAssignment]);
 
   const status = selectedAssignment?.status;
   const hasSelection = Boolean(selectedAssignment);
   const inSeniorReview = status === "senior_review";
   const canSeniorAct = inSeniorReview && selectedAssignment?.seniorReviewStatus === "in_progress";
   const canManagerAct = hasSelection && isManagerReviewable(selectedAssignment);
+  const hasManagerReviewGroup = Boolean(selectedAssignment?.reviewGroupCount);
+  const canApproveManagerReview =
+    canManagerAct &&
+    (!hasManagerReviewGroup || selectedAssignment?.managerRpfUploaded);
+  const canDecideManagerReview =
+    canManagerAct &&
+    (!hasManagerReviewGroup || selectedAssignment?.managerReviewStartedAt);
   const needsNote = !reviewNote.trim();
   const leadCountOf = (item) => formatNumber(item.assignedLeadCount ?? item.fileId?.leadCount);
   const campaignOf = (item) => item.fileId?.campaignName || "Campaign";
@@ -269,6 +302,18 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
     () => [
       { key: "campaign", name: "Campaign", width: 180, getValue: (row) => row.fileId?.campaignName || "Campaign", renderCell: ({ row }) => row.fileId?.campaignName || "Campaign" },
       { key: "employee", name: "Primary QA", width: 170, getValue: (row) => personName(row.employeeId), renderCell: ({ row }) => personName(row.employeeId) },
+      {
+        key: "assignedBy",
+        name: "Assigned by",
+        width: 190,
+        getValue: (row) => personName(row.assignedBy),
+        renderCell: ({ row }) => (
+          <div>
+            <p>{personName(row.assignedBy)}</p>
+            <p className="text-xs text-slate-500">{person(row.assignedBy)}</p>
+          </div>
+        ),
+      },
       {
         key: "seniorReviewer",
         name: "Senior reviewer",
@@ -404,13 +449,13 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
                 </Select>
               </Field>
               <div className="flex flex-wrap items-end gap-2">
-                <Button type="button" disabled={!hasSelection || busy} onClick={() => handleDownload(selectedAssignment)}>
+                <Button type="button" disabled={!hasSelection || busy || status === "rework"} onClick={() => handleDownload(selectedAssignment)}>
                   <Download size={16} /> Export assigned file
                 </Button>
                 <Button
                   type="button"
                   variant="secondary"
-                  disabled={!hasSelection || busy || !["assigned", "rework"].includes(status)}
+                  disabled={!hasSelection || busy || status !== "assigned"}
                   onClick={() => run(() => startQualityAssignment(selectedAssignment._id), "Assignment started.")}
                 >
                   Start audit
@@ -429,14 +474,14 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
                     [
                       "First download",
                       selectedAssignment.downloadedAt
-                        ? `${dateTime(selectedAssignment.downloadedAt)} (delay ${formatElapsedMinutes(selectedAssignment.downloadDelayMinutes)})`
+                        ? `${dateTime(selectedAssignment.downloadedAt)} (download Late ${formatElapsedMinutes(selectedAssignment.downloadDelayMinutes)})`
                         : "Not downloaded yet",
                     ],
                   ]}
                 />
                 {status === "rework" && selectedAssignment.reviewNote && (
                   <p role="status" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200">
-                    <strong>Returned for rework:</strong> {selectedAssignment.reviewNote}
+                    <strong>Returned for rework:</strong> {selectedAssignment.reviewNote} Upload both updated workbooks below. No new audit timer is required.
                   </p>
                 )}
               </>
@@ -471,12 +516,12 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
               />
             )}
 
-            {status === "in_progress" && (
+            {["in_progress", "rework"].includes(status) && (
               <form onSubmit={handleSubmitAssignment} className="grid gap-4 border-t border-slate-200 pt-5 dark:border-slate-800 sm:grid-cols-2 xl:grid-cols-4">
                 <Field label="Leads audited">
                   <Input readOnly value={leadCountOf(selectedAssignment)} />
                 </Field>
-                <Field label="QA comment workbook (.xls or .xlsx)">
+                <Field label="QA Audit File (.xls or .xlsx)">
                   <Input
                     key={workForm.qaCommentFile ? "qa-selected" : "qa-empty"}
                     required
@@ -485,7 +530,7 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
                     onChange={(event) => setWorkForm({ ...workForm, qaCommentFile: event.target.files?.[0] || null })}
                   />
                 </Field>
-                <Field label="RPF workbook (.xls or .xlsx)">
+                <Field label="File in Reporting Format (.xls or .xlsx)">
                   <Input
                     key={workForm.rpfFile ? "rpf-selected" : "rpf-empty"}
                     required
@@ -495,7 +540,9 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
                   />
                 </Field>
                 <div className="flex items-end">
-                  <Button disabled={busy || !workForm.qaCommentFile || !workForm.rpfFile}>Upload for Senior QA review</Button>
+                  <Button disabled={busy || !workForm.qaCommentFile || !workForm.rpfFile}>
+                    {status === "rework" ? "Upload rework files" : "Upload for Senior QA review"}
+                  </Button>
                 </div>
               </form>
             )}
@@ -539,7 +586,7 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
 
       {/* ================= Senior QA ================= */}
       {seniorReviewer && (
-        <Panel title="Senior QA review" description="Assigned campaigns appear here immediately. Download the original while the analyst works; review actions unlock once the completed workbooks are uploaded.">
+        <Panel title="Senior QA review" description="Split campaign assignments are combined for one Senior QA review after every assigned analyst uploads both workbooks.">
           <div className="space-y-5">
             <div className="grid gap-4 lg:grid-cols-2">
               <Field label="Campaign">
@@ -549,7 +596,10 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
                     <optgroup label="Ready for Senior QA review">
                       {seniorReadyQueue.map((assignment) => (
                         <option key={assignment._id} value={assignment._id}>
-                          {campaignOf(assignment)} — {leadCountOf(assignment)} leads — QA: {personName(assignment.employeeId)}
+                          {campaignOf(assignment)} — {leadCountOf(assignment)} leads
+                          {assignment.reviewGroupCount > 1
+                            ? ` — ${assignment.reviewGroupCount} analysts`
+                            : ` — QA: ${personName(assignment.employeeId)}`}
                         </option>
                       ))}
                     </optgroup>
@@ -575,7 +625,10 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
                 <Download size={16} /> Campaign
               </Button>
               <Button type="button" variant="secondary" disabled={!inSeniorReview || busy} onClick={() => handleDownloadAudit(selectedAssignment, "rpf")}>
-                <Download size={16} /> RPF
+                <Download size={16} /> Combined RPF
+              </Button>
+              <Button type="button" variant="secondary" disabled={!inSeniorReview || busy} onClick={() => handleDownloadAudit(selectedAssignment, "qa-comment")}>
+                <Download size={16} /> Combined QA comments
               </Button>
               <Button type="button" variant="secondary" disabled={!inSeniorReview || busy} onClick={() => handleViewAuditRows("qa-comment")}>
                 View QA comment rows
@@ -586,7 +639,7 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
               <span className="mx-1 hidden w-px self-stretch bg-slate-200 sm:block dark:bg-slate-700" aria-hidden="true" />
               <Button
                 type="button"
-                disabled={!canSeniorAct || busy}
+                disabled={!canSeniorAct || busy || !selectedAssignment?.seniorRpfUploaded}
                 onClick={() => run(() => reviewQualitySeniorAssignment(selectedAssignment._id, { action: "approve", note: reviewNote }), "Workbook approved for manager review.")}
               >
                 <BadgeCheck size={16} /> Approve
@@ -603,10 +656,35 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
 
             {hasSelection && (
               <>
+                {inSeniorReview && (
+                  <form onSubmit={handleUploadSeniorRpf} className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800">
+                    <label className="grid min-w-64 flex-1 gap-1.5 text-sm font-medium">
+                      Upload updated combined RPF workbook
+                      <input
+                        type="file"
+                        accept=".xlsx,.xls"
+                        disabled={!canSeniorAct || busy}
+                        onChange={(event) => setSeniorRpfFile(event.target.files?.[0] || null)}
+                        className="block w-full rounded-lg border border-slate-300 text-sm text-slate-700 file:mr-3 file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:font-medium file:text-indigo-700 dark:border-slate-600 dark:text-slate-200"
+                      />
+                    </label>
+                    <Button type="submit" disabled={!canSeniorAct || busy || !seniorRpfFile}>
+                      Upload reviewed RPF
+                    </Button>
+                    <span className="text-xs text-slate-600 dark:text-slate-300">
+                      {selectedAssignment.seniorRpfUploaded
+                        ? "Updated RPF uploaded — approval is enabled."
+                        : "Upload the reviewed RPF before approving or returning this campaign."}
+                    </span>
+                  </form>
+                )}
                 <Pipeline status={status} />
                 <InfoGrid
                   items={[
-                    ["Primary Quality Analyst", person(selectedAssignment.employeeId)],
+                    [
+                      selectedAssignment.reviewGroupCount > 1 ? "Quality Analysts" : "Primary Quality Analyst",
+                      selectedAssignment.reviewAnalystNames?.join(", ") || person(selectedAssignment.employeeId),
+                    ],
                     ["Review person", person(reviewPersonForAssignment(selectedAssignment, user))],
                     ["Assigned by", person(selectedAssignment.assignedBy)],
                     ["Assigned", dateTime(selectedAssignment.assignedAt)],
@@ -614,7 +692,7 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
                 />
                 <p className="text-sm text-slate-600 dark:text-slate-300">
                   {inSeniorReview
-                    ? `Uploaded ${dateTime(lastUpload?.uploadedAt)} · ${formatAuditUploadResult(selectedAssignment)} · ${formatNumber(selectedAssignment.auditedLeadCount)} leads audited / ${formatNumber(selectedAssignment.errorCount)} errors`
+                    ? `All analyst workbooks received ${dateTime(selectedAssignment.reviewGroupLatestUploadAt || lastUpload?.uploadedAt)} · ${formatNumber(selectedAssignment.auditedLeadCount)} leads audited / ${formatNumber(selectedAssignment.errorCount)} errors`
                     : `Status: ${prettyStatus(status)} — waiting for the analyst to upload the completed audit workbooks.`}
                 </p>
               </>
@@ -668,15 +746,18 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
 
       {/* ================= Manager ================= */}
       {manager && (
-        <Panel title="Final manager approval" description="Download the Senior-QA-reviewed workbook, then approve the assignment or return it to the primary analyst.">
+        <Panel title="Final manager approval" description="Review the combined Senior-QA-approved campaign workbooks, upload the reviewed RPF, then approve or return the full campaign.">
           <div className="space-y-5">
             <div className="grid gap-4 lg:grid-cols-2">
-              <Field label="Assignment ready for approval">
+              <Field label="Campaign ready for approval">
                 <Select value={selectedId} onChange={onSelect}>
                   <option value="">Select an assignment</option>
                   {managerQueue.map((assignment) => (
                     <option key={assignment._id} value={assignment._id}>
-                      {campaignOf(assignment)} — {leadCountOf(assignment)} leads — {personName(assignment.employeeId)}
+                      {campaignOf(assignment)} — {leadCountOf(assignment)} leads
+                      {assignment.reviewGroupCount > 1
+                        ? ` — ${assignment.reviewGroupCount} analysts`
+                        : ` — ${personName(assignment.employeeId)}`}
                     </option>
                   ))}
                 </Select>
@@ -686,17 +767,39 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
               </Field>
             </div>
             <div className="flex flex-wrap gap-2">
+              {!hasManagerReviewGroup && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={!canManagerAct || !selectedAssignment.auditFileUploads?.length || busy}
+                  onClick={() => handleDownloadAudit(selectedAssignment)}
+                >
+                  <Download size={16} /> Download workbook
+                </Button>
+              )}
+              {hasManagerReviewGroup && (
+                <>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={!canManagerAct || busy}
+                    onClick={() => handleDownloadAudit(selectedAssignment, "rpf")}
+                  >
+                    <Download size={16} /> Combined RPF
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={!canManagerAct || busy}
+                    onClick={() => handleDownloadAudit(selectedAssignment, "qa-comment")}
+                  >
+                    <Download size={16} /> Combined QA comments
+                  </Button>
+                </>
+              )}
               <Button
                 type="button"
-                variant="secondary"
-                disabled={!canManagerAct || !selectedAssignment.auditFileUploads?.length || busy}
-                onClick={() => handleDownloadAudit(selectedAssignment)}
-              >
-                <Download size={16} /> Download workbook
-              </Button>
-              <Button
-                type="button"
-                disabled={!canManagerAct || busy}
+                disabled={!canApproveManagerReview || busy}
                 onClick={() => run(() => reviewQualityAssignment(selectedAssignment._id, { action: "approve", note: reviewNote }), "Assignment approved.")}
               >
                 <BadgeCheck size={16} /> Approve
@@ -704,12 +807,48 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
               <Button
                 type="button"
                 variant="secondary"
-                disabled={!canManagerAct || busy || needsNote}
+                disabled={!canDecideManagerReview || busy || needsNote}
                 onClick={() => run(() => reviewQualityAssignment(selectedAssignment._id, { action: "rework", note: reviewNote }), "Assignment returned for rework.")}
               >
                 Return for rework
               </Button>
             </div>
+            {hasSelection && hasManagerReviewGroup && (
+              <form onSubmit={handleUploadManagerRpf} className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800">
+                <label className="grid min-w-64 flex-1 gap-1.5 text-sm font-medium">
+                  Upload updated combined RPF workbook
+                  <input
+                    type="file"
+                    accept=".xlsx,.xls"
+                    disabled={!canManagerAct || busy}
+                    onChange={(event) => setManagerRpfFile(event.target.files?.[0] || null)}
+                    className="block w-full rounded-lg border border-slate-300 text-sm text-slate-700 file:mr-3 file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:font-medium file:text-indigo-700 dark:border-slate-600 dark:text-slate-200"
+                  />
+                </label>
+                <Button type="submit" disabled={!canManagerAct || !selectedAssignment.managerReviewStartedAt || busy || !managerRpfFile}>
+                  Upload reviewed RPF
+                </Button>
+                <span className="text-xs text-slate-600 dark:text-slate-300">
+                  {selectedAssignment.managerRpfUploaded
+                    ? "Updated RPF uploaded — approval is enabled."
+                    : selectedAssignment.managerReviewStartedAt
+                      ? "Upload the reviewed RPF before approving the campaign."
+                      : "Download the combined RPF to start the Manager review timer."}
+                </span>
+              </form>
+            )}
+            {hasSelection && hasManagerReviewGroup && (
+              <InfoGrid
+                items={[
+                  [
+                    selectedAssignment.reviewGroupCount > 1 ? "Quality Analysts" : "Primary Quality Analyst",
+                    selectedAssignment.reviewAnalystNames?.join(", ") || person(selectedAssignment.employeeId),
+                  ],
+                  ["Manager review started", dateTime(selectedAssignment.managerReviewStartedAt)],
+                  ["Assigned leads", leadCountOf(selectedAssignment)],
+                ]}
+              />
+            )}
           </div>
         </Panel>
       )}
@@ -729,75 +868,99 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
 
       {/* ================= History ================= */}
       {historyAssignment && (
-        <Panel
-          title={`File history — ${campaignOf(historyAssignment)}`}
-          description="Complete assignment, download, upload, Senior QA, and manager-review timeline."
-          actions={<Button type="button" variant="secondary" onClick={() => setSelectedHistoryId("")}>Close history</Button>}
-        >
-          <div className="space-y-5">
-            <Pipeline status={historyAssignment.status} />
-            <InfoGrid
-              items={[
-                ["Primary Quality Analyst", person(historyAssignment.employeeId)],
-                ["Senior reviewer", person(reviewPersonForAssignment(historyAssignment, user))],
-                ["Assigned by", person(historyAssignment.assignedBy)],
-                ["Current status", prettyStatus(historyAssignment.status)],
-                ["Download delay", formatElapsedMinutes(historyAssignment.downloadDelayMinutes)],
-                ["Upload delivery", formatAuditUploadResult(historyAssignment)],
-                ["TAT due", dateTime(historyAssignment.dueAt)],
-                ["Audited / errors", `${formatNumber(historyAssignment.auditedLeadCount)} / ${formatNumber(historyAssignment.errorCount)}`],
-                ["Quality Analyst time", formatDurationBetween(historyAssignment.auditStartedAt, historyAssignment.submittedAt, historyAssignment.pauseHistory)],
-                ["Senior QA time", formatDurationBetween(historyAssignment.seniorReviewStartedAt, historyAssignment.seniorReviewedAt)],
-                ["Manager review time", formatDurationBetween(historyAssignment.managerReviewStartedAt, historyAssignment.managerReviewedAt)],
-                ["Total campaign time", formatDurationBetween(historyAssignment.assignedAt, historyAssignment.managerReviewedAt || historyAssignment.approvedAt)],
-              ]}
-            />
-
-            <div className="max-h-96 overflow-auto rounded-lg border border-slate-200 dark:border-slate-800">
-              <table className="min-w-full text-left text-sm">
-                <thead className="sticky top-0 bg-slate-50 text-xs text-slate-500 dark:bg-slate-950">
-                  <tr>
-                    <th scope="col" className="px-3 py-2 font-semibold">Time</th>
-                    <th scope="col" className="px-3 py-2 font-semibold">Action</th>
-                    <th scope="col" className="px-3 py-2 font-semibold">Person</th>
-                    <th scope="col" className="px-3 py-2 font-semibold">Details</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {[...(historyAssignment.activity || [])]
-                    .sort((left, right) => new Date(left.at).getTime() - new Date(right.at).getTime())
-                    .map((entry, index) => (
-                      <tr key={`${entry.at}-${index}`} className="border-t border-slate-100 dark:border-slate-800">
-                        <td className="whitespace-nowrap px-3 py-3">{dateTime(entry.at)}</td>
-                        <td className="px-3 py-3 font-semibold">{qualityHistoryLabel(entry.event)}</td>
-                        <td className="px-3 py-3">
-                          {personName(entry.actorId)}
-                          <span className="block text-xs text-slate-500">{personEmail(entry.actorId)}</span>
-                        </td>
-                        <td className="px-3 py-3">{entry.note || "—"}</td>
-                      </tr>
-                    ))}
-                </tbody>
-              </table>
-            </div>
-
-            {(historyAssignment.auditFileUploads || []).length > 0 && (
+        <>
+          <button
+            type="button"
+            aria-label="Close campaign history"
+            className="fixed inset-0 z-[55] cursor-default bg-slate-950/55 backdrop-blur-sm"
+            onClick={() => setSelectedHistoryId("")}
+          />
+          <aside className="fixed inset-x-3 top-[70px] bottom-3 z-[60] mx-auto max-w-5xl overflow-x-hidden overflow-y-auto rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-950 sm:inset-x-6">
+            <div className="sticky top-0 z-10 flex items-start justify-between gap-3 border-b border-slate-200 bg-white/95 px-5 py-4 backdrop-blur dark:border-slate-800 dark:bg-slate-950/95">
               <div>
-                <h3 className="mb-2 text-sm font-bold text-slate-900 dark:text-white">Uploaded audit files</h3>
-                <ul className="space-y-2">
-                  {historyAssignment.auditFileUploads.map((file, index) => (
-                    <li key={`${file.uploadedAt}-${index}`} className="rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700">
-                      <p className="font-semibold">{file.originalName}</p>
-                      <p className="mt-1 text-xs text-slate-500">
-                        Uploaded {dateTime(file.uploadedAt)} · {person(file.uploadedBy)}
-                      </p>
-                    </li>
-                  ))}
-                </ul>
+                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                  File history — {campaignOf(historyAssignment)}
+                </h2>
+                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                  {historyAssignments.length} analyst assignment{historyAssignments.length === 1 ? "" : "s"} with each download, upload, Senior QA, and manager-review timeline.
+                </p>
               </div>
-            )}
-          </div>
-        </Panel>
+              <Button type="button" variant="secondary" onClick={() => setSelectedHistoryId("")}>
+                Close
+              </Button>
+            </div>
+            <div className="space-y-6 p-5">
+              {historyAssignments.map((item) => (
+                <section key={item._id} className="space-y-5 rounded-xl border border-slate-200 p-4 dark:border-slate-800">
+                  <h3 className="font-bold text-slate-900 dark:text-white">
+                    {personName(item.employeeId)} · {formatNumber(item.assignedLeadCount ?? item.fileId?.leadCount)} leads
+                  </h3>
+                  <Pipeline status={item.status} />
+                  <InfoGrid
+                    items={[
+                      ["Primary Quality Analyst", person(item.employeeId)],
+                      ["Senior reviewer", person(reviewPersonForAssignment(item, user))],
+                      ["Assigned by", person(item.assignedBy)],
+                      ["Current status", prettyStatus(item.status)],
+                      ["Download delay", formatElapsedMinutes(item.downloadDelayMinutes)],
+                      ["Upload delivery", formatAuditUploadResult(item)],
+                      ["TAT due", dateTime(item.dueAt)],
+                      ["Audited / errors", `${formatNumber(item.auditedLeadCount)} / ${formatNumber(item.errorCount)}`],
+                      ["Quality Analyst time", formatDurationBetween(item.auditStartedAt, item.submittedAt, item.pauseHistory)],
+                      ["Senior QA time", formatDurationBetween(item.seniorReviewStartedAt, item.seniorReviewedAt)],
+                      ["Manager review time", formatDurationBetween(item.managerReviewStartedAt, item.managerReviewedAt)],
+                      ["Total campaign time", formatDurationBetween(item.assignedAt, item.managerReviewedAt || item.approvedAt)],
+                    ]}
+                  />
+
+                  <div className="max-h-96 overflow-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                    <table className="min-w-full text-left text-sm">
+                      <thead className="sticky top-0 bg-slate-50 text-xs text-slate-500 dark:bg-slate-950">
+                        <tr>
+                          <th scope="col" className="px-3 py-2 font-semibold">Time</th>
+                          <th scope="col" className="px-3 py-2 font-semibold">Action</th>
+                          <th scope="col" className="px-3 py-2 font-semibold">Person</th>
+                          <th scope="col" className="px-3 py-2 font-semibold">Details</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {[...(item.activity || [])]
+                          .sort((left, right) => new Date(left.at).getTime() - new Date(right.at).getTime())
+                          .map((entry, index) => (
+                            <tr key={`${entry.at}-${index}`} className="border-t border-slate-100 dark:border-slate-800">
+                              <td className="whitespace-nowrap px-3 py-3">{dateTime(entry.at)}</td>
+                              <td className="px-3 py-3 font-semibold">{qualityHistoryLabel(entry.event)}</td>
+                              <td className="px-3 py-3">
+                                {personName(entry.actorId)}
+                                <span className="block text-xs text-slate-500">{personEmail(entry.actorId)}</span>
+                              </td>
+                              <td className="px-3 py-3">{entry.note || "—"}</td>
+                            </tr>
+                          ))}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {(item.auditFileUploads || []).length > 0 && (
+                    <div>
+                      <h3 className="mb-2 text-sm font-bold text-slate-900 dark:text-white">Uploaded audit files</h3>
+                      <ul className="space-y-2">
+                        {item.auditFileUploads.map((uploadedFile, index) => (
+                          <li key={`${uploadedFile.uploadedAt}-${index}`} className="rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700">
+                            <p className="font-semibold">{uploadedFile.originalName}</p>
+                            <p className="mt-1 text-xs text-slate-500">
+                              Uploaded {dateTime(uploadedFile.uploadedAt)} · {person(uploadedFile.uploadedBy)}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </section>
+              ))}
+            </div>
+          </aside>
+        </>
       )}
 
       {/* ================= Register ================= */}
