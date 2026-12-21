@@ -30,6 +30,14 @@ export const getRowsApi = (
     })
     .then((response) => response.data);
 
+export const getCompanyApi = (id) =>
+  api.get(`/private/data/company/${encodeURIComponent(id)}`).then((response) => response.data);
+
+export const getProspectDetailsApi = (id) =>
+  api
+    .get(`/private/data/prospect/${encodeURIComponent(id)}/details`)
+    .then((response) => response.data);
+
 export const addRowApi = (resource, row) =>
   api.post(`/private/data/${resource}`, row).then((response) => response.data);
 

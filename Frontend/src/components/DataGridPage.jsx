@@ -9,6 +9,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import DataGrid, { textEditor, SelectColumn } from "react-data-grid";
+import { Link } from "react-router-dom";
 import "react-data-grid/lib/styles.css";
 import { useDispatch, useSelector } from "react-redux";
 import {
@@ -466,6 +467,301 @@ function FilterPopup({ columnKey, anchor, onClose, isDate = false }) {
       </div>
     </>,
     document.body,
+  );
+}
+
+function SidebarFilterField({
+  field,
+  filterModels,
+  setFilterModel,
+  fetchDistinct,
+}) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  const [list, setList] = useState({
+    items: [],
+    hasMore: false,
+    loading: false,
+    error: "",
+  });
+  const model = filterModels[field.key] ?? {};
+  const selectedValues = model.values;
+  const isDate = isDateField(field);
+  const active =
+    Boolean(model.text?.trim()) ||
+    selectedValues != null ||
+    Boolean(model.from || model.to);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    let cancelled = false;
+    setList((current) => ({ ...current, loading: true, error: "" }));
+
+    const timer = setTimeout(
+      async () => {
+        try {
+          const result = await fetchDistinct(field.key, query);
+          if (!cancelled) {
+            setList({
+              items: result?.values ?? [],
+              hasMore: Boolean(result?.hasMore),
+              loading: false,
+              error: "",
+            });
+          }
+        } catch {
+          if (!cancelled) {
+            setList({
+              items: [],
+              hasMore: false,
+              loading: false,
+              error: "Could not load filter values.",
+            });
+          }
+        }
+      },
+      query ? 250 : 0,
+    );
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [open, field.key, query, fetchDistinct]);
+
+  const isChecked = (value) =>
+    selectedValues
+      ? selectedValues.some((selected) => sameValue(selected, value))
+      : !list.hasMore;
+
+  const updateValues = (nextValues) =>
+    setFilterModel(field.key, { values: nextValues });
+
+  const toggleValue = (value) => {
+    const baseValues = selectedValues ?? (list.hasMore ? [] : list.items);
+    const alreadySelected = baseValues.some((item) => sameValue(item, value));
+    updateValues(
+      alreadySelected
+        ? baseValues.filter((item) => !sameValue(item, value))
+        : [...baseValues, value],
+    );
+  };
+
+  const toggleVisibleValues = () => {
+    const baseValues = selectedValues ?? (list.hasMore ? [] : list.items);
+    const allVisibleSelected =
+      list.items.length > 0 && list.items.every(isChecked);
+    updateValues(
+      allVisibleSelected
+        ? baseValues.filter(
+            (value) => !list.items.some((item) => sameValue(item, value)),
+          )
+        : [
+            ...baseValues,
+            ...list.items.filter(
+              (item) =>
+                !baseValues.some((value) => sameValue(value, item)),
+            ),
+          ],
+    );
+  };
+
+  const setDateRange = (from, to) => {
+    setFilterModel(field.key, {
+      op: "dateRange",
+      text: "",
+      values: model.values ?? null,
+      from,
+      to,
+    });
+  };
+
+  return (
+    <details
+      className={`dgp-filter-field ${active ? "is-active" : ""}`}
+      onToggle={(event) => setOpen(event.currentTarget.open)}
+    >
+      <summary>
+        <span className="dgp-filter-field-name" title={field.name}>
+          {field.name}
+        </span>
+        {active && (
+          <span className="dgp-filter-field-count">
+            {Array.isArray(selectedValues) ? selectedValues.length || "On" : "On"}
+          </span>
+        )}
+      </summary>
+      <div className="dgp-filter-field-body">
+        <input
+          type="search"
+          className="dgp-filter-search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder={`Search ${field.name.toLowerCase()} values...`}
+          aria-label={`Search ${field.name} filter values`}
+        />
+        {isDate && (
+          <div className="dgp-filter-date-range">
+            <label>
+              From
+              <input
+                type="date"
+                value={model.from ?? ""}
+                max={model.to || undefined}
+                onChange={(event) =>
+                  setDateRange(event.target.value, model.to ?? "")
+                }
+              />
+            </label>
+            <label>
+              To
+              <input
+                type="date"
+                value={model.to ?? ""}
+                min={model.from || undefined}
+                onChange={(event) =>
+                  setDateRange(model.from ?? "", event.target.value)
+                }
+              />
+            </label>
+          </div>
+        )}
+        <div className="dgp-filter-options">
+          {list.loading && (
+            <p className="dgp-filter-note" role="status">
+              Loading values...
+            </p>
+          )}
+          {list.error && (
+            <p className="dgp-filter-note dgp-filter-error" role="alert">
+              {list.error}
+            </p>
+          )}
+          {!list.loading && !list.error && list.items.length === 0 && (
+            <p className="dgp-filter-note">No values found.</p>
+          )}
+          {list.items.length > 0 && (
+            <>
+              <label className="dgp-filter-option dgp-filter-select-visible">
+                <input
+                  type="checkbox"
+                  checked={list.items.every(isChecked)}
+                  onChange={toggleVisibleValues}
+                />
+                <span>Select visible</span>
+              </label>
+              {list.items.map((value) => (
+                <label
+                  key={isBlankValue(value) ? "__blank" : `${typeof value}:${value}`}
+                  className="dgp-filter-option"
+                >
+                  <input
+                    type="checkbox"
+                    checked={isChecked(value)}
+                    onChange={() => toggleValue(value)}
+                  />
+                  <span>{labelOf(value, isDate)}</span>
+                </label>
+              ))}
+            </>
+          )}
+          {list.hasMore && (
+            <p className="dgp-filter-note">
+              More values available. Search to narrow the options.
+            </p>
+          )}
+        </div>
+        {active && (
+          <button
+            type="button"
+            className="dgp-filter-clear"
+            onClick={() => {
+              setFilterModel(field.key, null);
+              setQuery("");
+            }}
+          >
+            Clear filter
+          </button>
+        )}
+      </div>
+    </details>
+  );
+}
+
+function FilterSidebar({
+  fields,
+  filterModels,
+  setFilterModel,
+  fetchDistinct,
+  fixedFilters,
+}) {
+  const [query, setQuery] = useState("");
+  const filterableFields = fields.filter(
+    (field) =>
+      !Object.prototype.hasOwnProperty.call(fixedFilters, field.key) &&
+      field.filterable !== false,
+  );
+  const visibleFields = filterableFields.filter((field) =>
+    field.name.toLowerCase().includes(query.trim().toLowerCase()),
+  );
+  const activeCount = filterableFields.filter((field) => {
+    const model = filterModels[field.key];
+    return (
+      Boolean(model?.text?.trim()) ||
+      model?.values != null ||
+      Boolean(model?.from || model?.to)
+    );
+  }).length;
+
+  return (
+    <aside className="dgp-filter-sidebar" aria-label="Filter records">
+      <div className="dgp-filter-sidebar-head">
+        <div>
+          <h3>Filters</h3>
+          <p>
+            {activeCount
+              ? `${activeCount} active ${activeCount === 1 ? "filter" : "filters"}`
+              : "Filter by any field"}
+          </p>
+        </div>
+        {activeCount > 0 && (
+          <button
+            type="button"
+            onClick={() =>
+              filterableFields.forEach((field) =>
+                setFilterModel(field.key, null),
+              )
+            }
+          >
+            Clear all
+          </button>
+        )}
+      </div>
+      <label className="dgp-filter-sidebar-search">
+        <span className="sr-only">Find a filter</span>
+        <input
+          type="search"
+          value={query}
+          onChange={(event) => setQuery(event.target.value)}
+          placeholder="Find a filter..."
+        />
+      </label>
+      <div className="dgp-filter-sidebar-fields">
+        {visibleFields.length ? (
+          visibleFields.map((field) => (
+            <SidebarFilterField
+              key={field.key}
+              field={field}
+              filterModels={filterModels}
+              setFilterModel={setFilterModel}
+              fetchDistinct={fetchDistinct}
+            />
+          ))
+        ) : (
+          <p className="dgp-filter-note">No fields match your search.</p>
+        )}
+      </div>
+    </aside>
   );
 }
 
@@ -949,6 +1245,7 @@ function RecordCard({
   onToggle,
   onMore,
   onDelete,
+  detailHref,
 }) {
   const title = cfg.title(row);
   const subtitle = cfg.subtitle?.(row);
@@ -978,7 +1275,15 @@ function RecordCard({
           />
         </div>
         <div className="dgp-ci-id">
-          <h3 title={title}>{title}</h3>
+          <h3 title={title}>
+            {detailHref ? (
+              <Link className="dgp-card-title-link" to={detailHref}>
+                {title}
+              </Link>
+            ) : (
+              title
+            )}
+          </h3>
          
            
         </div>
@@ -1330,6 +1635,7 @@ export default function DataGridPage({
   headerSubtitle,
   hideInternalTools = false,
   embedded = false,
+  showFilterSidebar = false,
   onSelectedRecordsChange,
   linkedinUpdateTrigger = 0,
   onLinkedinBusyChange,
@@ -2766,6 +3072,17 @@ export default function DataGridPage({
         }
       />
 
+      <div className={showFilterSidebar ? "dgp-browser-layout" : undefined}>
+        {showFilterSidebar && (
+          <FilterSidebar
+            fields={fields}
+            filterModels={filterModels}
+            setFilterModel={headerCtx.setFilterModel}
+            fetchDistinct={fetchDistinct}
+            fixedFilters={fixedFilters}
+          />
+        )}
+        <div className={showFilterSidebar ? "dgp-browser-main" : undefined}>
       <div className="dgp-card">
         <div className="dgp-toolbar">
           <div className="dgp-search">
@@ -3127,6 +3444,13 @@ export default function DataGridPage({
                       selected={selectedRows.has(row._id)}
                       onToggle={() => toggleCardSelect(row)}
                       onMore={() => setDetailRow(row)}
+                      detailHref={
+                        resource === "company"
+                          ? `/companies/${encodeURIComponent(row._id)}`
+                          : resource === "prospect"
+                            ? `/prospects/${encodeURIComponent(row._id)}`
+                            : undefined
+                      }
                       onDelete={
                         showActions ? () => handleDeleteRow(row) : undefined
                       }
@@ -3221,6 +3545,8 @@ export default function DataGridPage({
               Next ›
             </button>
           </nav>
+        </div>
+      </div>
         </div>
       </div>
 

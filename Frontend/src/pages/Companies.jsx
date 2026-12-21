@@ -1,10 +1,22 @@
 import DataGridPage from '../components/DataGridPage';
+import { Link } from 'react-router-dom';
 
 export default function Companies() {
   // Keep the grid columns aligned with the Company model fields.
   const COMPANY_COLUMNS = [
     { key: 'organizationId', name: 'Organization ID' },
-    { key: 'name', name: 'Company Name' },
+    {
+      key: 'name',
+      name: 'Company Name',
+      renderCell: ({ row }) => (
+        <Link
+          to={`/companies/${encodeURIComponent(row._id)}`}
+          className="font-semibold text-orange-700 hover:underline dark:text-orange-400"
+        >
+          {row.name || '—'}
+        </Link>
+      ),
+    },
     { key: 'companyLogo', name: 'Company Logo' },
     { key: 'emailAddress', name: 'Email Format' },
     { key: 'FAX', name: 'FAX' },
@@ -95,6 +107,7 @@ const COMPANY_CARD = {
       title="Companies"
       fields={COMPANY_COLUMNS}
       cardConfig={COMPANY_CARD}
+      showFilterSidebar
     />
   );
 }

@@ -11,7 +11,9 @@ import Layout from "./components/layout/Layout";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
 import Prospects from "./pages/Prospects/Prospects";
+import ProspectDetails from "./pages/ProspectDetails";
 import Companies from "./pages/Companies";
+import CompanyDetails from "./pages/CompanyDetails";
 import UserManager from "./pages/UserManager";
 import DashboardProspects from "./pages/Prospects/Dashboard";
 import NotificationPage from "./pages/NotificationPage";
@@ -124,6 +126,14 @@ export default function App() {
           }
         />
         <Route
+          path="/prospects/:prospectId"
+          element={
+            <ProtectedRoute resource="prospect">
+              <ProspectDetails />
+            </ProtectedRoute>
+          }
+        />
+        <Route
           path="/prospects/raw"
           element={
             <ProtectedRoute resource="prospect">
@@ -155,6 +165,14 @@ export default function App() {
           element={
             <ProtectedRoute resource="company">
               <Companies />
+            </ProtectedRoute>
+          }
+        />
+        <Route
+          path="/companies/:companyId"
+          element={
+            <ProtectedRoute resource="company">
+              <CompanyDetails />
             </ProtectedRoute>
           }
         />

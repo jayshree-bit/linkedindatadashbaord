@@ -55,6 +55,12 @@ r.put(
 // Prospect / company: GET => view permission, other methods => edit permission
 const resource = (req) => req.params.resource;
 const action = (req) => (req.method === "GET" ? "view" : "edit");
+r.get("/data/company/:id", authorize("company", "view"), data.getCompanyById);
+r.get(
+  "/data/prospect/:id/details",
+  authorize("prospect", "view"),
+  data.getProspectDetails,
+);
 r.get("/data/:resource", authorize(resource, action), data.getAll);
 r.get(
   "/company/domain-history",

@@ -97,6 +97,8 @@
   background: #fff7ed; color: #c2410c; font-size: 12px; font-weight: 600;
 }
 .dgp-muted { color: #64748b; font-size: 13px; }
+.dgp-card-title-link { color: inherit; text-decoration: none; }
+.dgp-card-title-link:hover { color: #c2410c; text-decoration: underline; }
 
 .dgp .dgp-btn {
   appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
@@ -1461,4 +1463,308 @@ body.dark .dgp {
 .dgp-modal-tabs button.on {
   color: var(--dg-accent);
   border-bottom-color: var(--dg-accent);
+}
+
+/* Collapsible Apollo-style field filters for prospect and company lists */
+.dgp-browser-layout {
+  display: grid;
+  grid-template-columns: minmax(230px, 270px) minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+.dgp-browser-main {
+  min-width: 0;
+}
+
+.dgp-filter-sidebar {
+  position: sticky;
+  top: 84px;
+  max-height: calc(100vh - 100px);
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  background: #fff;
+  color: #1e293b;
+  box-shadow: 0 1px 3px rgb(15 23 42 / 6%);
+}
+
+.dgp-filter-sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 16px 16px 12px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.dgp-filter-sidebar-head h3 {
+  margin: 0;
+  color: #0f172a;
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.dgp-filter-sidebar-head p {
+  margin: 3px 0 0;
+  color: #64748b;
+  font-size: 12px;
+}
+
+.dgp-filter-sidebar-head button,
+.dgp-filter-clear {
+  border: 0;
+  background: transparent;
+  color: #c2410c;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dgp-filter-sidebar-head button:hover,
+.dgp-filter-clear:hover {
+  text-decoration: underline;
+}
+
+.dgp-filter-sidebar-search {
+  display: block;
+  padding: 12px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.dgp-filter-sidebar-search input,
+.dgp-filter-search,
+.dgp-filter-date-range input {
+  width: 100%;
+  min-width: 0;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid #cbd5e1;
+  border-radius: 7px;
+  background: #fff;
+  color: #1e293b;
+  font: inherit;
+  font-size: 12px;
+}
+
+.dgp-filter-sidebar-search input:focus,
+.dgp-filter-search:focus,
+.dgp-filter-date-range input:focus {
+  border-color: #ef5b24;
+  outline: 2px solid #fed7aa;
+}
+
+.dgp-filter-sidebar-fields {
+  max-height: min(60vh, 660px);
+  overflow-y: auto;
+  padding: 4px 12px 12px;
+}
+
+.dgp-filter-field {
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.dgp-filter-field > summary {
+  display: flex;
+  min-height: 42px;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.dgp-filter-field > summary::-webkit-details-marker {
+  display: none;
+}
+
+.dgp-filter-field > summary::before {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-right: 1.5px solid #64748b;
+  border-bottom: 1.5px solid #64748b;
+  content: "";
+  transform: rotate(-45deg);
+  transition: transform 120ms ease;
+}
+
+.dgp-filter-field[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.dgp-filter-field-name {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  color: #334155;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dgp-filter-field.is-active .dgp-filter-field-name {
+  color: #c2410c;
+}
+
+.dgp-filter-field-count {
+  flex: none;
+  border-radius: 999px;
+  background: #ffedd5;
+  padding: 2px 7px;
+  color: #9a3412;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.dgp-filter-field-body {
+  padding: 0 0 10px 14px;
+}
+
+.dgp-filter-search {
+  height: 32px;
+}
+
+.dgp-filter-options {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px 2px;
+}
+
+.dgp-filter-option {
+  display: flex;
+  min-height: 30px;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  cursor: pointer;
+}
+
+.dgp-filter-option input {
+  flex: none;
+  margin: 0;
+  accent-color: #ea580c;
+}
+
+.dgp-filter-option span {
+  min-width: 0;
+  overflow: hidden;
+  color: #475569;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dgp-filter-select-visible {
+  border-bottom: 1px solid #f1f5f9;
+  font-weight: 600;
+}
+
+.dgp-filter-note {
+  margin: 0;
+  padding: 8px 0;
+  color: #64748b;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.dgp-filter-error {
+  color: #b91c1c;
+}
+
+.dgp-filter-date-range {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.dgp-filter-date-range label {
+  display: grid;
+  gap: 3px;
+  color: #64748b;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.dgp-filter-date-range input {
+  height: 30px;
+  padding-inline: 5px;
+  font-size: 11px;
+}
+
+.dgp-filter-clear {
+  padding: 4px 0 0;
+}
+
+.dark .dgp-filter-sidebar {
+  border-color: #334155;
+  background: #111827;
+  color: #e2e8f0;
+}
+
+.dark .dgp-filter-sidebar-head {
+  border-color: #334155;
+}
+
+.dark .dgp-filter-sidebar-head h3,
+.dark .dgp-filter-field-name {
+  color: #e2e8f0;
+}
+
+.dark .dgp-filter-sidebar-head p,
+.dark .dgp-filter-note,
+.dark .dgp-filter-date-range label {
+  color: #94a3b8;
+}
+
+.dark .dgp-filter-sidebar-search {
+  border-color: #334155;
+}
+
+.dark .dgp-filter-sidebar-search input,
+.dark .dgp-filter-search,
+.dark .dgp-filter-date-range input {
+  border-color: #475569;
+  background: #0f172a;
+  color: #e2e8f0;
+}
+
+.dark .dgp-filter-field {
+  border-color: #29374d;
+}
+
+.dark .dgp-filter-field.is-active .dgp-filter-field-name {
+  color: #fdba74;
+}
+
+.dark .dgp-filter-field-count {
+  background: #431407;
+  color: #fed7aa;
+}
+
+.dark .dgp-filter-option span {
+  color: #cbd5e1;
+}
+
+.dark .dgp-filter-select-visible {
+  border-color: #334155;
+}
+
+@media (max-width: 1050px) {
+  .dgp-browser-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .dgp-filter-sidebar {
+    position: static;
+    max-height: 370px;
+  }
+
+  .dgp-filter-sidebar-fields {
+    max-height: 250px;
+  }
 }

@@ -6,6 +6,7 @@ import User from '../models/User.js';
 import mongoose from 'mongoose';
 import { logUserActivity } from "../services/userActivity.service.js";
 import { emitImportCompleted } from '../utils/importNotifications.js';
+import { hasPermission } from "../utils/permissions.js";
 const PY_URL = process.env.PY_SCRAPER_URL || "http://192.168.1.142:9000";
 const DOMAIN_HISTORY_API_URL =
   process.env.DOMAIN_HISTORY_API_URL ||
@@ -192,6 +193,15 @@ const wrap = (fn) => async (req, res, next) => {
 // req.query carries page, limit, search, sortBy, sortOrder and filters.
 export const getAll = wrap((req) =>
   svc.list(req.params.resource, req.query, req.user),
+);
+
+export const getCompanyById = wrap((req) => svc.getCompanyById(req.params.id));
+
+export const getProspectDetails = wrap((req) =>
+  svc.getProspectDetails(
+    req.params.id,
+    hasPermission(req.user, "company", "view"),
+  ),
 );
 
 export const getCompanyDomainHistory = async (req, res, next) => {

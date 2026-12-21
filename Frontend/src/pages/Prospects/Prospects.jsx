@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { useSelector } from 'react-redux';
 import DataGridPage from '../../components/DataGridPage';
 import DateRangeFilter from '../../components/DateRangeFilter';
@@ -12,8 +12,20 @@ export const prospectFields = [
   { key: 'date', name: 'Date' },
   { key: 'linkedinLastUpdatedAt', name: 'LinkedIn Last Updated' },
   { key: 'campaign', name: 'Campaign' },
-  { key: 'firstName', name: 'First Name' },
-  { key: 'lastName', name: 'Last Name' },
+   {
+    key: 'firstName',
+    name: 'Prospect Name',
+    renderCell: ({ row }) => (
+      <Link
+        to={`/prospects/${encodeURIComponent(row._id)}`}
+        className="font-semibold text-orange-700 hover:underline dark:text-orange-400"
+      >
+        {[row.firstName, row.lastName].filter(Boolean).join(' ') || '—'}
+      </Link>
+    ),
+  },
+  //{key:'firstName', name:'First Name'},
+ { key: 'lastName', name: 'Last Name' },
   { key: 'companyName', name: 'Company Name' },
   { key: 'emailAddress', name: 'Email Address' },
   { key: 'specificTitle', name: 'Specific Title' },
@@ -198,6 +210,7 @@ const DEFAULT_SORT = [{ columnKey: 'updatedAt', direction: 'DESC' }];
           fields={prospectFields}
           fixedFilters={fixedFilters}
           cardConfig={cardConfig}
+          showFilterSidebar
           defaultSort={DEFAULT_SORT}
           onSelectedRecordsChange={setSelectedProspects}
           linkedinUpdateTrigger={linkedinUpdateTrigger}

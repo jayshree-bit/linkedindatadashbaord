@@ -328,6 +328,66 @@ export const list = async (resource, options = {}, user) => {
   };
 };
 
+export const getCompanyById = async (id) => {
+  if (!mongoose.isValidObjectId(id)) {
+    const error = new Error("Company not found");
+    error.status = 404;
+    throw error;
+  }
+
+  const company = await Company.findById(id).lean();
+  if (!company) {
+    const error = new Error("Company not found");
+    error.status = 404;
+    throw error;
+  }
+  return company;
+};
+
+export const getProspectDetails = async (id, includeCompany = false) => {
+  if (!mongoose.isValidObjectId(id)) {
+    const error = new Error("Prospect not found");
+    error.status = 404;
+    throw error;
+  }
+
+  const prospect = await Prospect.findById(id).lean();
+  if (!prospect) {
+    const error = new Error("Prospect not found");
+    error.status = 404;
+    throw error;
+  }
+
+  if (!includeCompany) return { prospect, company: null };
+
+  const domain = String(prospect.companyDomain || prospect.website || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/^www\./, "")
+    .split(/[/?#]/)[0];
+  const companyName = String(prospect.companyName || "").trim();
+  let company = null;
+
+  if (domain) {
+    const domainPattern = new RegExp(
+      `^(https?://)?(www\\.)?${escapeRegex(domain)}(?:/.*)?$`,
+      "i",
+    );
+    company = await Company.findOne({
+      $or: [{ domain: domainPattern }, { website: domainPattern }],
+    }).lean();
+  }
+
+  if (!company && companyName) {
+    company = await Company.findOne({
+      name: new RegExp(`^${escapeRegex(companyName)}$`, "i"),
+    }).lean();
+  }
+
+  return { prospect, company };
+};
+
 /* ---------- Distinct values for the column filter checklist ----------
    Returns { values: [...], hasMore }. Blank / missing values are returned as a single null.
    `filters` should already exclude the column being edited (the frontend does this).
