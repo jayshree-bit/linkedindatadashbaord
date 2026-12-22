@@ -4,8 +4,18 @@ import { useMemo, useRef, useState } from "react";
 /* Constants & helpers                                                 */
 /* ------------------------------------------------------------------ */
 
-const WORKING_STATUSES = ["assigned", "in_progress", "paused", "rework"];
+const WORKING_STATUSES = ["assigned", "in_progress", "paused", "rework", "manager_rework"];
 const prettyStatus = (value) => String(value || "unknown").replaceAll("_", " ");
+const assignmentDueLabel = (assignment, dateTime) =>
+  assignment?.status === "assigned" && !assignment.auditStartedAt
+    ? "Set when audit starts"
+    : dateTime(assignment?.dueAt);
+const seniorReviewDueLabel = (assignment, dateTime) =>
+  !assignment?.seniorReviewStartedAt
+    ? "Set when Senior QA starts"
+    : assignment.seniorReviewDueAt
+      ? dateTime(assignment.seniorReviewDueAt)
+      : "No cross-check target";
 const isManagerReviewable = (assignment) =>
   !assignment?.managerReviewDuplicate &&
   !assignment?.managerReviewBlocked &&
@@ -22,6 +32,7 @@ const pipelineIndex = (status) =>
     submitted: 2,
     senior_review: 2,
     manager_review: 3,
+    manager_rework: 3,
     approved: 4,
   }[status] ?? -1);
 
@@ -32,7 +43,7 @@ const pipelineIndex = (status) =>
 function Pipeline({ status }) {
   const current = pipelineIndex(status);
   if (current < 0) return null;
-  const returned = status === "rework";
+  const returned = ["rework", "manager_rework"].includes(status);
   return (
     <ol className="flex w-full items-center" aria-label="Assignment progress">
       {PIPELINE.map((label, index) => {
@@ -200,6 +211,7 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
     handleUploadManagerRpf,
     handlePauseAssignment,
     handlePauseSeniorReview,
+    handleStartSeniorReview,
     handleRequestExtension,
     handleResumeAssignment,
     handleResumeSeniorReview,
@@ -263,7 +275,12 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
     [assignments],
   );
   const managerQueue = useMemo(
-    () => assignments.filter(isManagerReviewable),
+    () =>
+      assignments.filter(
+        (assignment) =>
+          isManagerReviewable(assignment) ||
+          (assignment.managerReworkPending && !assignment.managerReworkDuplicate),
+      ),
     [assignments],
   );
   const historyAssignments = useMemo(() => {
@@ -282,11 +299,21 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
   const hasSelection = Boolean(selectedAssignment);
   const inSeniorReview = status === "senior_review";
   const canSeniorAct = inSeniorReview && selectedAssignment?.seniorReviewStatus === "in_progress";
+  const canSeniorUploadRpf =
+    (inSeniorReview || status === "rework") &&
+    selectedAssignment?.seniorReviewStatus === "in_progress";
   const canManagerAct = hasSelection && isManagerReviewable(selectedAssignment);
-  const hasManagerReviewGroup = Boolean(selectedAssignment?.reviewGroupCount);
+  const canManagerManageRpf =
+    canManagerAct || Boolean(selectedAssignment?.managerReworkPending);
+  const hasManagerReviewGroup = Boolean(
+    selectedAssignment?.reviewGroupCount ||
+      selectedAssignment?.managerReworkGroupCount,
+  );
   const canApproveManagerReview =
     canManagerAct &&
-    (!hasManagerReviewGroup || selectedAssignment?.managerRpfUploaded);
+    (!hasManagerReviewGroup ||
+      selectedAssignment?.managerRpfUploaded ||
+      selectedAssignment?.managerReworkCompleted);
   const canDecideManagerReview =
     canManagerAct &&
     (!hasManagerReviewGroup || selectedAssignment?.managerReviewStartedAt);
@@ -340,6 +367,8 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
       },
       { key: "downloadDelay", name: "Download delay", width: 140, getValue: (row) => row.downloadDelayMinutes, renderCell: ({ row }) => formatElapsedMinutes(row.downloadDelayMinutes) },
       { key: "auditStartedAt", name: "Started", width: 180, dateFilter: true, getValue: (row) => row.auditStartedAt, renderCell: ({ row }) => dateTime(row.auditStartedAt) },
+      { key: "seniorReviewStartedAt", name: "Senior QA started", width: 190, dateFilter: true, getValue: (row) => row.seniorReviewStartedAt, renderCell: ({ row }) => dateTime(row.seniorReviewStartedAt) },
+      { key: "seniorReviewDueAt", name: "Senior QA due", width: 190, dateFilter: true, getValue: (row) => row.seniorReviewDueAt, renderCell: ({ row }) => seniorReviewDueLabel(row, dateTime) },
       { key: "submittedAt", name: "Submitted", width: 180, dateFilter: true, getValue: (row) => row.submittedAt, renderCell: ({ row }) => dateTime(row.submittedAt) },
       {
         key: "auditUploadDelay",
@@ -355,7 +384,7 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
         getValue: (row) => row.seniorReviewNote,
         renderCell: ({ row }) => (row.seniorReviewedAt ? `${dateTime(row.seniorReviewedAt)}${row.seniorReviewNote ? ` · ${row.seniorReviewNote}` : ""}` : "Pending"),
       },
-      { key: "dueAt", name: "Due", width: 180, dateFilter: true, getValue: (row) => row.dueAt, renderCell: ({ row }) => dateTime(row.dueAt) },
+      { key: "dueAt", name: "Due", width: 180, dateFilter: true, getValue: (row) => row.dueAt, renderCell: ({ row }) => assignmentDueLabel(row, dateTime) },
       {
         key: "managerReview",
         name: "Manager review",
@@ -415,7 +444,7 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
     />
   );
 
-  const seniorTimer = inSeniorReview && selectedAssignment.seniorReviewStartedAt && (
+  const seniorTimer = (inSeniorReview || status === "rework") && selectedAssignment.seniorReviewStartedAt && (
     <TimerCard
       label="Senior QA timer"
       paused={selectedAssignment.seniorReviewStatus === "paused"}
@@ -449,7 +478,7 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
                 </Select>
               </Field>
               <div className="flex flex-wrap items-end gap-2">
-                <Button type="button" disabled={!hasSelection || busy || status === "rework"} onClick={() => handleDownload(selectedAssignment)}>
+                <Button type="button" disabled={!hasSelection || busy || ["rework", "manager_rework"].includes(status)} onClick={() => handleDownload(selectedAssignment)}>
                   <Download size={16} /> Export assigned file
                 </Button>
                 <Button
@@ -469,7 +498,13 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
                 <InfoGrid
                   items={[
                     ["Assigned", dateTime(selectedAssignment.assignedAt)],
-                    ["Due", dateTime(selectedAssignment.dueAt)],
+                    [
+                      "Audit started",
+                      selectedAssignment.auditStartedAt
+                        ? dateTime(selectedAssignment.auditStartedAt)
+                        : "Not started",
+                    ],
+                    ["Due", assignmentDueLabel(selectedAssignment, dateTime)],
                     ["Shift", `${formatShiftTime(selectedAssignment.shiftStartTime)} – ${formatShiftTime(selectedAssignment.shiftEndTime)}`],
                     [
                       "First download",
@@ -479,9 +514,12 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
                     ],
                   ]}
                 />
-                {status === "rework" && selectedAssignment.reviewNote && (
+                {["rework", "manager_rework"].includes(status) && selectedAssignment.reviewNote && (
                   <p role="status" className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-900 dark:bg-rose-950/30 dark:text-rose-200">
-                    <strong>Returned for rework:</strong> {selectedAssignment.reviewNote} Upload both updated workbooks below. No new audit timer is required.
+                    <strong>Returned for rework:</strong> {selectedAssignment.reviewNote} Upload only the updated QA Audit/Comment file below.
+                    {status === "manager_rework"
+                      ? " It returns directly to Manager review; Senior QA will not review it again."
+                      : " The Senior QA timer continues."}
                   </p>
                 )}
               </>
@@ -516,7 +554,7 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
               />
             )}
 
-            {["in_progress", "rework"].includes(status) && (
+            {["in_progress", "rework", "manager_rework"].includes(status) && (
               <form onSubmit={handleSubmitAssignment} className="grid gap-4 border-t border-slate-200 pt-5 dark:border-slate-800 sm:grid-cols-2 xl:grid-cols-4">
                 <Field label="Leads audited">
                   <Input readOnly value={leadCountOf(selectedAssignment)} />
@@ -530,20 +568,30 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
                     onChange={(event) => setWorkForm({ ...workForm, qaCommentFile: event.target.files?.[0] || null })}
                   />
                 </Field>
-                <Field label="File in Reporting Format (.xls or .xlsx)">
-                  <Input
-                    key={workForm.rpfFile ? "rpf-selected" : "rpf-empty"}
-                    required
-                    type="file"
-                    accept=".xls,.xlsx"
-                    onChange={(event) => setWorkForm({ ...workForm, rpfFile: event.target.files?.[0] || null })}
-                  />
-                </Field>
+                {!["rework", "manager_rework"].includes(status) && (
+                  <Field label="File in Reporting Format (.xls or .xlsx)">
+                    <Input
+                      key={workForm.rpfFile ? "rpf-selected" : "rpf-empty"}
+                      required
+                      type="file"
+                      accept=".xls,.xlsx"
+                      onChange={(event) => setWorkForm({ ...workForm, rpfFile: event.target.files?.[0] || null })}
+                    />
+                  </Field>
+                )}
                 <div className="flex items-end">
-                  <Button disabled={busy || !workForm.qaCommentFile || !workForm.rpfFile}>
-                    {status === "rework" ? "Upload rework files" : "Upload for Senior QA review"}
+                  <Button disabled={busy || !workForm.qaCommentFile || (!["rework", "manager_rework"].includes(status) && !workForm.rpfFile)}>
+                    {["rework", "manager_rework"].includes(status) ? "Upload QA rework file" : "Upload for Senior QA review"}
                   </Button>
                 </div>
+                {["rework", "manager_rework"].includes(status) && (
+                  <p className="text-sm text-slate-600 dark:text-slate-300 sm:col-span-2 xl:col-span-4">
+                    Upload only the QA Audit/Comment file. The latest RPF is retained.
+                    {status === "manager_rework"
+                      ? " The campaign returns directly to Manager review; Senior QA will not review it again."
+                      : " Senior QA review continues without restarting its timer."}
+                  </p>
+                )}
               </form>
             )}
 
@@ -586,7 +634,7 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
 
       {/* ================= Senior QA ================= */}
       {seniorReviewer && (
-        <Panel title="Senior QA review" description="Split campaign assignments are combined for one Senior QA review after every assigned analyst uploads both workbooks.">
+        <Panel title="Senior QA review" description="Split campaign assignments are combined for one Senior QA review after every assigned analyst uploads their audit workbooks.">
           <div className="space-y-5">
             <div className="grid gap-4 lg:grid-cols-2">
               <Field label="Campaign">
@@ -624,9 +672,23 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
               <Button type="button" variant="secondary" disabled={!hasSelection || busy} onClick={() => handleDownload(selectedAssignment)}>
                 <Download size={16} /> Campaign
               </Button>
-              <Button type="button" variant="secondary" disabled={!inSeniorReview || busy} onClick={() => handleDownloadAudit(selectedAssignment, "rpf")}>
+              <Button type="button" variant="secondary" disabled={!(inSeniorReview || status === "rework") || busy} onClick={() => handleDownloadAudit(selectedAssignment, "rpf")}>
                 <Download size={16} /> Combined RPF
               </Button>
+              {inSeniorReview &&
+                !selectedAssignment.seniorReviewStartedAt &&
+                selectedAssignment.seniorReviewDownloadedAt && (
+                  <Button type="button" disabled={busy} onClick={handleStartSeniorReview}>
+                    Start Senior QA review
+                  </Button>
+                )}
+              {inSeniorReview &&
+                !selectedAssignment.seniorReviewStartedAt &&
+                !selectedAssignment.seniorReviewDownloadedAt && (
+                  <span className="self-center text-sm text-slate-600 dark:text-slate-300">
+                    Download the combined RPF before starting the timer.
+                  </span>
+                )}
               <Button type="button" variant="secondary" disabled={!inSeniorReview || busy} onClick={() => handleDownloadAudit(selectedAssignment, "qa-comment")}>
                 <Download size={16} /> Combined QA comments
               </Button>
@@ -656,25 +718,29 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
 
             {hasSelection && (
               <>
-                {inSeniorReview && (
+                {(inSeniorReview || status === "rework") && (
                   <form onSubmit={handleUploadSeniorRpf} className="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800">
                     <label className="grid min-w-64 flex-1 gap-1.5 text-sm font-medium">
                       Upload updated combined RPF workbook
                       <input
                         type="file"
                         accept=".xlsx,.xls"
-                        disabled={!canSeniorAct || busy}
+                        disabled={!canSeniorUploadRpf || busy}
                         onChange={(event) => setSeniorRpfFile(event.target.files?.[0] || null)}
                         className="block w-full rounded-lg border border-slate-300 text-sm text-slate-700 file:mr-3 file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:font-medium file:text-indigo-700 dark:border-slate-600 dark:text-slate-200"
                       />
                     </label>
-                    <Button type="submit" disabled={!canSeniorAct || busy || !seniorRpfFile}>
+                    <Button type="submit" disabled={!canSeniorUploadRpf || busy || !seniorRpfFile}>
                       Upload reviewed RPF
                     </Button>
                     <span className="text-xs text-slate-600 dark:text-slate-300">
                       {selectedAssignment.seniorRpfUploaded
-                        ? "Updated RPF uploaded — approval is enabled."
-                        : "Upload the reviewed RPF before approving or returning this campaign."}
+                        ? status === "rework"
+                          ? "Updated RPF saved while the analyst updates the QA Audit file."
+                          : "Updated RPF uploaded — approval is enabled."
+                        : status === "rework"
+                          ? "Review and update the latest Manager RPF. Your Senior QA timer continues during rework."
+                          : "Upload the reviewed RPF before approving or returning this campaign."}
                     </span>
                   </form>
                 )}
@@ -688,12 +754,24 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
                     ["Review person", person(reviewPersonForAssignment(selectedAssignment, user))],
                     ["Assigned by", person(selectedAssignment.assignedBy)],
                     ["Assigned", dateTime(selectedAssignment.assignedAt)],
+                    [
+                      "Senior QA started",
+                      selectedAssignment.seniorReviewStartedAt
+                        ? dateTime(selectedAssignment.seniorReviewStartedAt)
+                        : "Not started",
+                    ],
+                    [
+                      "Senior QA due",
+                      seniorReviewDueLabel(selectedAssignment, dateTime),
+                    ],
                   ]}
                 />
                 <p className="text-sm text-slate-600 dark:text-slate-300">
                   {inSeniorReview
                     ? `All analyst workbooks received ${dateTime(selectedAssignment.reviewGroupLatestUploadAt || lastUpload?.uploadedAt)} · ${formatNumber(selectedAssignment.auditedLeadCount)} leads audited / ${formatNumber(selectedAssignment.errorCount)} errors`
-                    : `Status: ${prettyStatus(status)} — waiting for the analyst to upload the completed audit workbooks.`}
+                    : status === "rework"
+                      ? "Quality Analyst is updating the QA Audit/Comment file. The latest Senior QA or Manager RPF is retained."
+                      : `Status: ${prettyStatus(status)} — waiting for the analyst to upload the completed audit workbooks.`}
                 </p>
               </>
             )}
@@ -746,7 +824,7 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
 
       {/* ================= Manager ================= */}
       {manager && (
-        <Panel title="Final manager approval" description="Review the combined Senior-QA-approved campaign workbooks, upload the reviewed RPF, then approve or return the full campaign.">
+        <Panel title="Final manager approval" description="Review the combined Senior-QA-approved workbooks. If returned for rework, the analyst updates only QA comments and the campaign comes directly back here; upload an updated RPF before approval.">
           <div className="space-y-5">
             <div className="grid gap-4 lg:grid-cols-2">
               <Field label="Campaign ready for approval">
@@ -755,7 +833,9 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
                   {managerQueue.map((assignment) => (
                     <option key={assignment._id} value={assignment._id}>
                       {campaignOf(assignment)} — {leadCountOf(assignment)} leads
-                      {assignment.reviewGroupCount > 1
+                      {assignment.managerReworkPending
+                        ? " — Manager returned for rework — waiting for QA comments"
+                        : assignment.reviewGroupCount > 1
                         ? ` — ${assignment.reviewGroupCount} analysts`
                         : ` — ${personName(assignment.employeeId)}`}
                     </option>
@@ -766,8 +846,19 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
                 <Input value={reviewNote} onChange={(event) => setReviewNote(event.target.value)} placeholder="Required when returning for rework" />
               </Field>
             </div>
+            {selectedAssignment?.managerReworkPending && (
+              <p
+                role="status"
+                className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200"
+              >
+                Returned for rework: {selectedAssignment.reviewNote || "QA comments need updates."}{" "}
+                Waiting for updated QA comments from{" "}
+                {selectedAssignment.managerReworkAnalystNames?.join(", ") || "the assigned analyst"}.
+                You can continue RPF work here; after the listed analysts upload, it returns directly to Manager review without another Senior QA pass.
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
-              {!hasManagerReviewGroup && (
+              {!hasManagerReviewGroup && !selectedAssignment?.managerReworkPending && (
                 <Button
                   type="button"
                   variant="secondary"
@@ -782,7 +873,7 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
                   <Button
                     type="button"
                     variant="secondary"
-                    disabled={!canManagerAct || busy}
+                    disabled={!canManagerManageRpf || busy}
                     onClick={() => handleDownloadAudit(selectedAssignment, "rpf")}
                   >
                     <Download size={16} /> Combined RPF
@@ -790,7 +881,7 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
                   <Button
                     type="button"
                     variant="secondary"
-                    disabled={!canManagerAct || busy}
+                    disabled={!canManagerManageRpf || busy}
                     onClick={() => handleDownloadAudit(selectedAssignment, "qa-comment")}
                   >
                     <Download size={16} /> Combined QA comments
@@ -820,20 +911,24 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
                   <input
                     type="file"
                     accept=".xlsx,.xls"
-                    disabled={!canManagerAct || busy}
+                    disabled={!canManagerManageRpf || busy}
                     onChange={(event) => setManagerRpfFile(event.target.files?.[0] || null)}
                     className="block w-full rounded-lg border border-slate-300 text-sm text-slate-700 file:mr-3 file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:font-medium file:text-indigo-700 dark:border-slate-600 dark:text-slate-200"
                   />
                 </label>
-                <Button type="submit" disabled={!canManagerAct || !selectedAssignment.managerReviewStartedAt || busy || !managerRpfFile}>
-                  Upload reviewed RPF
+                <Button type="submit" disabled={!canManagerManageRpf || !selectedAssignment.managerReviewStartedAt || busy || !managerRpfFile}>
+                  Upload Manager RPF
                 </Button>
                 <span className="text-xs text-slate-600 dark:text-slate-300">
                   {selectedAssignment.managerRpfUploaded
-                    ? "Updated RPF uploaded — approval is enabled."
+                    ? selectedAssignment.managerReworkPending
+                      ? "Manager RPF uploaded. Update it again if the analyst changes QA comments."
+                      : "Updated RPF uploaded — approval is enabled."
+                    : selectedAssignment.managerReworkCompleted
+                      ? "QA comments are back from the analyst. You can approve now or upload an updated RPF."
                     : selectedAssignment.managerReviewStartedAt
-                      ? "Upload the reviewed RPF before approving the campaign."
-                      : "Download the combined RPF to start the Manager review timer."}
+                      ? "Upload an updated combined RPF after the latest QA comments before approval."
+                      : "Download the combined RPF to start Manager review and continue the RPF work."}
                 </span>
               </form>
             )}
@@ -904,7 +999,8 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
                       ["Current status", prettyStatus(item.status)],
                       ["Download delay", formatElapsedMinutes(item.downloadDelayMinutes)],
                       ["Upload delivery", formatAuditUploadResult(item)],
-                      ["TAT due", dateTime(item.dueAt)],
+                      ["Quality Analyst due", assignmentDueLabel(item, dateTime)],
+                      ["Senior QA due", seniorReviewDueLabel(item, dateTime)],
                       ["Audited / errors", `${formatNumber(item.auditedLeadCount)} / ${formatNumber(item.errorCount)}`],
                       ["Quality Analyst time", formatDurationBetween(item.auditStartedAt, item.submittedAt, item.pauseHistory)],
                       ["Senior QA time", formatDurationBetween(item.seniorReviewStartedAt, item.seniorReviewedAt)],
@@ -946,11 +1042,30 @@ export default function QualityManagementAssignmentsTab({ workspace }) {
                       <h3 className="mb-2 text-sm font-bold text-slate-900 dark:text-white">Uploaded audit files</h3>
                       <ul className="space-y-2">
                         {item.auditFileUploads.map((uploadedFile, index) => (
-                          <li key={`${uploadedFile.uploadedAt}-${index}`} className="rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700">
-                            <p className="font-semibold">{uploadedFile.originalName}</p>
-                            <p className="mt-1 text-xs text-slate-500">
-                              Uploaded {dateTime(uploadedFile.uploadedAt)} · {person(uploadedFile.uploadedBy)}
-                            </p>
+                          <li key={`${uploadedFile.uploadedAt}-${index}`} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3 text-sm dark:border-slate-700">
+                            <div>
+                              <p className="font-semibold">{uploadedFile.originalName}</p>
+                              <p className="mt-1 text-xs text-slate-500">
+                                Uploaded {dateTime(uploadedFile.uploadedAt)} · {person(uploadedFile.uploadedBy)}
+                              </p>
+                            </div>
+                            {(manager || seniorReviewer) && (
+                              <Button
+                                type="button"
+                                variant="secondary"
+                                onClick={() =>
+                                  handleDownloadAudit(
+                                    item,
+                                    uploadedFile.fileType,
+                                    uploadedFile._id,
+                                    uploadedFile.originalName,
+                                  )
+                                }
+                              >
+                                <Download size={15} />
+                                Download Excel
+                              </Button>
+                            )}
                           </li>
                         ))}
                       </ul>

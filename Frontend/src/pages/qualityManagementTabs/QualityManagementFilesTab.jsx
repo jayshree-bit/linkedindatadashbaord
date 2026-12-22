@@ -1,6 +1,7 @@
 export default function QualityManagementFilesTab({ workspace }) {
   const {
     Button,
+    Download,
     EmptyState,
     Field,
     Input,
@@ -15,13 +16,18 @@ export default function QualityManagementFilesTab({ workspace }) {
     campaignHandoffs,
     campaignHasLeadAllocations,
     canAssignCampaign,
+    canReassignUnstartedFile,
     fileColumns,
     files,
     formatNumber,
     handleAssign,
     handleAssignSelectedLeads,
+    handleRevokeCampaignAssignment,
     handleDownloadCampaignHandoff,
+    handleDownloadCampaignWorkbook,
     handleUpload,
+    hasActiveWholeFileAssignment,
+    hasStartedWholeFileAssignment,
     isCampaignFullyAssigned,
     leadSelectionCount,
     loading,
@@ -187,18 +193,24 @@ export default function QualityManagementFilesTab({ workspace }) {
             disabled={
               busy ||
               previewLoading ||
-              isCampaignFullyAssigned ||
+              (isCampaignFullyAssigned && !canReassignUnstartedFile) ||
+              hasActiveWholeFileAssignment ||
               !selectedFileId ||
               !assignmentForm.employeeId ||
               !assignmentForm.seniorReviewerId ||
               (campaignHasLeadAllocations &&
-                !selectedLeadIndices.length)
+                !selectedLeadIndices.length &&
+                !canReassignUnstartedFile)
             }
           >
             <Users size={16} />
             {selectedLeadIndices.length &&
             String(selectedFileId) === String(previewFile?._id)
               ? `Assign ${formatNumber(selectedLeadIndices.length)} Selected`
+              : canReassignUnstartedFile
+                ? "Revoke Assignment Below"
+                : hasStartedWholeFileAssignment
+                  ? "Work Already Started"
               : isCampaignFullyAssigned
                 ? "All Leads Assigned"
                 : campaignHasLeadAllocations
@@ -251,6 +263,42 @@ export default function QualityManagementFilesTab({ workspace }) {
           ))}
         </div>
       )}
+      {selectedFile?.assignmentSummaries?.some(
+        (assignment) => !["reassigned", "cancelled", "approved"].includes(assignment.status),
+      ) && (
+        <div className="mt-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+            Assigned analysts
+          </h3>
+          <div className="mt-3 space-y-2">
+            {selectedFile.assignmentSummaries
+              .filter((assignment) => !["reassigned", "cancelled", "approved"].includes(assignment.status))
+              .map((assignment) => (
+                <div
+                  key={assignment._id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700"
+                >
+                  <span>
+                    <strong>{personName(assignment.employeeId)}</strong>
+                    {" · "}{formatNumber(assignment.assignedLeadCount ?? selectedFile.leadCount)} leads
+                    {" · "}{assignment.status.replaceAll("_", " ")}
+                  </span>
+                  {assignment.status === "assigned" && !assignment.auditStartedAt && (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      className="border border-rose-300 text-rose-700 hover:bg-rose-50 dark:border-rose-800 dark:text-rose-300 dark:hover:bg-rose-950/30"
+                      disabled={busy}
+                      onClick={() => handleRevokeCampaignAssignment(assignment)}
+                    >
+                      Revoke assignment
+                    </Button>
+                  )}
+                </div>
+              ))}
+          </div>
+        </div>
+      )}
     </Panel>
   )}
 
@@ -281,17 +329,27 @@ export default function QualityManagementFilesTab({ workspace }) {
         previewData?.leadCount ?? previewFile.leadCount,
       )} total leads`}
       actions={
-        <Button
-          type="button"
-          variant="secondary"
-          onClick={() => {
-            setPreviewFile(null);
-            setSelectedFileId("");
-            setSelectedLeadIndices([]);
-          }}
-        >
-          Close Preview
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => handleDownloadCampaignWorkbook(previewFile)}
+          >
+            <Download size={16} />
+            Download Excel
+          </Button>
+          <Button
+            type="button"
+            variant="secondary"
+            onClick={() => {
+              setPreviewFile(null);
+              setSelectedFileId("");
+              setSelectedLeadIndices([]);
+            }}
+          >
+            Close Preview
+          </Button>
+        </div>
       }
     >
       {previewLoading ? (

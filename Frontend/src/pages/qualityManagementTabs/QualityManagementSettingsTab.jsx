@@ -1,4 +1,8 @@
 import { useState } from "react";
+import {
+  getQualityCampaignWorkTypes,
+  QUALITY_CAMPAIGN_TYPES,
+} from "../../constants/qualityCampaignTypes";
 
 const roundPoints = (value) =>
   Math.round((Number(value) + Number.EPSILON) * 100) / 100;
@@ -596,7 +600,7 @@ export default function QualityManagementSettingsTab({ workspace }) {
                   ))}
                 </div>
               </Panel>
-              <Panel title="Shift-based TAT rules" description={`TAT counts only ${formatShiftTime(settings.shiftStartTime)}–${formatShiftTime(settings.shiftEndTime)} Asia/Kolkata shift hours, every calendar day. Existing assignments keep the shift schedule they were created with.`}>
+              <Panel title="Shift-based TAT rules" description={`Analyst TAT and Senior QA cross-check windows count only ${formatShiftTime(settings.shiftStartTime)}–${formatShiftTime(settings.shiftEndTime)} Asia/Kolkata shift hours, every calendar day. Lead Generation analyst TAT is entered when assigning the file. Existing assignments keep the shift schedule they were created with.`}>
                 <div className="mb-4 grid gap-3 sm:grid-cols-2">
                   <Field label="Shift starts (Asia/Kolkata)">
                     <Input
@@ -617,12 +621,13 @@ export default function QualityManagementSettingsTab({ workspace }) {
                 </div>
                 <div className="mb-4 flex justify-end"><Button type="button" variant="secondary" onClick={addTATRule}>Add TAT rule</Button></div>
                 <div className="space-y-3">
-                  {settings.tatRules.map((rule, index) => <div key={`${rule.campaignType}-${index}`} className="grid gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-800 sm:grid-cols-2 lg:grid-cols-6">
-                    <Field label="Campaign type"><Select value={rule.campaignType} onChange={(event) => updateTATRule(index, "campaignType", event.target.value)}><option value="database">Database</option><option value="day-to-day">Day-to-day</option></Select></Field>
+                  {settings.tatRules.map((rule, index) => <div key={`${rule.campaignType}-${rule.campaignKind || "all"}-${index}`} className="grid gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-800 sm:grid-cols-2 lg:grid-cols-7">
+                    <Field label="Campaign type"><Select value={rule.campaignType} onChange={(event) => { updateTATRule(index, "campaignType", event.target.value); updateTATRule(index, "campaignKind", ""); }}>{QUALITY_CAMPAIGN_TYPES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</Select></Field>
+                    <Field label="Work type"><Select value={rule.campaignKind || ""} onChange={(event) => updateTATRule(index, "campaignKind", event.target.value)}><option value="">All work types</option>{getQualityCampaignWorkTypes(rule.campaignType).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</Select></Field>
                     <Field label="Minimum leads"><Input min="1" type="number" value={rule.minLeads} onChange={(event) => updateTATRule(index, "minLeads", event.target.value)} /></Field>
                     <Field label="Maximum leads (blank = unlimited)"><Input min={rule.minLeads} type="number" value={rule.maxLeads ?? ""} onChange={(event) => updateTATRule(index, "maxLeads", event.target.value)} /></Field>
-                    <Field label="TAT hours"><Input min="0.25" step="0.25" type="number" value={rule.hours} onChange={(event) => updateTATRule(index, "hours", event.target.value)} /></Field>
-                    <Field label="Cross-check hours"><Input min="0" step="0.25" type="number" value={rule.crossCheckHours ?? ""} onChange={(event) => updateTATRule(index, "crossCheckHours", event.target.value)} /></Field>
+                    <Field label="Analyst TAT hours"><Input min="0.25" step="0.25" type="number" placeholder={rule.campaignType === "lead-generation" ? "Manual at assignment" : ""} value={rule.hours ?? ""} onChange={(event) => updateTATRule(index, "hours", event.target.value)} /></Field>
+                    <Field label="Senior QA cross-check hours"><Input min="0" step="0.25" type="number" value={rule.crossCheckHours ?? ""} onChange={(event) => updateTATRule(index, "crossCheckHours", event.target.value)} /></Field>
                     <div className="flex items-end"><Button type="button" variant="danger" onClick={() => removeTATRule(index)}>Remove</Button></div>
                   </div>)}
                 </div>

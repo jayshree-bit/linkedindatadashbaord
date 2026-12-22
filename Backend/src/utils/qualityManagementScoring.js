@@ -147,12 +147,25 @@ export const calculateQualityShiftMinutes = (startAt, endAt, shiftConfig) => {
   return Math.floor(totalMs / MINUTE_MS);
 };
 
-export const findQualityTATRule = (rules, campaignType, leadCount) =>
-  rules.find(
+export const findQualityTATRule = (rules, campaignType, leadCount, campaignKind) => {
+  const matchingRules = rules.filter(
     (rule) =>
       rule.campaignType === campaignType &&
       leadCount >= rule.minLeads &&
       (rule.maxLeads == null || leadCount <= rule.maxLeads),
+  );
+  return (
+    matchingRules.find((rule) => rule.campaignKind === campaignKind) ||
+    matchingRules.find((rule) => !rule.campaignKind)
+  );
+};
+
+export const isManagerRpfCurrent = (qaCommentUpload, rpfUpload) =>
+  Boolean(
+    qaCommentUpload &&
+      rpfUpload?.fileType === "manager-rpf" &&
+      new Date(rpfUpload.uploadedAt).getTime() >
+        new Date(qaCommentUpload.uploadedAt).getTime(),
   );
 
 export const calculateAssignmentDownloadDelayMinutes = ({

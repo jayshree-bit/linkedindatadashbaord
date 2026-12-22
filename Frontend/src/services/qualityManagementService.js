@@ -11,6 +11,17 @@ export const getQualityManagementFiles = () =>
 export const getQualityCampaignFileRows = (fileId, params = {}) =>
   api.get(`${ROOT}/files/${fileId}/rows`, { params }).then((response) => response.data);
 
+export const downloadQualityCampaignWorkbook = (fileId) =>
+  api
+    .get(`${ROOT}/files/${fileId}/download`, { responseType: "blob" })
+    .then((response) => ({
+      blob: response.data,
+      filename:
+        /filename="([^"]*)"/i.exec(
+          response.headers["content-disposition"] || "",
+        )?.[1] || "",
+    }));
+
 export const getQualityManagementAssignments = () =>
   api.get(`${ROOT}/assignments`).then((response) => response.data);
 
@@ -174,6 +185,11 @@ export const uploadQualityCampaignFile = (input) => {
 export const assignQualityCampaignFile = (fileId, input) =>
   api.post(`${ROOT}/files/${fileId}/assign`, input).then((response) => response.data);
 
+export const revokeQualityCampaignAssignment = (assignmentId) =>
+  api
+    .post(`${ROOT}/assignments/${assignmentId}/revoke`)
+    .then((response) => response.data);
+
 export const renameQualityCampaign = (fileId, input) =>
   api
     .put(`${ROOT}/files/${fileId}/rename`, input)
@@ -184,10 +200,13 @@ export const downloadQualityCampaignFile = (assignmentId) =>
     .get(`${ROOT}/assignments/${assignmentId}/download`, { responseType: "blob" })
     .then((response) => response.data);
 
-export const downloadQualityAuditFile = (assignmentId, fileType) =>
+export const downloadQualityAuditFile = (assignmentId, fileType, uploadId) =>
   api
     .get(`${ROOT}/assignments/${assignmentId}/audit-file`, {
-      params: fileType ? { fileType } : undefined,
+      params: {
+        ...(fileType ? { fileType } : {}),
+        ...(uploadId ? { uploadId } : {}),
+      },
       responseType: "blob",
     })
     .then((response) => response.data);
@@ -218,10 +237,15 @@ export const resumeQualitySeniorReview = (assignmentId) =>
     .post(`${ROOT}/assignments/${assignmentId}/senior-review/resume`)
     .then((response) => response.data);
 
+export const startQualitySeniorReview = (assignmentId) =>
+  api
+    .post(`${ROOT}/assignments/${assignmentId}/senior-review/start`)
+    .then((response) => response.data);
+
 export const submitQualityAssignment = (assignmentId, input) => {
   const formData = new FormData();
   formData.append("qaCommentFile", input.qaCommentFile);
-  formData.append("rpfFile", input.rpfFile);
+  if (input.rpfFile) formData.append("rpfFile", input.rpfFile);
   return api
     .post(`${ROOT}/assignments/${assignmentId}/submit`, formData)
     .then((response) => response.data);

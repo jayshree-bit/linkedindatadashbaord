@@ -2,6 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Download, RefreshCw } from "lucide-react";
 import { useToast } from "../components/Feedbackprovider";
 import {
+  getQualityCampaignWorkTypes,
+  QUALITY_CAMPAIGN_TYPES,
+} from "../constants/qualityCampaignTypes";
+import {
   createQualityCampaignFromHandoff,
   downloadQualityCampaignHandoff,
   getQualityCampaignHandoffRows,
@@ -235,8 +239,31 @@ export default function QualityCampaignHandoffPage() {
               </label>
               <label className="grid gap-1.5 text-sm font-medium">Campaign name<input required value={campaignForm.campaignName} onChange={(event) => setCampaignForm({ ...campaignForm, campaignName: event.target.value })} className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950" /></label>
               <label className="grid gap-1.5 text-sm font-medium">Campaign date<input type="date" value={campaignForm.campaignDate} onChange={(event) => setCampaignForm({ ...campaignForm, campaignDate: event.target.value })} className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950" /></label>
-              <label className="grid gap-1.5 text-sm font-medium">Campaign type<select value={campaignForm.campaignType} onChange={(event) => setCampaignForm({ ...campaignForm, campaignType: event.target.value })} className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"><option value="database">Database</option><option value="day-to-day">Day-to-day</option></select></label>
-              <label className="grid gap-1.5 text-sm font-medium">Work type<select value={campaignForm.campaignKind} onChange={(event) => setCampaignForm({ ...campaignForm, campaignKind: event.target.value })} className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"><option>CDQA</option><option>CD</option></select></label>
+              <label className="grid gap-1.5 text-sm font-medium">
+                Campaign type
+                <select
+                  value={campaignForm.campaignType}
+                  onChange={(event) => {
+                    const campaignType = event.target.value;
+                    const workTypes = getQualityCampaignWorkTypes(campaignType);
+                    setCampaignForm((current) => ({
+                      ...current,
+                      campaignType,
+                      campaignKind: workTypes.some(
+                        (option) => option.value === current.campaignKind,
+                      )
+                        ? current.campaignKind
+                        : workTypes[0]?.value || "",
+                    }));
+                  }}
+                  className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                >
+                  {QUALITY_CAMPAIGN_TYPES.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="grid gap-1.5 text-sm font-medium">Work type<select value={campaignForm.campaignKind} onChange={(event) => setCampaignForm({ ...campaignForm, campaignKind: event.target.value })} className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950">{getQualityCampaignWorkTypes(campaignForm.campaignType).map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
               <label className="grid gap-1.5 text-sm font-medium">Priority<select value={campaignForm.priority} onChange={(event) => setCampaignForm({ ...campaignForm, priority: event.target.value })} className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
               <div className="md:col-span-2 xl:col-span-5"><button disabled={busy} className="min-h-10 rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-white">Create campaign</button></div>
             </form>

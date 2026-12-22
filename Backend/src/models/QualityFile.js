@@ -13,13 +13,17 @@ const qualityFileSchema = new mongoose.Schema(
     campaignDate: { type: Date, default: null },
     campaignType: {
       type: String,
-      enum: ["database", "day-to-day"],
+      enum: ["database", "day-to-day", "lead-generation"],
       required: true,
     },
-    campaignKind: { type: String, enum: ["CD", "CDQA"], required: true },
+    campaignKind: {
+      type: String,
+      enum: ["CD", "CDQA", "Calling File", "Webinar", "Whitepaper", "MQL", "HQL", "SQL/BANT"],
+      required: true,
+    },
     campaignKinds: {
       type: [String],
-      enum: ["CD", "CDQA", "Calling File"],
+      enum: ["CD", "CDQA", "Calling File", "Webinar", "Whitepaper", "MQL", "HQL", "SQL/BANT"],
       default: [],
     },
     priority: {

@@ -2,10 +2,19 @@ import mongoose from "mongoose";
 
 const tatRuleSchema = new mongoose.Schema(
   {
-    campaignType: { type: String, enum: ["database", "day-to-day"], required: true },
+    campaignType: {
+      type: String,
+      enum: ["database", "day-to-day", "lead-generation"],
+      required: true,
+    },
+    campaignKind: {
+      type: String,
+      enum: ["CD", "CDQA", "Calling File", "Webinar", "Whitepaper", "MQL", "HQL", "SQL/BANT"],
+      default: null,
+    },
     minLeads: { type: Number, min: 1, required: true },
     maxLeads: { type: Number, min: 1, default: null },
-    hours: { type: Number, min: 0.25, required: true },
+    hours: { type: Number, min: 0.25, default: null },
     crossCheckHours: { type: Number, min: 0, default: null },
   },
   { _id: false },
@@ -97,6 +106,7 @@ const feedbackScoringSchema = new mongoose.Schema(
 const qualitySettingsSchema = new mongoose.Schema(
   {
     key: { type: String, default: "quality-management", unique: true },
+    seniorTATPolicyVersion: { type: Number, default: 0 },
     shiftStartTime: {
       type: String,
       default: "18:30",

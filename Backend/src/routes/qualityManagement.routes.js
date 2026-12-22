@@ -8,6 +8,7 @@ import {
   downloadQualityAuditFile,
   downloadQualityRectification,
   downloadQualityCampaignHandoff,
+  downloadQualityCampaignWorkbook,
   getQualityAuditFileRows,
   downloadQualityFile,
   finalizeQualityScore,
@@ -55,7 +56,9 @@ import {
   createQualityCampaignFromHandoff,
   resumeQualityTask,
   startQualityAssignment,
+  startQualitySeniorReview,
   renameQualityCampaign,
+  revokeQualityCampaignAssignment,
   startQualityTask,
   submitQualityAssignment,
   uploadQualityManagerReviewRpf,
@@ -84,6 +87,10 @@ const upload = multer({
 const isOperationUser = (user) =>
   String(user?.department || "").trim().toLowerCase() === "operation";
 
+const isSmeUser = (user) =>
+  String(user?.designation || "").trim().toLowerCase() ===
+  "subject matter expert (sme)";
+
 router.use((req, res, next) => {
   if (
     String(req.user?.department || "").trim().toLowerCase() === "operation" &&
@@ -103,6 +110,17 @@ router.use((req, res, next) => {
       req.path.startsWith("/campaign-handoffs") ||
       req.path.startsWith("/campaign-handoff-managers") ||
       req.path.startsWith("/campaign-groups")
+    )
+  ) {
+    return next();
+  }
+  if (
+    isSmeUser(req.user) &&
+    (
+      req.path.startsWith("/campaign-handoffs") ||
+      req.path.startsWith("/campaign-handoff-managers") ||
+      req.path.startsWith("/campaign-groups") ||
+      /^\/files\/[^/]+\/rename$/.test(req.path)
     )
   ) {
     return next();
@@ -173,10 +191,16 @@ router.post(
 );
 router.get("/files", listQualityFiles);
 router.get("/files/:fileId/rows", getQualityFileRows);
+router.get("/files/:fileId/download", downloadQualityCampaignWorkbook);
 router.post("/files", qualityCampaignAssignmentAccess, upload.single("file"), uploadQualityFile);
 router.put("/files/:fileId/rename", qualityCampaignMetadataAccess, renameQualityCampaign);
 router.post("/files/:fileId/assign", qualityCampaignAssignmentAccess, assignQualityFile);
 router.get("/assignments", listQualityAssignments);
+router.post(
+  "/assignments/:assignmentId/revoke",
+  qualityCampaignAssignmentAccess,
+  revokeQualityCampaignAssignment,
+);
 router.get("/assignments/:assignmentId/download", downloadQualityFile);
 router.get(
   "/assignments/:assignmentId/audit-file",
@@ -185,6 +209,10 @@ router.get(
 router.post("/assignments/:assignmentId/start", startQualityAssignment);
 router.post("/assignments/:assignmentId/pause", pauseQualityAssignment);
 router.post("/assignments/:assignmentId/resume", resumeQualityAssignment);
+router.post(
+  "/assignments/:assignmentId/senior-review/start",
+  startQualitySeniorReview,
+);
 router.post(
   "/assignments/:assignmentId/senior-review/pause",
   pauseQualitySeniorReview,

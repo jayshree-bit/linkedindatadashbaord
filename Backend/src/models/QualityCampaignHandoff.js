@@ -18,8 +18,16 @@ const qualityCampaignHandoffSchema = new mongoose.Schema(
     year: { type: Number, min: 2000, max: 2100, required: true },
     campaignName: { type: String, default: "", trim: true },
     campaignId: { type: String, default: "", trim: true },
-    campaignType: { type: String, enum: ["database", "day-to-day"], default: null },
-    campaignKind: { type: String, enum: ["CD", "CDQA"], default: null },
+    campaignType: {
+      type: String,
+      enum: ["database", "day-to-day", "lead-generation"],
+      default: null,
+    },
+    campaignKind: {
+      type: String,
+      enum: ["CD", "CDQA", "Calling File", "Webinar", "Whitepaper", "MQL", "HQL", "SQL/BANT"],
+      default: null,
+    },
     originalName: { type: String, required: true, trim: true },
     storageKey: { type: String, required: true, unique: true },
     size: { type: Number, min: 0, required: true },
@@ -27,7 +35,7 @@ const qualityCampaignHandoffSchema = new mongoose.Schema(
     columnNames: { type: [String], default: [] },
     campaignKinds: {
       type: [String],
-      enum: ["CD", "CDQA", "Calling File"],
+      enum: ["CD", "CDQA", "Calling File", "Webinar", "Whitepaper", "MQL", "HQL", "SQL/BANT"],
       default: [],
     },
     priority: {

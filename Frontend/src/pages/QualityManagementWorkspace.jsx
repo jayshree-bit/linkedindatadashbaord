@@ -18,12 +18,17 @@ import { useConfirm, useToast } from "../components/Feedbackprovider";
 import { can } from "../features/authSlice";
 import ReactSelect from "react-select";
 import {
+  getQualityCampaignWorkTypes,
+  QUALITY_CAMPAIGN_TYPES,
+} from "../constants/qualityCampaignTypes";
+import {
   assignQualityCampaignFile,
   createQualityCampaignFromHandoff,
   renameQualityCampaign,
   createQualityIssue,
   createQualityTask,
   downloadQualityAuditFile,
+  downloadQualityCampaignWorkbook,
   downloadQualityCampaignHandoff,
   getQualityAuditFileRows,
   downloadQualityCampaignFile,
@@ -60,7 +65,9 @@ import {
   pauseQualityTask,
   reviewQualityTask,
   startQualityAssignment,
+  startQualitySeniorReview,
   startQualityTask,
+  revokeQualityCampaignAssignment,
   saveQualityFeedbackTracker,
   submitQualityFeedbackEntry,
   submitQualityAssignment,
@@ -78,11 +85,6 @@ const initialForm = {
   campaignKind: "CDQA",
   priority: "normal",
 };
-const CAMPAIGN_WORK_TYPES = [
-  { value: "CD", label: "CD" },
-  { value: "CDQA", label: "CDQA" },
-  { value: "Calling File", label: "Calling File" },
-];
 import QualityManagementFilesTab from "./qualityManagementTabs/QualityManagementFilesTab";
 import QualityManagementNewsletterTab from "./qualityManagementTabs/QualityManagementNewsletterTab";
 import QualityManagementAssignmentsTab from "./qualityManagementTabs/QualityManagementAssignmentsTab";
@@ -327,7 +329,7 @@ function Panel({ title, description, actions, children }) {
 
 function StatusBadge({ value }) {
   const good = ["approved", "completed", "confirmed"].includes(value);
-  const warning = ["submitted", "senior_review", "manager_review", "in_progress", "paused", "pending", "rework", "returned"].includes(value);
+  const warning = ["submitted", "senior_review", "manager_review", "in_progress", "paused", "pending", "rework", "manager_rework", "returned"].includes(value);
   return (
     <span className={`inline-flex rounded-full px-2.5 py-1 text-xs font-semibold capitalize ${
       good
@@ -848,6 +850,19 @@ export default function QualityManagementWorkspace({ tab }) {
     () => files.find((file) => String(file._id) === String(selectedFileId)),
     [files, selectedFileId],
   );
+  const primaryAssignment = selectedFile?.primaryAssignmentId;
+  const isWholeFileAssignmentActive =
+    primaryAssignment &&
+    !["approved", "reassigned", "cancelled"].includes(primaryAssignment.status) &&
+    (primaryAssignment.assignedLeadCount ?? selectedFile.leadCount) >= selectedFile.leadCount;
+  const canReassignUnstartedFile =
+    isWholeFileAssignmentActive &&
+    primaryAssignment.status === "assigned" &&
+    !primaryAssignment.auditStartedAt;
+  const hasStartedWholeFileAssignment =
+    isWholeFileAssignmentActive && !canReassignUnstartedFile;
+  const hasActiveWholeFileAssignment =
+    canReassignUnstartedFile || hasStartedWholeFileAssignment;
   const previewLeadOwners = useMemo(
     () => new Map((previewData?.assignedLeadOwners || []).map(({ index, employee }) => [index, employee])),
     [previewData?.assignedLeadOwners],
@@ -899,7 +914,7 @@ export default function QualityManagementWorkspace({ tab }) {
     })),
   );
   const activeAssignments = assignments.filter((assignment) =>
-    ["assigned", "in_progress", "paused", "submitted", "senior_review", "manager_review", "rework"].includes(assignment.status),
+    ["assigned", "in_progress", "paused", "submitted", "senior_review", "manager_review", "rework", "manager_rework"].includes(assignment.status),
   );
   const monthlyAssignmentRows = useMemo(
     () => assignments.filter((assignment) =>
@@ -1035,6 +1050,22 @@ export default function QualityManagementWorkspace({ tab }) {
     }
   };
 
+  const handleDownloadCampaignWorkbook = async (file) => {
+    try {
+      const { blob, filename } = await downloadQualityCampaignWorkbook(file._id);
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename || file.originalName || "campaign.xlsx";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (error) {
+      toast.error(error.response?.data?.message || "Unable to download campaign workbook.");
+    }
+  };
+
   const handleDownloadNewsletter = async (handoff) => {
     try {
       const blob = await downloadQualityNewsletterHandoffFile(handoff._id);
@@ -1109,7 +1140,9 @@ export default function QualityManagementWorkspace({ tab }) {
       }
     }, leadRowIndices.length
       ? `${formatNumber(leadRowIndices.length)} leads assigned; assignment history has been retained.`
-      : "Campaign assigned; assignment history has been retained.");
+      : canReassignUnstartedFile
+        ? "Unstarted assignment revoked and reassigned; assignment history has been retained."
+        : "Campaign assigned; assignment history has been retained.");
   };
 
   const handleAssign = (event) => {
@@ -1126,6 +1159,23 @@ export default function QualityManagementWorkspace({ tab }) {
       return;
     }
     void submitCampaignAssignment(selectedLeadIndices);
+  };
+
+  const handleRevokeCampaignAssignment = async (assignment) => {
+    if (!selectedFile || assignment?.status !== "assigned" || assignment.auditStartedAt) return;
+    await confirm({
+      title: "Revoke unstarted campaign assignment?",
+      message: `Revoke ${formatNumber(assignment.assignedLeadCount ?? selectedFile.leadCount)} leads from ${personName(assignment.employeeId)} on ${selectedFile.campaignName}? Other analysts' assigned leads will remain unchanged.`,
+      confirmLabel: "Revoke assignment",
+      onConfirm: () =>
+        run(async () => {
+          await revokeQualityCampaignAssignment(assignment._id);
+          setSelectedLeadIndices([]);
+          setPreviewData(null);
+          setPreviewLoading(true);
+          setPreviewRequestKey((current) => current + 1);
+        }, "Unstarted assignment revoked. You can now assign this file to another Quality Analyst."),
+    });
   };
 
   const handleDownload = async (assignment) => {
@@ -1148,9 +1198,18 @@ export default function QualityManagementWorkspace({ tab }) {
     }
   };
 
-  const handleDownloadAudit = async (assignment, fileType) => {
+  const handleDownloadAudit = async (
+    assignment,
+    fileType,
+    uploadId,
+    originalName,
+  ) => {
     try {
-      const blob = await downloadQualityAuditFile(assignment._id, fileType);
+      const blob = await downloadQualityAuditFile(
+        assignment._id,
+        fileType,
+        uploadId,
+      );
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -1159,14 +1218,14 @@ export default function QualityManagementWorkspace({ tab }) {
             (item) => item.fileType === fileType,
           )
         : assignment.auditFileUploads?.at(-1);
-      link.download = assignment.reviewGroupCount
+      link.download = originalName || (assignment.reviewGroupCount
         ? `${assignment.fileId?.campaignName || "Campaign"} - combined ${fileType || "audit"}.xlsx`
-        : upload?.originalName || "quality-audit.xlsx";
+        : upload?.originalName || "quality-audit.xlsx");
       document.body.appendChild(link);
       link.click();
       link.remove();
       URL.revokeObjectURL(url);
-      if (fileType === "rpf") {
+      if (!uploadId && fileType === "rpf") {
         await refresh();
       }
     } catch (error) {
@@ -1220,16 +1279,30 @@ export default function QualityManagementWorkspace({ tab }) {
       toast.error("Select an assignment first.");
       return;
     }
-    if (!workForm.qaCommentFile || !workForm.rpfFile) {
-      toast.error("Choose both the QA comment workbook and RPF workbook.");
+    const wasSeniorRework = selectedAssignment.status === "rework";
+    const wasManagerRework = selectedAssignment.status === "manager_rework";
+    const wasRework = wasSeniorRework || wasManagerRework;
+    if (!workForm.qaCommentFile || (!wasRework && !workForm.rpfFile)) {
+      toast.error(
+        wasRework
+          ? "Choose the QA Audit/Comment workbook."
+          : "Choose both the QA comment workbook and RPF workbook.",
+      );
       return;
     }
     run(
       async () => {
-        await submitQualityAssignment(selectedAssignment._id, workForm);
+        await submitQualityAssignment(
+          selectedAssignment._id,
+          wasRework ? { qaCommentFile: workForm.qaCommentFile } : workForm,
+        );
         setWorkForm({ qaCommentFile: null, rpfFile: null });
       },
-      "Both workbooks uploaded. Combined Senior QA review opens after all assigned analysts submit.",
+      wasRework
+        ? wasManagerRework
+          ? "Updated QA comments uploaded. The campaign returns directly to Manager review."
+          : "QA rework file uploaded. Latest RPF retained; Senior QA can continue reviewing."
+        : "Both workbooks uploaded. Combined Senior QA review opens after all assigned analysts submit.",
     );
   };
 
@@ -1305,6 +1378,17 @@ export default function QualityManagementWorkspace({ tab }) {
       );
       setSeniorReviewPauseReason("");
     }, "Senior QA review paused.");
+  };
+
+  const handleStartSeniorReview = () => {
+    if (!selectedAssignment) {
+      toast.error("Select an assignment first.");
+      return;
+    }
+    run(
+      () => startQualitySeniorReview(selectedAssignment._id),
+      "Senior QA review started. The due time is calculated from this start time.",
+    );
   };
 
   const handleResumeSeniorReview = () => {
@@ -1732,7 +1816,15 @@ export default function QualityManagementWorkspace({ tab }) {
       ...current,
       tatRules: current.tatRules.map((rule, ruleIndex) =>
         ruleIndex === index
-          ? { ...rule, [key]: key === "campaignType" ? value : value === "" ? "" : Number(value) }
+          ? {
+              ...rule,
+              [key]:
+                key === "campaignType" || key === "campaignKind"
+                  ? value
+                  : value === ""
+                    ? ""
+                    : Number(value),
+            }
           : rule,
       ),
     }));
@@ -1861,6 +1953,8 @@ export default function QualityManagementWorkspace({ tab }) {
     campaignHandoffs,
     campaignHasLeadAllocations,
     canAssignCampaign,
+    canReassignUnstartedFile,
+    hasActiveWholeFileAssignment,
     canCreateTasks,
     canReviewTasks,
     clockNow,
@@ -1888,12 +1982,15 @@ export default function QualityManagementWorkspace({ tab }) {
     formatTaskDuration,
     handleAssign,
     handleAssignSelectedLeads,
+    handleRevokeCampaignAssignment,
+    hasStartedWholeFileAssignment,
     handleCreateIssue,
     handleCreateTask,
     handleDownload,
     handleDownloadAudit,
     handleUploadManagerRpf,
     handleDownloadCampaignHandoff,
+    handleDownloadCampaignWorkbook,
     handleRenameCampaign,
     handleDownloadNewsletter,
     handleFinalize,
@@ -1901,6 +1998,7 @@ export default function QualityManagementWorkspace({ tab }) {
     handleNewsletterUpload,
     handlePauseAssignment,
     handlePauseSeniorReview,
+    handleStartSeniorReview,
     handlePauseTask,
     handleRequestExtension,
     handleResumeAssignment,
@@ -2147,15 +2245,27 @@ return (
                 <select
                   value={campaignEdit.campaignType}
                   onChange={(event) =>
-                    setCampaignEdit((current) => ({
-                      ...current,
-                      campaignType: event.target.value,
-                    }))
+                    setCampaignEdit((current) => {
+                      const campaignType = event.target.value;
+                      const allowedKinds = getQualityCampaignWorkTypes(campaignType)
+                        .map((option) => option.value);
+                      const campaignKinds = current.campaignKinds.filter((kind) =>
+                        allowedKinds.includes(kind),
+                      );
+                      return {
+                        ...current,
+                        campaignType,
+                        campaignKinds: campaignKinds.length
+                          ? campaignKinds
+                          : allowedKinds.slice(0, 1),
+                      };
+                    })
                   }
                   className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
                 >
-                  <option value="database">Database</option>
-                  <option value="day-to-day">Day-to-day</option>
+                  {QUALITY_CAMPAIGN_TYPES.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
                 </select>
               </label>
               <label className="grid min-w-0 gap-1.5 text-sm font-medium">
@@ -2163,8 +2273,8 @@ return (
                 <ReactSelect
                   isMulti
                   closeMenuOnSelect={false}
-                  options={CAMPAIGN_WORK_TYPES}
-                  value={CAMPAIGN_WORK_TYPES.filter((option) =>
+                  options={getQualityCampaignWorkTypes(campaignEdit.campaignType)}
+                  value={getQualityCampaignWorkTypes(campaignEdit.campaignType).filter((option) =>
                     campaignEdit.campaignKinds.includes(option.value),
                   )}
                   onChange={(selected) =>

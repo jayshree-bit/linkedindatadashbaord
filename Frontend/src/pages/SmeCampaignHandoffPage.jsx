@@ -3,6 +3,10 @@ import { Download, RefreshCw, Upload } from "lucide-react";
 import ReactSelect from "react-select";
 import { useToast } from "../components/Feedbackprovider";
 import {
+  getQualityCampaignWorkTypes,
+  QUALITY_CAMPAIGN_TYPES,
+} from "../constants/qualityCampaignTypes";
+import {
   downloadQualityCampaignHandoff,
   getQualityCampaignGroups,
   getQualityCampaignHandoffs,
@@ -30,12 +34,6 @@ const localDateTimeValue = (date) => {
   const pad = (value) => String(value).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 };
-
-const WORK_TYPE_OPTIONS = [
-  { value: "CD", label: "CD" },
-  { value: "CDQA", label: "CDQA" },
-  { value: "Calling File", label: "Calling File" },
-];
 
 export default function SmeCampaignHandoffPage() {
   const toast = useToast();
@@ -251,11 +249,24 @@ export default function SmeCampaignHandoffPage() {
                 Campaign type
                 <select
                   value={campaignType}
-                  onChange={(event) => setCampaignType(event.target.value)}
+                  onChange={(event) => {
+                    const nextType = event.target.value;
+                    const allowedKinds = getQualityCampaignWorkTypes(nextType)
+                      .map((option) => option.value);
+                    const nextKinds = campaignKinds.filter((kind) =>
+                      allowedKinds.includes(kind),
+                    );
+                    setCampaignType(nextType);
+                    setCampaignKinds(nextKinds.length ? nextKinds : allowedKinds.slice(0, 1));
+                    setCampaignKind(
+                      nextKinds[0] || allowedKinds[0] || "",
+                    );
+                  }}
                   className="min-h-10 rounded-lg border border-slate-300 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
                 >
-                  <option value="database">Database</option>
-                  <option value="day-to-day">Day-to-day</option>
+                  {QUALITY_CAMPAIGN_TYPES.map((option) => (
+                    <option key={option.value} value={option.value}>{option.label}</option>
+                  ))}
                 </select>
               </label>
               <label className="grid min-w-0 gap-1.5 text-sm font-medium">
@@ -263,17 +274,15 @@ export default function SmeCampaignHandoffPage() {
                 <ReactSelect
                   isMulti
                   closeMenuOnSelect={false}
-                  options={WORK_TYPE_OPTIONS}
-                  value={WORK_TYPE_OPTIONS.filter((option) =>
+                  options={getQualityCampaignWorkTypes(campaignType)}
+                  value={getQualityCampaignWorkTypes(campaignType).filter((option) =>
                     campaignKinds.includes(option.value),
                   )}
                   onChange={(selected) =>
                     {
                       const kinds = (selected || []).map((option) => option.value);
                       setCampaignKinds(kinds);
-                      setCampaignKind(
-                        kinds.find((kind) => kind === "CD" || kind === "CDQA") || "",
-                      );
+                      setCampaignKind(kinds[0] || "");
                     }
                   }
                   placeholder="Select CD, CDQA, or Calling File"
