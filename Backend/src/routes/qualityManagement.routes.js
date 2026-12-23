@@ -47,6 +47,7 @@ import {
   reviewQualitySeniorAssignment,
   sendQualityNewsletterHandoff,
   uploadAndAssignNewsletter,
+  generateNewsletterWorkbook,
   reviewQualityExtension,
   reviewQualityIssue,
   reviewQualityFeedbackEntry,
@@ -68,6 +69,7 @@ import {
   updateQualitySettings,
   uploadQualityFile,
   uploadQualityRectification,
+  uploadQualityRectificationReview,
   uploadQualityCampaignHandoff,
   getQualityCampaignHandoffRows,
 } from "../controllers/qualityManagement.controller.js";
@@ -164,6 +166,11 @@ router.post(
   upload.single("file"),
   uploadQualityRectification,
 );
+router.post(
+  "/rectifications/:rectificationId/review-upload",
+  upload.single("file"),
+  uploadQualityRectificationReview,
+);
 router.get(
   "/rectifications/:rectificationId/download",
   downloadQualityRectification,
@@ -248,6 +255,7 @@ router.post("/assignments/:assignmentId/review", qualityManagerAccess, reviewQua
 router.post("/assignments/:assignmentId/senior-review", reviewQualitySeniorAssignment);
 router.post("/assignments/:assignmentId/newsletter-handoff", sendQualityNewsletterHandoff);
 router.get("/newsletter-handoffs", listQualityNewsletterHandoffs);
+router.post("/newsletter-handoffs/generate", generateNewsletterWorkbook);
 router.post(
   "/newsletter-handoffs",
   upload.single("file"),

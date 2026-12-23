@@ -7,6 +7,13 @@ import {
 const roundPoints = (value) =>
   Math.round((Number(value) + Number.EPSILON) * 100) / 100;
 const pointText = (value) => Number(value || 0).toFixed(2);
+const idOf = (value) => String(value?._id || value || "");
+const personName = (person) =>
+  person?.name ||
+  person?.username ||
+  person?.employeeCode ||
+  person?.email ||
+  "—";
 
 const DEFAULT_DUMMY_PREVIEW_INPUTS = {
   deliveryPercentage: 100,
@@ -290,9 +297,40 @@ export default function QualityManagementSettingsTab({ workspace }) {
     updateFeedbackScoring,
     updateFeedbackTier,
     updateTATRule,
+    users,
   } = workspace;
   const [dummyInputs, setDummyInputs] = useState(DEFAULT_DUMMY_PREVIEW_INPUTS);
   const [previewAmounts, setPreviewAmounts] = useState({});
+  const feedbackMappings = settings.feedbackMappings || [];
+  const feedbackResourceOptions = settings.feedbackResourceOptions || [];
+  const qualityAnalysts = (users || []).filter(
+    (user) => user.designation === "Quality Analyst",
+  );
+  const updateFeedbackMapping = (index, key, value) => {
+    setSettings((current) => ({
+      ...current,
+      feedbackMappings: (current.feedbackMappings || []).map((mapping, mappingIndex) =>
+        mappingIndex === index ? { ...mapping, [key]: value } : mapping,
+      ),
+    }));
+  };
+  const addFeedbackMapping = () => {
+    setSettings((current) => ({
+      ...current,
+      feedbackMappings: [
+        ...(current.feedbackMappings || []),
+        { qaEmployeeId: "", resourceEmployeeId: "" },
+      ],
+    }));
+  };
+  const removeFeedbackMapping = (index) => {
+    setSettings((current) => ({
+      ...current,
+      feedbackMappings: (current.feedbackMappings || []).filter(
+        (_, mappingIndex) => mappingIndex !== index,
+      ),
+    }));
+  };
 
   return (
     <form onSubmit={saveSettings} className="space-y-5">
@@ -555,6 +593,83 @@ export default function QualityManagementSettingsTab({ workspace }) {
                       </article>
                     );
                   })}
+                </div>
+              </Panel>
+              <Panel title="QA reporting assignments" description="Choose which RA/LGE/EME Operation users report to each Quality Analyst. Monthly feedback assignments use this mapping.">
+                <div className="mb-4 flex justify-end">
+                  <Button type="button" variant="secondary" onClick={addFeedbackMapping}>
+                    Add QA assignment
+                  </Button>
+                </div>
+                <div className="space-y-3">
+                  {feedbackMappings.map((mapping, index) => {
+                    const qaId = idOf(mapping.qaEmployeeId);
+                    const resourceId = idOf(mapping.resourceEmployeeId);
+                    const resource = feedbackResourceOptions.find(
+                      (option) => idOf(option) === resourceId,
+                    );
+                    return (
+                      <div
+                        key={`${qaId}-${resourceId}-${index}`}
+                        className="grid gap-3 rounded-xl border border-slate-200 p-3 dark:border-slate-800 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1fr_auto]"
+                      >
+                        <Field label="QA Name">
+                          <Select
+                            value={qaId}
+                            onChange={(event) =>
+                              updateFeedbackMapping(index, "qaEmployeeId", event.target.value)
+                            }
+                          >
+                            <option value="">Select Quality Analyst</option>
+                            {qualityAnalysts.map((employee) => (
+                              <option key={employee._id} value={employee._id}>
+                                {personName(employee)}
+                              </option>
+                            ))}
+                          </Select>
+                        </Field>
+                        <Field label="Assigned RA/LGE/EME Name">
+                          <Select
+                            value={resourceId}
+                            onChange={(event) =>
+                              updateFeedbackMapping(
+                                index,
+                                "resourceEmployeeId",
+                                event.target.value,
+                              )
+                            }
+                          >
+                            <option value="">Select assigned resource</option>
+                            {feedbackResourceOptions.map((option) => (
+                              <option key={option._id} value={option._id}>
+                                {personName(option)}
+                              </option>
+                            ))}
+                          </Select>
+                        </Field>
+                        <Field label="Designation">
+                          <Input readOnly value={resource?.designation || "—"} />
+                        </Field>
+                        <Field label="Employee ID">
+                          <Input readOnly value={resource?.employeeCode || "—"} />
+                        </Field>
+                        <div className="flex items-end">
+                          <Button
+                            type="button"
+                            variant="danger"
+                            onClick={() => removeFeedbackMapping(index)}
+                          >
+                            Remove
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                  {!feedbackMappings.length && (
+                    <p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500 dark:bg-slate-950 dark:text-slate-400">
+                      No QA reporting assignments are configured.
+                    </p>
+                  )}
                 </div>
               </Panel>
               <Panel title="Monthly RA feedback KPI points" description="These settings calculate the RA feedback component of the Quality Analyst monthly appraisal KPI. New feedback trackers save a snapshot of these settings.">

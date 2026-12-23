@@ -9,6 +9,7 @@ import {
   reanalyzeQualityRectification,
   reviewQualityRectification,
   uploadQualityRectification,
+  uploadQualityRectificationReview,
 } from "../services/qualityManagementService";
 
 const MONTHS = Array.from({ length: 12 }, (_, index) =>
@@ -148,13 +149,27 @@ export default function QualityRectificationPage() {
     }
   };
 
+  const handleUpdatedReviewUpload = async (event) => {
+    const file = event.target.files?.[0] || null;
+    event.target.value = "";
+    if (!file || !selected) return;
+    if (!/\.(xls|xlsx)$/i.test(file.name)) {
+      toast.error("Choose an Excel review workbook (.xls or .xlsx).");
+      return;
+    }
+    await run(
+      () => uploadQualityRectificationReview(selected._id, file),
+      "Updated review workbook uploaded. Before / after values are refreshed.",
+    );
+  };
+
   return (
     <div className="space-y-6">
       <header className="rounded-2xl bg-gradient-to-br from-indigo-700 via-indigo-600 to-blue-600 p-6 text-white shadow-lg">
         <p className="text-sm font-semibold text-orange-100">Month-end rectification</p>
         <h1 className="mt-1 text-2xl font-extrabold sm:text-3xl">Campaign rectification</h1>
         <p className="mt-2 max-w-3xl text-sm text-orange-50">
-          Operation users upload corrected campaign leads. The workbook is shared with Quality Analysts, Senior Quality Analysts, and the Quality manager; one reviewer claims it at a time.
+          Operation users upload corrected campaign leads. Each workbook is assigned to the mapped Quality Analyst from QA reporting settings; managers and Senior QA retain oversight.
         </p>
       </header>
 
@@ -237,9 +252,30 @@ export default function QualityRectificationPage() {
                     : `Reviewed by ${personName(selected.reviewedBy)}`}
               </p>
             </div>
-            <button type="button" onClick={handleDownload} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold dark:border-slate-700">
-              <Download size={15} /> Download color-coded review
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <button type="button" onClick={handleDownload} className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold dark:border-slate-700">
+                <Download size={15} /> Download color-coded review
+              </button>
+              {!isOperation && (
+                <label className={`inline-flex min-h-10 cursor-pointer items-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-semibold text-white ${busy || !["pending", "in_review"].includes(selected.status) || (selected.status === "in_review" && personId(selected.workingBy) !== currentUserId) ? "pointer-events-none opacity-50" : ""}`}>
+                  <Upload size={15} /> Upload updated review
+                  <input
+                    type="file"
+                    accept=".xls,.xlsx"
+                    disabled={
+                      busy ||
+                      !["pending", "in_review"].includes(selected.status) ||
+                      (
+                        selected.status === "in_review" &&
+                        personId(selected.workingBy) !== currentUserId
+                      )
+                    }
+                    className="sr-only"
+                    onChange={handleUpdatedReviewUpload}
+                  />
+                </label>
+              )}
+            </div>
           </div>
           <div className="mt-4 flex flex-wrap gap-2 text-sm">
             <span className="rounded-full bg-emerald-50 px-3 py-1 font-semibold text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">

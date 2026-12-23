@@ -10,9 +10,9 @@ import { errMsg } from '../services/apiClient';
 
 export const login = createAsyncThunk(
   'auth/login',
-  async ({ email, password }, { rejectWithValue }) => {
+  async ({ identifier, password }, { rejectWithValue }) => {
     try {
-      const result = await loginApi(email, password);
+      const result = await loginApi(identifier, password);
 
       if (!result.user) {
         return rejectWithValue('User missing from login response.');

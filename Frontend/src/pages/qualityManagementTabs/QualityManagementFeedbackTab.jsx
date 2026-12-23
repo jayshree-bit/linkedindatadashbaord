@@ -26,7 +26,7 @@ function Stat({ label, value, tone = "default" }) {
 }
 
 /* Checklist replacing the multi-select box (no Ctrl/Cmd-click needed). */
-function ResourcePicker({ resources, selected, onChange, personName }) {
+function ResourcePicker({ resources, selected, onChange, personName, readOnly = false }) {
   const [filter, setFilter] = useState("");
   const selectedSet = useMemo(() => new Set(selected), [selected]);
   const visible = useMemo(() => {
@@ -38,8 +38,14 @@ function ResourcePicker({ resources, selected, onChange, personName }) {
       : resources;
   }, [filter, resources, personName]);
 
-  const toggle = (id) =>
-    onChange(selectedSet.has(id) ? selected.filter((item) => item !== id) : [...selected, id]);
+  const toggle = (id) => {
+    if (readOnly) return;
+    onChange(
+      selectedSet.has(id)
+        ? selected.filter((item) => item !== id)
+        : [...selected, id],
+    );
+  };
 
   return (
     <div className="rounded-lg border border-slate-300 dark:border-slate-700">
@@ -52,20 +58,24 @@ function ResourcePicker({ resources, selected, onChange, personName }) {
           aria-label="Search Research Analysts"
           className="min-h-9 min-w-0 flex-1 rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm text-slate-900 outline-none focus:border-orange-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
         />
-        <button
-          type="button"
-          className="text-xs font-semibold text-orange-700 hover:underline dark:text-orange-300"
-          onClick={() => onChange([...new Set([...selected, ...visible.map((resource) => idOf(resource))])])}
-        >
-          Select shown
-        </button>
-        <button
-          type="button"
-          className="text-xs font-semibold text-slate-600 hover:underline dark:text-slate-300"
-          onClick={() => onChange([])}
-        >
-          Clear
-        </button>
+        {!readOnly && (
+          <>
+            <button
+              type="button"
+              className="text-xs font-semibold text-orange-700 hover:underline dark:text-orange-300"
+              onClick={() => onChange([...new Set([...selected, ...visible.map((resource) => idOf(resource))])])}
+            >
+              Select shown
+            </button>
+            <button
+              type="button"
+              className="text-xs font-semibold text-slate-600 hover:underline dark:text-slate-300"
+              onClick={() => onChange([])}
+            >
+              Clear
+            </button>
+          </>
+        )}
       </div>
       <ul className="max-h-52 overflow-auto p-1">
         {visible.length === 0 && <li className="px-3 py-4 text-center text-sm text-slate-500">No matching Research Analysts.</li>}
@@ -78,6 +88,7 @@ function ResourcePicker({ resources, selected, onChange, personName }) {
                   type="checkbox"
                   checked={selectedSet.has(id)}
                   onChange={() => toggle(id)}
+                  disabled={readOnly}
                   className="h-4 w-4 accent-orange-600"
                 />
                 <span className="font-medium text-slate-900 dark:text-slate-100">{personName(resource)}</span>
@@ -195,12 +206,25 @@ export default function QualityManagementFeedbackTab({ workspace }) {
   }, [campaignOptions, feedbackEntryForm.campaigns, setFeedbackEntryForm]);
 
   const changeAnalyst = (employeeId) => {
-    const current = feedbackTrackers.find((tracker) => idOf(tracker.employeeId) === employeeId);
+    const mappedResourceIds = (feedbackOptions.feedbackMappings || [])
+      .filter(
+        (mapping) =>
+          idOf(mapping.qaEmployeeId) === employeeId,
+      )
+      .map((mapping) => idOf(mapping.resourceEmployeeId));
     setFeedbackTrackerForm({
       employeeId,
-      assignedRaIds: (current?.assignedRaIds || []).map(idOf),
+      assignedRaIds: mappedResourceIds,
     });
   };
+
+  const mappedResources = useMemo(
+    () =>
+      feedbackOptions.researchResources.filter((resource) =>
+        feedbackTrackerForm.assignedRaIds.includes(idOf(resource)),
+      ),
+    [feedbackOptions.researchResources, feedbackTrackerForm.assignedRaIds],
+  );
 
   /* ---------- grid columns ---------- */
   const trackerColumns = useMemo(
@@ -335,13 +359,17 @@ export default function QualityManagementFeedbackTab({ workspace }) {
                   Save monthly assignments
                 </Button>
               </div>
-              <Field label="Assigned Research Analysts">
+              <Field label="Assigned RA/LGE/EME reporting resources">
                 <ResourcePicker
-                  resources={feedbackOptions.researchResources}
+                  resources={mappedResources}
                   selected={feedbackTrackerForm.assignedRaIds}
                   onChange={(assignedRaIds) => setFeedbackTrackerForm({ ...feedbackTrackerForm, assignedRaIds })}
                   personName={personName}
+                  readOnly
                 />
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Update this list under Quality Management Settings → QA reporting assignments.
+                </p>
               </Field>
             </form>
           ) : isQualityAnalyst ? (

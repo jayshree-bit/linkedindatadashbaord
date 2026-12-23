@@ -17,8 +17,8 @@ const { maxAge, ...clearOptions } = cookieOptions;
 
 export const login = async (req, res, next) => {
   try {
-    const { email, password } = req.body;
-    const result = await auth.login(email, password);
+    const { identifier, email, password } = req.body;
+    const result = await auth.login(identifier || email, password);
 
     res.cookie("token", result.token, cookieOptions);
 

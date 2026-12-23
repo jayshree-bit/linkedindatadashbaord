@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   findQualityTATRule,
   isManagerRpfCurrent,
+  isRectificationCampaignNameMatch,
 } from "../src/utils/qualityManagementScoring.js";
 
 test("prefers an exact work-type TAT rule over a generic campaign rule", () => {
@@ -77,6 +78,23 @@ test("requires Manager RPF to be uploaded after the latest QA comments", () => {
       fileType: "senior-rpf",
       uploadedAt: "2026-12-22T00:01:00.000Z",
     }),
+    false,
+  );
+});
+
+test("matches rectification campaign names with extra prefixes and punctuation", () => {
+  assert.equal(
+    isRectificationCampaignNameMatch(
+      "Temenos_AWS_MQL2_Touch_Q4",
+      "Merit Mile Temenos AWS MQ-L2 Touch Q4'26",
+    ),
+    true,
+  );
+  assert.equal(
+    isRectificationCampaignNameMatch(
+      "Temenos_AWS_MQL2_Touch_Q4",
+      "A completely different campaign",
+    ),
     false,
   );
 });

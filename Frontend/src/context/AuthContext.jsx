@@ -25,9 +25,9 @@ export const AuthProvider = ({ children }) => {
   );
 
   console.log("user>>>", user)
-  const login = async (email, password) => {
+  const login = async (identifier, password) => {
     return dispatch(
-      loginAction({ email, password })
+      loginAction({ identifier, password })
     ).unwrap();
   };
 

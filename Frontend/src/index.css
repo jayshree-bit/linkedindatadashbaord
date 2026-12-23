@@ -531,12 +531,65 @@ html.dark .app-sidebar .bg-indigo-50 {
   }
 }
 
+.login-background-motion {
+  background-size: 145% 145%;
+  animation: gradient-flow 9s ease-in-out infinite;
+}
+
+.login-grid-motion {
+  animation: login-grid-drift 18s linear infinite;
+}
+
+.login-orb-one {
+  animation: login-orb-one-drift 12s ease-in-out infinite;
+}
+
+.login-orb-two {
+  animation: login-orb-two-drift 14s ease-in-out infinite;
+}
+
+@keyframes login-grid-drift {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(24px, 18px, 0);
+  }
+  100% {
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes login-orb-one-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(110px, 70px, 0) scale(1.18);
+  }
+}
+
+@keyframes login-orb-two-drift {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-130px, -80px, 0) scale(1.22);
+  }
+}
+
 .animate-gradient-flow {
   animation: gradient-flow 5s ease infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-gradient-flow,
+  .login-background-motion,
+  .login-grid-motion,
+  .login-orb-one,
+  .login-orb-two,
   .animate-pulse,
   .animate-ping {
     animation: none !important;

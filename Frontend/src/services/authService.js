@@ -1,9 +1,9 @@
 
 import apiClient from './apiClient';
 
-export const loginApi = async (email, password) => {
+export const loginApi = async (identifier, password) => {
   const response = await apiClient.post('/auth/login', {
-    email,
+    identifier,
     password,
   });
 

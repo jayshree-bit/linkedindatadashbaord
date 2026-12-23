@@ -103,6 +103,22 @@ const feedbackScoringSchema = new mongoose.Schema(
   { _id: false },
 );
 
+const feedbackMappingSchema = new mongoose.Schema(
+  {
+    qaEmployeeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+    resourceEmployeeId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+  },
+  { _id: false },
+);
+
 const qualitySettingsSchema = new mongoose.Schema(
   {
     key: { type: String, default: "quality-management", unique: true },
@@ -139,6 +155,11 @@ const qualitySettingsSchema = new mongoose.Schema(
       type: feedbackScoringSchema,
       default: () => ({}),
     },
+    feedbackMappings: {
+      type: [feedbackMappingSchema],
+      default: [],
+    },
+    feedbackMappingPolicyVersion: { type: Number, default: 0 },
     designations: {
       type: [designationSchema],
       default: [

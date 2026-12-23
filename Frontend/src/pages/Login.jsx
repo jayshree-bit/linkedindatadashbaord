@@ -1,35 +1,16 @@
-import { useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { useAuth } from '../context/AuthContext';
-import { Eye, EyeOff, Mail, Lock, ShieldCheck, Loader2 } from 'lucide-react';
-
-/*
-  Palette (from your index.css overrides):
-  indigo-*  -> orange (brand, #ea580c at 600)
-  violet-*  -> amber
-  purple-*  -> amber  (accent)
-*/
-
-const PREVIEW_ROWS = [
-  { name: 'Aarav Mehta', company: 'Northwind Labs', status: 'Verified', tone: 'teal' },
-  { name: 'Priya Nair', company: 'Brightline Co.', status: 'In review', tone: 'amber' },
-  { name: 'Daniel Brooks', company: 'Helix Systems', status: 'Verified', tone: 'teal' },
-  { name: 'Sara Kim', company: 'Orbit Retail', status: 'New', tone: 'sky' },
-];
-
-const TONES = {
-  teal: 'bg-indigo-400/15 text-indigo-200 ring-indigo-300/30',
-  amber: 'bg-purple-400/15 text-purple-200 ring-purple-300/30',
-  sky: 'bg-violet-400/15 text-violet-200 ring-violet-300/30',
-};
-
-function initials(name) {
-  return name
-    .split(' ')
-    .map((p) => p[0])
-    .join('')
-    .slice(0, 2);
-}
+import { useState } from "react";
+import { useLocation, useNavigate } from "react-router-dom";
+import {
+  ArrowRight,
+  BarChart3,
+  Eye,
+  EyeOff,
+  Loader2,
+  Lock,
+  ShieldCheck,
+  UserRound,
+} from "lucide-react";
+import { useAuth } from "../context/AuthContext";
 
 export default function Login() {
   const navigate = useNavigate();
@@ -37,258 +18,210 @@ export default function Login() {
   const { login, loading, error } = useAuth();
   const loginNotice = location.state?.loginNotice;
 
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
+  const [identifier, setIdentifier] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-
+  const handleSubmit = async (event) => {
+    event.preventDefault();
     try {
-      const { user: authenticatedUser } = await login(email, password);
+      const { user } = await login(identifier.trim(), password);
       navigate(
-        authenticatedUser?.role?.name?.toLowerCase() === 'user' ? '/' : '/dashboard',
+        user?.role?.name?.toLowerCase() === "user" ? "/" : "/dashboard",
         { replace: true },
       );
-    } catch (err) {
-      console.error('Login failed:', err);
+    } catch {
+      // AuthContext exposes the login error through the Redux state.
     }
   };
 
-  const inputBase =
-    'w-full rounded-xl border border-slate-200 bg-slate-50/60 py-3.5 pl-11 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-indigo-500 focus:bg-white focus:ring-4 focus:ring-indigo-100';
-
   return (
-    <div className="min-h-screen bg-white lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1.1fr)]">
-      {/* Left: form */}
-      <div className="relative flex min-h-screen items-center justify-center overflow-hidden px-6 py-12 sm:px-12 lg:px-16 xl:px-24">
-        {/* soft brand glow */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -left-32 -top-32 h-96 w-96 rounded-full bg-indigo-100/70 blur-3xl"
-        />
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -bottom-40 -right-24 h-80 w-80 rounded-full bg-purple-100/60 blur-3xl"
-        />
+    <main className="relative min-h-screen overflow-hidden bg-slate-950 text-slate-900">
+      <div
+        aria-hidden="true"
+        className="login-background-motion absolute inset-0 bg-[radial-gradient(circle_at_15%_15%,rgba(234,88,12,0.32),transparent_34%),radial-gradient(circle_at_85%_80%,rgba(79,70,229,0.28),transparent_32%),radial-gradient(circle_at_50%_50%,rgba(14,165,233,0.14),transparent_38%)]"
+      />
+      <div
+        aria-hidden="true"
+        className="login-grid-motion absolute inset-0 opacity-20"
+        style={{
+          backgroundImage:
+            "linear-gradient(rgba(255,255,255,.08) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.08) 1px, transparent 1px)",
+          backgroundSize: "48px 48px",
+        }}
+      />
+      <div
+        aria-hidden="true"
+        className="login-orb-one absolute -left-24 top-[15%] h-72 w-72 rounded-full bg-orange-500/20 blur-3xl"
+      />
+      <div
+        aria-hidden="true"
+        className="login-orb-two absolute -right-24 bottom-[10%] h-80 w-80 rounded-full bg-indigo-500/25 blur-3xl"
+      />
 
-        <div className="relative w-full max-w-md">
-          <div className="mb-10">
-            <div className="mb-8 flex items-center gap-3">
-              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-indigo-700 text-xl font-bold text-white shadow-lg shadow-indigo-200">
-                A
-              </div>
-              <span className="h-1.5 w-1.5 rounded-full bg-purple-400" />
+      <div className="relative mx-auto grid min-h-screen max-w-[1440px] lg:grid-cols-[0.9fr_1.1fr]">
+        <section className="hidden flex-col justify-between p-12 text-white lg:flex xl:p-16">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-500 text-lg font-black shadow-lg shadow-orange-950/40">
+              V
             </div>
+            <div>
+              <p className="text-lg font-bold tracking-tight">Valasys</p>
+              <p className="text-xs text-slate-400">Business workspace</p>
+            </div>
+          </div>
 
-            <h1 className="text-4xl font-bold tracking-tight text-[#17243b]">
-              Welcome back
+          <div className="max-w-xl">
+            <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-semibold text-orange-200">
+              <BarChart3 size={14} />
+              One secure workspace
+            </div>
+            <h1 className="text-5xl font-bold leading-[1.08] tracking-tight xl:text-6xl">
+              Your team’s work,
+              <span className="block text-orange-400">all in one view.</span>
             </h1>
-            <p className="mt-3 text-sm leading-6 text-[#68778f]">
-              Sign in to manage your prospects, companies and team access.
+            <p className="mt-6 max-w-lg text-base leading-7 text-slate-300">
+              Access prospects, campaigns, quality workflows and team performance
+              with permissions tailored to your role.
             </p>
           </div>
 
-          <form onSubmit={handleSubmit} className="space-y-5">
-            {loginNotice && (
+          <div className="grid max-w-lg grid-cols-3 gap-3">
+            {["Secure access", "Role-based views", "Live operations"].map((label) => (
               <div
-                role="status"
-                className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700"
+                key={label}
+                className="rounded-xl border border-white/10 bg-white/[0.04] px-4 py-3 text-xs font-medium text-slate-300 backdrop-blur"
               >
-                {loginNotice}
+                <ShieldCheck size={15} className="mb-2 text-orange-400" />
+                {label}
               </div>
-            )}
-            <div>
-              <label
-                htmlFor="email"
-                className="mb-2 block text-sm font-semibold text-[#17243b]"
-              >
-                Email address
-              </label>
-              <div className="relative">
-                <Mail
-                  size={18}
-                  className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
-                />
-                <input
-                  id="email"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@company.com"
-                  autoComplete="username"
-                  required
-                  className={`${inputBase} pr-4`}
-                />
-              </div>
-            </div>
-
-            <div>
-              <label
-                htmlFor="password"
-                className="mb-2 block text-sm font-semibold text-[#17243b]"
-              >
-                Password
-              </label>
-              <div className="relative">
-                <Lock
-                  size={18}
-                  className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
-                />
-                <input
-                  id="password"
-                  type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Enter your password"
-                  autoComplete="current-password"
-                  required
-                  className={`${inputBase} pr-12`}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  aria-pressed={showPassword}
-                  className="absolute inset-y-0 right-0 flex items-center rounded-r-xl px-4 text-slate-400 transition hover:text-indigo-600 focus:outline-none focus-visible:text-indigo-600 focus-visible:ring-2 focus-visible:ring-indigo-300"
-                >
-                  {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
-                </button>
-              </div>
-            </div>
-
-            {error && (
-              <div
-                role="alert"
-                className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-[#c62828]"
-              >
-                {error}
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={loading}
-              className="group flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 px-4 py-3.5 text-sm font-semibold text-white shadow-lg shadow-indigo-200 transition hover:from-indigo-700 hover:to-indigo-600 hover:shadow-indigo-300 focus:outline-none focus-visible:ring-4 focus-visible:ring-indigo-200 active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {loading ? (
-                <>
-                  <Loader2 size={18} className="animate-spin" />
-                  Signing in...
-                </>
-              ) : (
-                'Sign in'
-              )}
-            </button>
-          </form>
-
-          <p className="mt-8 flex items-center justify-center gap-2 text-xs text-slate-400">
-            <ShieldCheck size={14} className="text-indigo-500" />
-            Role-based access keeps your data protected
-          </p>
-        </div>
-      </div>
-
-      {/* Right: product preview panel */}
-      <div className="relative hidden min-h-screen overflow-hidden bg-gradient-to-br from-indigo-950 via-violet-950 to-[#04201f] lg:block">
-        {/* dot grid */}
-        <div
-          aria-hidden="true"
-          className="absolute inset-0 opacity-40"
-          style={{
-            backgroundImage:
-              'radial-gradient(rgba(153,246,228,0.35) 1px, transparent 1px)',
-            backgroundSize: '26px 26px',
-            maskImage:
-              'radial-gradient(ellipse at 60% 40%, black 30%, transparent 75%)',
-            WebkitMaskImage:
-              'radial-gradient(ellipse at 60% 40%, black 30%, transparent 75%)',
-          }}
-        />
-        {/* glows */}
-        <div
-          aria-hidden="true"
-          className="absolute -right-24 top-10 h-96 w-96 rounded-full bg-indigo-500/25 blur-3xl"
-        />
-        <div
-          aria-hidden="true"
-          className="absolute -bottom-24 -left-16 h-80 w-80 rounded-full bg-violet-500/20 blur-3xl"
-        />
-
-        <div className="relative flex min-h-screen flex-col justify-between p-12 xl:p-16">
-          <div className="flex items-center gap-2 text-sm font-medium text-indigo-100/80">
-            <span className="h-2 w-2 rounded-full bg-purple-400" />
-            Your workspace
+            ))}
           </div>
+        </section>
 
-          {/* Data-grid preview */}
-          <div className="relative mx-auto my-10 w-full max-w-lg">
-            <div className="rounded-2xl border border-white/10 bg-white/[0.06] p-2 shadow-2xl shadow-black/30 backdrop-blur-md">
-              <div className="flex items-center justify-between px-4 py-3">
-                <div className="flex gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-white/20" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-white/20" />
-                  <span className="h-2.5 w-2.5 rounded-full bg-white/20" />
+        <section className="flex min-h-screen items-center justify-center p-5 sm:p-8 lg:p-12">
+          <div className="w-full max-w-md rounded-[2rem] border border-white/70 bg-white/95 p-6 shadow-2xl shadow-black/30 backdrop-blur-xl sm:p-10">
+            <div className="mb-8 flex items-center justify-between lg:hidden">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-500 font-black text-white">
+                  V
                 </div>
-                <span className="text-xs font-medium text-indigo-100/70">
-                  Prospects
+                <span className="font-bold text-slate-900">Valasys</span>
+              </div>
+              <ShieldCheck size={20} className="text-orange-500" />
+            </div>
+
+            <div>
+              <p className="text-sm font-semibold uppercase tracking-[0.18em] text-orange-600">
+                Welcome back
+              </p>
+              <h2 className="mt-2 text-3xl font-bold tracking-tight text-slate-950">
+                Sign in to your workspace
+              </h2>
+              <p className="mt-3 text-sm leading-6 text-slate-500">
+                Use your email address or username and password.
+              </p>
+            </div>
+
+            <form onSubmit={handleSubmit} className="mt-8 space-y-5">
+              {loginNotice && (
+                <div
+                  role="status"
+                  className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-700"
+                >
+                  {loginNotice}
+                </div>
+              )}
+
+              <label className="block">
+                <span className="mb-2 block text-sm font-semibold text-slate-700">
+                  Email or username
                 </span>
-              </div>
+                <div className="relative">
+                  <UserRound
+                    size={18}
+                    className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
+                  />
+                  <input
+                    type="text"
+                    value={identifier}
+                    onChange={(event) => setIdentifier(event.target.value)}
+                    placeholder="name@company.com or username"
+                    autoComplete="username"
+                    required
+                    className="min-h-12 w-full rounded-xl border border-slate-300 bg-slate-50 py-3 pl-11 pr-4 text-sm text-slate-950 outline-none transition placeholder:text-slate-400 focus:border-orange-500 focus:bg-white focus:ring-4 focus:ring-orange-100"
+                  />
+                </div>
+              </label>
 
-              <div className="divide-y divide-white/5 rounded-xl bg-[#04201f]/60">
-                {PREVIEW_ROWS.map((row) => (
-                  <div
-                    key={row.name}
-                    className="flex items-center gap-3 px-4 py-3.5"
+              <label className="block">
+                <span className="mb-2 block text-sm font-semibold text-slate-700">
+                  Password
+                </span>
+                <div className="relative">
+                  <Lock
+                    size={18}
+                    className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400"
+                  />
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    value={password}
+                    onChange={(event) => setPassword(event.target.value)}
+                    placeholder="Enter your password"
+                    autoComplete="current-password"
+                    required
+                    className="min-h-12 w-full rounded-xl border border-slate-300 bg-slate-50 py-3 pl-11 pr-12 text-sm text-slate-950 outline-none transition placeholder:text-slate-400 focus:border-orange-500 focus:bg-white focus:ring-4 focus:ring-orange-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((current) => !current)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    aria-pressed={showPassword}
+                    className="absolute inset-y-0 right-0 flex items-center px-4 text-slate-400 transition hover:text-orange-600 focus:outline-none focus-visible:text-orange-600"
                   >
-                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-indigo-400 to-violet-500 text-xs font-bold text-indigo-950">
-                      {initials(row.name)}
-                    </div>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-semibold text-white">
-                        {row.name}
-                      </p>
-                      <p className="truncate text-xs text-indigo-100/60">
-                        {row.company}
-                      </p>
-                    </div>
-                    <span
-                      className={`rounded-full px-2.5 py-1 text-xs font-medium ring-1 ring-inset ${TONES[row.tone]}`}
-                    >
-                      {row.status}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
+                    {showPassword ? <EyeOff size={20} /> : <Eye size={20} />}
+                  </button>
+                </div>
+              </label>
 
-            {/* floating accent card */}
-            <div className="absolute -bottom-8 -left-6 flex items-center gap-3 rounded-2xl bg-white px-4 py-3 shadow-xl shadow-black/30">
-              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-purple-100 text-purple-600">
-                <ShieldCheck size={20} />
-              </div>
-              <div>
-                <p className="text-sm font-semibold text-[#17243b]">
-                  Permissions applied
-                </p>
-                <p className="text-xs text-[#68778f]">
-                  You only see what your role allows
-                </p>
-              </div>
+              {error && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
+                >
+                  {error}
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={loading}
+                className="group flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-orange-600 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-orange-200 transition hover:bg-orange-700 focus:outline-none focus-visible:ring-4 focus-visible:ring-orange-200 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {loading ? (
+                  <>
+                    <Loader2 size={18} className="animate-spin" />
+                    Signing in…
+                  </>
+                ) : (
+                  <>
+                    Sign in
+                    <ArrowRight
+                      size={18}
+                      className="transition-transform group-hover:translate-x-1"
+                    />
+                  </>
+                )}
+              </button>
+            </form>
+
+            <div className="mt-8 flex items-center justify-center gap-2 text-xs text-slate-400">
+              <ShieldCheck size={15} className="text-orange-500" />
+              Protected by role-based access
             </div>
           </div>
-
-          <div className="max-w-md">
-            <h2 className="text-3xl font-bold leading-tight tracking-tight text-white xl:text-4xl">
-              Every prospect, company and teammate in one place.
-            </h2>
-            <p className="mt-4 text-sm leading-6 text-indigo-100/70">
-              Sign in to review your data, manage users and keep your team
-              working from the same view.
-            </p>
-          </div>
-        </div>
+        </section>
       </div>
-    </div>
+    </main>
   );
 }

@@ -33,6 +33,7 @@ import {
   calculateRAFeedbackKpi,
   findQualityTATRule,
   isManagerRpfCurrent,
+  isRectificationCampaignNameMatch,
   isAssignmentAuditUploadOnTime,
 } from "../utils/qualityManagementScoring.js";
 
@@ -60,6 +61,26 @@ const QUALITY_CAMPAIGN_KINDS_BY_TYPE = {
   "day-to-day": ["CD", "CDQA", "Calling File", "Webinar"],
   "lead-generation": ["Whitepaper", "MQL", "HQL", "SQL/BANT"],
 };
+const DEFAULT_FEEDBACK_MAPPING_SEEDS = [
+  ["Affan Shaikh", "VBS090"],
+  ["Affan Shaikh", "VM0306"],
+  ["Affan Shaikh", "VBS066"],
+  ["Affan Shaikh", "VM0301"],
+  ["Affan Shaikh", "VM0298"],
+  ["Nitin Deshmukh", "VM0222"],
+  ["Nitin Deshmukh", "VM0249"],
+  ["Nitin Deshmukh", "VM0299"],
+  ["Nitin Deshmukh", "VM0302"],
+  ["Nitin Deshmukh", "VM0220"],
+  ["Yusuf Shaikh", "VM0300"],
+  ["Yusuf Shaikh", "VBS134"],
+  ["Yusuf Shaikh", "VM0304"],
+  ["Yusuf Shaikh", "VM0297"],
+  ["Zaid Bhaldar", "VM0226"],
+  ["Zaid Bhaldar", "VBS0157"],
+  ["Zaid Bhaldar", "VM0305"],
+  ["Zaid Bhaldar", "VM0303"],
+];
 const isValidCampaignClassification = (campaignType, campaignKinds) =>
   QUALITY_CAMPAIGN_TYPES.includes(campaignType) &&
   campaignKinds.length > 0 &&
@@ -120,11 +141,6 @@ const getScoreLearningPercentage = (designation, existingScore) => {
   return existingScore?.learningPercentage ?? defaultPercentage;
 };
 const RA_DESIGNATIONS = ["Research Analyst", "Senior Research Analyst"];
-const RECTIFICATION_REVIEW_DESIGNATIONS = [
-  QUALITY_ANALYST_DESIGNATION,
-  SENIOR_QUALITY_ANALYST_DESIGNATION,
-  QUALITY_MANAGER_DESIGNATION,
-];
 const isOperationUser = (user) =>
   String(user?.department || "").trim().toLowerCase() === "operation";
 
@@ -435,6 +451,41 @@ const getSettings = async () => {
     settings.seniorTATPolicyVersion = 1;
     changed = true;
   }
+  if ((settings.feedbackMappingPolicyVersion || 0) < 1) {
+    settings.feedbackMappings ||= [];
+    if (!settings.feedbackMappings.length) {
+      const qualityAnalysts = await User.find({
+        designation: QUALITY_ANALYST_DESIGNATION,
+      }).select("_id name");
+      const resourceCodes = [
+        ...new Set(DEFAULT_FEEDBACK_MAPPING_SEEDS.map(([, code]) => code)),
+      ];
+      const resources = await User.find({
+        employeeCode: { $in: resourceCodes },
+      }).select("_id employeeCode");
+      const resourceByCode = new Map(
+        resources.map((resource) => [String(resource.employeeCode), resource]),
+      );
+      for (const [qaName, resourceCode] of DEFAULT_FEEDBACK_MAPPING_SEEDS) {
+        const normalizedQaName = qaName.toLowerCase();
+        const qa = qualityAnalysts.find((candidate) => {
+          const candidateName = String(candidate.name || "").toLowerCase();
+          return normalizedQaName
+            .split(/\s+/)
+            .every((namePart) => candidateName.includes(namePart));
+        });
+        const resource = resourceByCode.get(resourceCode);
+        if (qa && resource) {
+          settings.feedbackMappings.push({
+            qaEmployeeId: qa._id,
+            resourceEmployeeId: resource._id,
+          });
+        }
+      }
+    }
+    settings.feedbackMappingPolicyVersion = 1;
+    changed = true;
+  }
   settings.designations.forEach((config) => {
     if (
       QA_DESIGNATIONS.includes(config.designation) &&
@@ -540,6 +591,7 @@ const getSettings = async () => {
   if (changed) {
     settings.markModified("designations");
     settings.markModified("tatRules");
+    settings.markModified("feedbackMappings");
     await settings.save();
   }
   return settings;
@@ -624,6 +676,33 @@ const assertSeniorReviewerVisible = async (manager, employeeId) => {
 
 const getFeedbackScoring = (settings) => settings.feedbackScoring.toObject();
 
+const getMappedResourceIdsForQa = (settings, qaEmployeeId) =>
+  (settings.feedbackMappings || [])
+    .filter(
+      (mapping) =>
+        String(mapping.qaEmployeeId) === String(qaEmployeeId),
+    )
+    .map((mapping) => String(mapping.resourceEmployeeId));
+
+const assertRectificationQualityAccess = async (req, rectification) => {
+  if (isQualityManager(req.user) || isAdmin(req.user)) return;
+  if (isSeniorQualityEmployee(req.user)) return;
+  if (
+    req.user?.designation !== QUALITY_ANALYST_DESIGNATION ||
+    !isQualityEmployee(req.user)
+  ) {
+    fail("Only the mapped Quality Analyst or a manager can work on this rectification.", 403);
+  }
+  const settings = await getSettings();
+  const mappedResourceIds = getMappedResourceIdsForQa(
+    settings,
+    req.user._id,
+  );
+  if (!mappedResourceIds.includes(String(rectification.uploadedBy))) {
+    fail("This rectification belongs to a different Quality Analyst's reporting group.", 403);
+  }
+};
+
 const isDateInReportingMonth = (value, month, year) => {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return false;
@@ -686,6 +765,106 @@ const normalizeColumnName = (value) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "");
 
+const NP_PROMOTION_HEADERS = [
+  "Date",
+  "First Name",
+  "Last Name",
+  "Company Name",
+  "Job Title",
+  "Job Level",
+  "Email Address",
+  "Phone Number",
+  "Address 1",
+  "City",
+  "State",
+  "Zipcode",
+  "Country",
+  "Industry",
+  "Employee Size",
+  "Company Revenue",
+  "Lead Source",
+];
+
+const NP_PROMOTION_COLUMN_ALIASES = {
+  Date: ["date", "campaigndate", "createddate", "senddate"],
+  "First Name": ["firstname", "givenname", "firstnamegivenname"],
+  "Last Name": ["lastname", "surname", "familyname"],
+  "Company Name": ["companyname", "company", "accountname", "organization"],
+  "Job Title": ["jobtitle", "title", "designation"],
+  "Job Level": ["joblevel", "seniority", "level"],
+  "Email Address": ["emailaddress", "email", "workemail", "businessemail"],
+  "Phone Number": ["phonenumber", "phone", "mobile", "mobilephone", "contactnumber"],
+  "Address 1": ["address1", "address", "streetaddress", "street"],
+  "City": ["city", "town"],
+  "State": ["state", "province", "region"],
+  "Zipcode": ["zipcode", "postalcode", "zip", "pincode"],
+  "Country": ["country", "countryname"],
+  "Industry": ["industry", "industrytype"],
+  "Employee Size": ["employeesize", "employees", "companysize", "headcount"],
+  "Company Revenue": ["companyrevenue", "revenue", "annualrevenue"],
+  "Lead Source": ["leadsource", "source", "origin"],
+};
+
+const findSourceColumnIndex = (normalizedColumns, header) =>
+  normalizedColumns.findIndex(
+    (column) =>
+      column === normalizeColumnName(header) ||
+      NP_PROMOTION_COLUMN_ALIASES[header].includes(column),
+  );
+
+const buildNpPromotionWorkbook = async (file, month, year) => {
+  const sourcePath = path.resolve(STORAGE_DIR, file.storageKey);
+  if (path.dirname(sourcePath) !== STORAGE_DIR) {
+    fail("Invalid stored campaign file path.", 500);
+  }
+  const sourceBuffer = await fs.readFile(sourcePath);
+  const source = readQualityWorkbook(sourceBuffer, "Campaign workbook");
+  const sourceColumns = (source.rows[0] || []).map(normalizeColumnName);
+  const sourceColumnIndexes = Object.fromEntries(
+    NP_PROMOTION_HEADERS.map((header) => [
+      header,
+      findSourceColumnIndex(sourceColumns, header),
+    ]),
+  );
+  const sourceLeadRows = source.rows.slice(1).filter((row) =>
+    Array.isArray(row) &&
+    row.some(
+      (value) =>
+        value !== null &&
+        value !== undefined &&
+        String(value).trim() !== "",
+    ),
+  );
+  if (!sourceLeadRows.length) {
+    fail("The selected campaign contains no lead rows.", 409);
+  }
+  const fallbackDate = file.campaignDate || new Date(year, month - 1, 1);
+  const promotionRows = sourceLeadRows.map((sourceRow) =>
+    NP_PROMOTION_HEADERS.map((header) => {
+      const sourceIndex = sourceColumnIndexes[header];
+      if (header === "Date" && sourceIndex < 0) return fallbackDate;
+      return sourceIndex >= 0 ? sourceRow[sourceIndex] ?? "" : "";
+    }),
+  );
+  const outputWorkbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(
+    outputWorkbook,
+    XLSX.utils.aoa_to_sheet([NP_PROMOTION_HEADERS, ...promotionRows]),
+    "NP Promotion",
+  );
+  const buffer = XLSX.write(outputWorkbook, {
+    bookType: "xlsx",
+    type: "buffer",
+    cellDates: true,
+  });
+  const safeCampaignName = file.campaignName.replace(/[<>:"/\\|?*]/g, "_");
+  return {
+    buffer,
+    leadCount: promotionRows.length,
+    originalName: `${safeCampaignName} - NP Promotion.xlsx`,
+  };
+};
+
 const normalizeRectificationIdentity = (value) =>
   String(value || "")
     .trim()
@@ -722,14 +901,27 @@ const findCampaignFilesForRectification = async (campaignName, month, year) => {
     ],
   }).lean();
   if (!normalizedName) return files;
-  return files.filter(
+  const exactMatches = files.filter(
     (file) =>
       String(file.campaignName || "").trim().toLowerCase() === normalizedName,
   );
+  if (exactMatches.length) return exactMatches;
+  return files.filter((file) =>
+    [file.campaignName, file.campaignKey, file.campaignId].some((candidate) =>
+      isRectificationCampaignNameMatch(campaignName, candidate),
+    ),
+  );
 };
 
-const buildRectificationPreview = async ({ buffer, month, year }) => {
-  const { rows } = readQualityWorkbook(buffer, "Rectification workbook");
+export const buildRectificationPreview = async ({
+  buffer,
+  rows: providedRows,
+  month,
+  year,
+}) => {
+  const { rows } = providedRows
+    ? { rows: providedRows }
+    : readQualityWorkbook(buffer, "Rectification workbook");
   if (rows.length < 2) {
     fail("The rectification workbook contains no lead rows.");
   }
@@ -902,6 +1094,241 @@ const buildRectificationPreview = async ({ buffer, month, year }) => {
     }
   }
   return { changes, unmatchedRows };
+};
+
+const buildRectificationChangesFromReview = async ({
+  rows,
+  month,
+  year,
+}) => {
+  const headers = (rows[0] || []).map((value, index) =>
+    String(value || `Column ${index + 1}`).trim(),
+  );
+  const normalizedHeaders = headers.map(normalizeColumnName);
+  const getIndex = (name) => normalizedHeaders.indexOf(normalizeColumnName(name));
+  const campaignIndex = getIndex("Campaign");
+  const codeIndex = getIndex("Employee Code");
+  const nameIndex = getIndex("Employee Name");
+  const emailIndex = getIndex("Lead Email Address");
+  const linkedInIndex = getIndex("LinkedIn Profile Link");
+  const fieldIndex = getIndex("Field / Column");
+  const proposedIndex = getIndex("Proposed value (green)");
+  const campaignRowIndex = getIndex("Campaign row");
+  if (
+    campaignIndex < 0 ||
+    fieldIndex < 0 ||
+    proposedIndex < 0 ||
+    campaignRowIndex < 0
+  ) {
+    fail("The updated review workbook is missing required Field Changes columns.");
+  }
+  const changes = [];
+  const seen = new Set();
+  for (const [rowOffset, row] of rows.slice(1).entries()) {
+    if (
+      !row.some(
+        (value) =>
+          value !== null &&
+          value !== undefined &&
+          String(value).trim() !== "",
+      )
+    ) {
+      continue;
+    }
+    const campaignName = String(row[campaignIndex] || "").trim();
+    const employeeCode = codeIndex >= 0 ? String(row[codeIndex] || "").trim() : "";
+    const employeeName = nameIndex >= 0 ? String(row[nameIndex] || "").trim() : "";
+    const leadEmailAddress =
+      emailIndex >= 0 ? String(row[emailIndex] || "").trim() : "";
+    const linkedInProfileLink =
+      linkedInIndex >= 0 ? String(row[linkedInIndex] || "").trim() : "";
+    const columnName = String(row[fieldIndex] || "").trim();
+    const after = row[proposedIndex];
+    const sourceRowIndex = Number(row[campaignRowIndex]);
+    if (
+      !campaignName ||
+      !columnName ||
+      after === null ||
+      after === undefined ||
+      String(after).trim() === "" ||
+      !Number.isInteger(sourceRowIndex) ||
+      sourceRowIndex < 1
+    ) {
+      fail(`Field Changes row ${rowOffset + 2} is incomplete.`);
+    }
+    const files = await findCampaignFilesForRectification(
+      campaignName,
+      month,
+      year,
+    );
+    if (!files.length) {
+      fail(`No campaign file was found for ${campaignName}.`);
+    }
+    let resolved;
+    for (const file of files) {
+      const sourceBuffer = await fs.readFile(
+        path.resolve(STORAGE_DIR, file.storageKey),
+      );
+      const source = readQualityWorkbook(sourceBuffer, "Campaign workbook");
+      const sourceHeaders = (source.rows[0] || []).map((value, index) =>
+        String(value || `Column ${index + 1}`).trim(),
+      );
+      const sourceNormalized = sourceHeaders.map(normalizeColumnName);
+      const sourceColumnIndex = sourceNormalized.indexOf(
+        normalizeColumnName(columnName),
+      );
+      const sourceRow = source.rows[sourceRowIndex];
+      if (sourceColumnIndex < 0 || !sourceRow) continue;
+      const identityMatches =
+        (linkedInProfileLink &&
+          sourceNormalized.some(
+            (name, index) =>
+              ["linkedinprofilelink", "linkedinprofilelinksn"].includes(name) &&
+              normalizeRectificationIdentity(sourceRow[index]) ===
+                normalizeRectificationIdentity(linkedInProfileLink),
+          )) ||
+        (leadEmailAddress &&
+          sourceNormalized.some(
+            (name, index) =>
+              ["emailaddress", "originalauditedemail"].includes(name) &&
+              normalizeRectificationIdentity(sourceRow[index]) ===
+                normalizeRectificationIdentity(leadEmailAddress),
+          ));
+      const codeIndexInSource = sourceNormalized.indexOf("employeecode");
+      const nameIndexInSource = sourceNormalized.indexOf("employeename");
+      const employeeMatches =
+        codeIndexInSource >= 0 &&
+        String(sourceRow[codeIndexInSource] || "").trim() === employeeCode &&
+        (
+          nameIndexInSource < 0 ||
+          String(sourceRow[nameIndexInSource] || "").trim().toLowerCase() ===
+            employeeName.toLowerCase()
+        );
+      if (!identityMatches && !employeeMatches) continue;
+      resolved = {
+        file,
+        sourceColumnIndex,
+        sourceRowIndex,
+        before: sourceRow[sourceColumnIndex] ?? "",
+      };
+      break;
+    }
+    if (!resolved) {
+      fail(
+        `Field Changes row ${rowOffset + 2} did not match a campaign lead.`,
+      );
+    }
+    const key = `${resolved.file._id}:${sourceRowIndex}:${resolved.sourceColumnIndex}`;
+    if (seen.has(key)) {
+      fail(`Field Changes row ${rowOffset + 2} duplicates another change.`);
+    }
+    seen.add(key);
+    changes.push({
+      fileId: resolved.file._id,
+      campaignName: resolved.file.campaignName,
+      sourceRowIndex,
+      sourceColumnIndex: resolved.sourceColumnIndex,
+      columnName,
+      employeeCode,
+      employeeName,
+      leadEmailAddress,
+      linkedInProfileLink,
+      before: resolved.before,
+      after,
+    });
+  }
+  return changes;
+};
+
+const prepareQaCommentRectificationUpdates = async (file, changes, actorId) => {
+  const assignments = await QualityAssignment.find({ fileId: file._id });
+  const prepared = [];
+  for (const assignment of assignments) {
+    const latestQaComment = getLatestAuditUpload(assignment, "qa-comment");
+    if (!latestQaComment) continue;
+    const resolvedPath = path.resolve(STORAGE_DIR, latestQaComment.storageKey);
+    if (path.dirname(resolvedPath) !== STORAGE_DIR) {
+      fail("Invalid stored QA comment workbook path.", 500);
+    }
+    const source = readQualityWorkbook(
+      await fs.readFile(resolvedPath),
+      "QA comment workbook",
+    );
+    const headers = (source.rows[0] || []).map((value, index) =>
+      String(value || `Column ${index + 1}`).trim(),
+    );
+    const normalizedHeaders = headers.map(normalizeColumnName);
+    const linkedInIndexes = [
+      "linkedinprofilelink",
+      "linkedinprofilelinksn",
+    ]
+      .map((name) => normalizedHeaders.indexOf(name))
+      .filter((index) => index >= 0);
+    const emailIndexes = ["emailaddress", "originalauditedemail"]
+      .map((name) => normalizedHeaders.indexOf(name))
+      .filter((index) => index >= 0);
+    const codeIndex = normalizedHeaders.indexOf("employeecode");
+    const nameIndex = normalizedHeaders.indexOf("employeename");
+    let changed = false;
+    for (const change of changes) {
+      const matchingRowIndex = source.rows.slice(1).findIndex((row) => {
+        const identityMatches =
+          (
+            normalizeRectificationIdentity(change.linkedInProfileLink) &&
+            linkedInIndexes.some(
+              (index) =>
+                normalizeRectificationIdentity(row[index]) ===
+                normalizeRectificationIdentity(change.linkedInProfileLink),
+            )
+          ) ||
+          (
+            normalizeRectificationIdentity(change.leadEmailAddress) &&
+            emailIndexes.some(
+              (index) =>
+                normalizeRectificationIdentity(row[index]) ===
+                normalizeRectificationIdentity(change.leadEmailAddress),
+            )
+          );
+        const employeeMatches =
+          codeIndex >= 0 &&
+          String(row[codeIndex] || "").trim() ===
+            String(change.employeeCode || "").trim();
+        const nameMatches =
+          nameIndex >= 0 &&
+          String(row[nameIndex] || "").trim().toLowerCase() ===
+            String(change.employeeName || "").trim().toLowerCase();
+        return identityMatches || (employeeMatches && nameMatches);
+      });
+      if (matchingRowIndex < 0) continue;
+      const sourceColumnIndex = normalizedHeaders.indexOf(
+        normalizeColumnName(change.columnName),
+      );
+      if (sourceColumnIndex < 0) continue;
+      source.rows[matchingRowIndex + 1][sourceColumnIndex] = change.after;
+      changed = true;
+    }
+    if (!changed) continue;
+    const updatedWorkbook = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(
+      updatedWorkbook,
+      XLSX.utils.aoa_to_sheet(source.rows),
+      source.sheetName,
+    );
+    const buffer = XLSX.write(updatedWorkbook, {
+      type: "buffer",
+      bookType: "xlsx",
+      cellDates: true,
+    });
+    prepared.push({
+      assignment,
+      buffer,
+      originalName: `${path.parse(latestQaComment.originalName).name} - rectified.xlsx`,
+      size: buffer.length,
+      uploadedAt: new Date(),
+      uploadedBy: actorId,
+    });
+  }
+  return prepared;
 };
 
 const getEmployeeFeedbackKpi = async (employeeId, month, year) => {
@@ -1256,6 +1683,7 @@ export const listQualityUsers = async (req, res, next) => {
 export const getQualityFeedbackOptions = async (req, res, next) => {
   try {
     const manager = isQualityManager(req.user);
+    const settings = await getSettings();
     const qualityAnalysts = manager
       ? (await getVisibleUsers(req.user)).filter(
           (employee) => employee.designation === QUALITY_ANALYST_DESIGNATION,
@@ -1265,7 +1693,14 @@ export const getQualityFeedbackOptions = async (req, res, next) => {
     const researchResources = await User.find(resourceQuery)
       .select("name username email employeeCode designation managerId")
       .sort("name");
-    res.json({ qualityAnalysts, researchResources });
+    res.json({
+      qualityAnalysts,
+      researchResources,
+      feedbackMappings: (settings.feedbackMappings || []).map((mapping) => ({
+        qaEmployeeId: mapping.qaEmployeeId,
+        resourceEmployeeId: mapping.resourceEmployeeId,
+      })),
+    });
   } catch (error) {
     next(error);
   }
@@ -1354,10 +1789,20 @@ export const saveQualityFeedbackTracker = async (req, res, next) => {
     if (!Number.isInteger(month) || !Number.isInteger(year)) {
       fail("Month and year must be whole numbers.");
     }
-    if (!Array.isArray(req.body.assignedRaIds) || !req.body.assignedRaIds.length) {
-      fail("Assign at least one Research Analyst resource for this month.");
+    const settings = await getSettings();
+    const resourceIds = [
+      ...new Set(
+        (settings.feedbackMappings || [])
+          .filter(
+            (mapping) =>
+              String(mapping.qaEmployeeId) === String(employee._id),
+          )
+          .map((mapping) => String(mapping.resourceEmployeeId)),
+      ),
+    ];
+    if (!resourceIds.length) {
+      fail("Add at least one assigned RA/LGE/EME resource for this Quality Analyst in Quality Management settings.");
     }
-    const resourceIds = [...new Set(req.body.assignedRaIds.map(String))];
     if (resourceIds.some((resourceId) => !mongoose.isValidObjectId(resourceId))) {
       fail("Select valid Research Analyst resources.");
     }
@@ -1367,7 +1812,7 @@ export const saveQualityFeedbackTracker = async (req, res, next) => {
     };
     const resources = await User.find(resourceQuery).select("_id");
     if (resources.length !== resourceIds.length) {
-      fail("Select only Research Analysts in your team.");
+      fail("The Quality settings mapping contains an invalid Operation resource.");
     }
 
     let tracker = await QualityFeedbackTracker.findOne({
@@ -1394,7 +1839,6 @@ export const saveQualityFeedbackTracker = async (req, res, next) => {
       tracker.updatedBy = req.user._id;
       await tracker.save();
     } else {
-      const settings = await getSettings();
       tracker = await QualityFeedbackTracker.create({
         employeeId: employee._id,
         managerId: req.user._id,
@@ -2501,10 +2945,16 @@ export const uploadQualityRectification = async (req, res, next) => {
     await fs.writeFile(path.resolve(STORAGE_DIR, storageKey), req.file.buffer, {
       flag: "wx",
     });
+    const settings = await getSettings();
+    const mappedQaId = (settings.feedbackMappings || []).find(
+      (mapping) =>
+        String(mapping.resourceEmployeeId) === String(req.user._id),
+    )?.qaEmployeeId;
     const rectification = await QualityRectification.create({
       month,
       year,
       uploadedBy: req.user._id,
+      assignedTo: mappedQaId || null,
       originalName: path.basename(req.file.originalname),
       storageKey,
       size: req.file.size,
@@ -2512,7 +2962,17 @@ export const uploadQualityRectification = async (req, res, next) => {
       unmatchedRows: preview.unmatchedRows,
     });
     const reviewers = await User.find({
-      designation: { $in: RECTIFICATION_REVIEW_DESIGNATIONS },
+      $or: [
+        ...(mappedQaId ? [{ _id: mappedQaId }] : []),
+        {
+          designation: {
+            $in: [
+              SENIOR_QUALITY_ANALYST_DESIGNATION,
+              QUALITY_MANAGER_DESIGNATION,
+            ],
+          },
+        },
+      ],
     }).select("_id");
     await notifyUsers(
       req,
@@ -2525,6 +2985,76 @@ export const uploadQualityRectification = async (req, res, next) => {
   }
 };
 
+export const uploadQualityRectificationReview = async (req, res, next) => {
+  try {
+    if (!isQualityEmployee(req.user) && !isQualityManager(req.user) && !isAdmin(req.user)) {
+      fail("Only a Quality reviewer can upload an updated rectification review.", 403);
+    }
+    if (!req.file?.buffer) fail("Choose the updated color-coded review workbook.");
+    const rectification = await QualityRectification.findById(
+      req.params.rectificationId,
+    );
+    if (!rectification) fail("Rectification workbook not found.", 404);
+    await assertRectificationQualityAccess(req, rectification);
+    if (
+      rectification.status !== "pending" &&
+      (
+        rectification.status !== "in_review" ||
+        String(rectification.workingBy) !== String(req.user._id)
+      )
+    ) {
+      fail("Only pending or currently claimed rectifications can receive an updated review.", 409);
+    }
+    let workbook;
+    try {
+      workbook = XLSX.read(req.file.buffer, {
+        type: "buffer",
+        cellDates: true,
+      });
+    } catch {
+      fail("The updated review workbook is not a valid Excel file.");
+    }
+    const originalRectificationSheetName =
+      workbook.SheetNames.find(
+        (name) => normalizeColumnName(name) === "originalrectification",
+      ) || null;
+    const sheetName = originalRectificationSheetName || workbook.SheetNames[0];
+    if (!sheetName) fail("The updated review workbook has no worksheet.");
+    const rows = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
+      header: 1,
+      blankrows: false,
+      raw: true,
+    });
+    if (originalRectificationSheetName) {
+      const preview = await buildRectificationPreview({
+        rows,
+        month: rectification.month,
+        year: rectification.year,
+      });
+      rectification.changes = preview.changes;
+      rectification.unmatchedRows = preview.unmatchedRows;
+      rectification.markModified("changes");
+      rectification.markModified("unmatchedRows");
+      await rectification.save();
+      res.json({ rectification });
+      return;
+    }
+    const changes = await buildRectificationChangesFromReview({
+      rows,
+      month: rectification.month,
+      year: rectification.year,
+    });
+    rectification.changes = changes;
+    rectification.unmatchedRows = [];
+    rectification.markModified("changes");
+    rectification.markModified("unmatchedRows");
+    await rectification.save();
+    res.json({ rectification });
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const listQualityRectifications = async (req, res, next) => {
   try {
     let query;
@@ -2532,8 +3062,20 @@ export const listQualityRectifications = async (req, res, next) => {
       query = { uploadedBy: req.user._id };
     } else if (isQualityManager(req.user) || isAdmin(req.user)) {
       query = {};
-    } else if (isQualityEmployee(req.user)) {
+    } else if (isSeniorQualityEmployee(req.user)) {
       query = {};
+    } else if (
+      req.user?.designation === QUALITY_ANALYST_DESIGNATION &&
+      isQualityEmployee(req.user)
+    ) {
+      const settings = await getSettings();
+      const mappedResourceIds = getMappedResourceIdsForQa(
+        settings,
+        req.user._id,
+      );
+      query = {
+        uploadedBy: { $in: mappedResourceIds },
+      };
     } else {
       fail("You cannot view rectification workbooks.", 403);
     }
@@ -2555,18 +3097,62 @@ export const downloadQualityRectification = async (req, res, next) => {
   try {
     const rectification = await QualityRectification.findById(req.params.rectificationId);
     if (!rectification) fail("Rectification workbook not found.", 404);
+    const isOperationOwner =
+      String(rectification.uploadedBy) === String(req.user._id);
     if (
       !isQualityManager(req.user) &&
       !isAdmin(req.user) &&
-      !isQualityEmployee(req.user) &&
-      String(rectification.uploadedBy) !== String(req.user._id) &&
-      String(rectification.assignedTo) !== String(req.user._id)
+      !isSeniorQualityEmployee(req.user) &&
+      !isOperationOwner
     ) {
-      fail("You cannot download this rectification workbook.", 403);
+      await assertRectificationQualityAccess(req, rectification);
     }
     const workbook = new ExcelJS.Workbook();
     workbook.creator = "Quality Management";
     workbook.created = new Date();
+    const sourceUploadBuffer = await fs.readFile(
+      path.resolve(STORAGE_DIR, rectification.storageKey),
+    );
+    const sourceUploadWorkbook = XLSX.read(sourceUploadBuffer, {
+      type: "buffer",
+      cellDates: false,
+    });
+    const sourceUploadSheetName = sourceUploadWorkbook.SheetNames[0];
+    if (!sourceUploadSheetName) {
+      fail("The stored rectification workbook has no worksheet.", 500);
+    }
+    const sourceUploadRows = XLSX.utils.sheet_to_json(
+      sourceUploadWorkbook.Sheets[sourceUploadSheetName],
+      {
+        header: 1,
+        blankrows: false,
+        raw: true,
+      },
+    );
+    const originalSheet = workbook.addWorksheet("Original Rectification", {
+      views: [{ state: "frozen", ySplit: 1 }],
+    });
+    sourceUploadRows.forEach((row) => originalSheet.addRow(row));
+    if (sourceUploadRows[0]?.length) {
+      originalSheet.getRow(1).font = {
+        bold: true,
+        color: { argb: "FFFFFFFF" },
+      };
+      originalSheet.getRow(1).fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb: "FF334155" },
+      };
+      sourceUploadRows[0].forEach((_, index) => {
+        originalSheet.getColumn(index + 1).width = Math.max(
+          14,
+          Math.min(
+            42,
+            String(sourceUploadRows[0][index] || "").length + 2,
+          ),
+        );
+      });
+    }
     const changesSheet = workbook.addWorksheet("Field Changes", {
       views: [{ state: "frozen", ySplit: 1 }],
     });
@@ -2677,6 +3263,7 @@ export const reanalyzeQualityRectification = async (req, res, next) => {
       req.params.rectificationId,
     );
     if (!rectification) fail("Rectification workbook not found.", 404);
+    await assertRectificationQualityAccess(req, rectification);
     if (rectification.status !== "pending") {
       fail("Release the rectification before rechecking its rows.", 409);
     }
@@ -2705,6 +3292,11 @@ export const claimQualityRectification = async (req, res, next) => {
       fail("Only a Quality Analyst or manager can work on rectification.", 403);
     }
     const action = req.body.action;
+    const rectificationForAccess = await QualityRectification.findById(
+      req.params.rectificationId,
+    );
+    if (!rectificationForAccess) fail("Rectification workbook not found.", 404);
+    await assertRectificationQualityAccess(req, rectificationForAccess);
     if (action === "start") {
       const rectification = await QualityRectification.findOneAndUpdate(
         {
@@ -2768,6 +3360,7 @@ export const reviewQualityRectification = async (req, res, next) => {
     }
     let rectification = await QualityRectification.findById(req.params.rectificationId);
     if (!rectification) fail("Rectification workbook not found.", 404);
+    await assertRectificationQualityAccess(req, rectification);
     const action = req.body.action;
     if (!["apply", "reject"].includes(action)) {
       fail("Choose apply or reject.");
@@ -2833,6 +3426,7 @@ export const reviewQualityRectification = async (req, res, next) => {
       changesByFile.get(key).push(change);
     });
     const preparedUpdates = [];
+    const preparedQaCommentUpdates = [];
     for (const [fileId, changes] of changesByFile) {
       const file = await QualityFile.findById(fileId);
       if (!file) fail("A linked campaign file no longer exists.", 404);
@@ -2857,6 +3451,13 @@ export const reviewQualityRectification = async (req, res, next) => {
       );
       const buffer = XLSX.write(updatedWorkbook, { type: "buffer", bookType: "xlsx" });
       preparedUpdates.push({ file, buffer });
+      preparedQaCommentUpdates.push(
+        ...(await prepareQaCommentRectificationUpdates(
+          file,
+          changes,
+          req.user._id,
+        )),
+      );
     }
     for (const { file, buffer } of preparedUpdates) {
       const storageKey = `${crypto.randomUUID()}.xlsx`;
@@ -2865,6 +3466,29 @@ export const reviewQualityRectification = async (req, res, next) => {
       file.size = buffer.length;
       file.contentHash = crypto.createHash("sha256").update(buffer).digest("hex");
       await file.save();
+    }
+    for (const prepared of preparedQaCommentUpdates) {
+      const storageKey = `${crypto.randomUUID()}.xlsx`;
+      await fs.writeFile(
+        path.resolve(STORAGE_DIR, storageKey),
+        prepared.buffer,
+        { flag: "wx" },
+      );
+      prepared.assignment.auditFileUploads.push({
+        storageKey,
+        originalName: prepared.originalName,
+        size: prepared.size,
+        fileType: "qa-comment",
+        uploadedAt: prepared.uploadedAt,
+        uploadedBy: prepared.uploadedBy,
+      });
+      appendAssignmentActivity(
+        prepared.assignment,
+        "rectification-applied",
+        req.user,
+        "QA comment workbook updated from an approved rectification.",
+      );
+      await prepared.assignment.save();
     }
     rectification.status = "applied";
     rectification.appliedAt = new Date();
@@ -4528,10 +5152,13 @@ export const reviewQualityAssignment = async (req, res, next) => {
 
 export const uploadAndAssignNewsletter = async (req, res, next) => {
   try {
-    if (!isQualityManager(req.user) && !isSeniorQualityEmployee(req.user)) {
-      fail("Only a Quality manager or Senior Quality Analyst can upload newsletter files.", 403);
+    if (!isQualityManager(req.user) && !isQualityEmployee(req.user)) {
+      fail("Only a Quality manager or Quality team member can upload newsletter files.", 403);
     }
-    if (!req.file) fail("Choose a Newsletter/Data Promotion Excel workbook.");
+    if (!req.file?.buffer) fail("Choose the generated NP Promotion Excel workbook.");
+    const file = await QualityFile.findById(req.body.fileId);
+    if (!file) fail("Select a campaign file.", 404);
+    await assertQualityFileAccess(req, file);
     const recipient = await User.findById(req.body.recipientId);
     if (!recipient || recipient.designation !== "Email Marketing Executive") {
       fail("Select an Email Marketing Executive.");
@@ -4543,12 +5170,15 @@ export const uploadAndAssignNewsletter = async (req, res, next) => {
 
     let workbook;
     try {
-      workbook = XLSX.read(req.file.buffer, { type: "buffer", cellDates: false });
+      workbook = XLSX.read(req.file.buffer, {
+        type: "buffer",
+        cellDates: false,
+      });
     } catch {
-      fail("The uploaded Newsletter/Data Promotion file is not a valid Excel workbook.");
+      fail("The uploaded NP Promotion workbook is not a valid Excel file.");
     }
     const sheetName = workbook.SheetNames[0];
-    if (!sheetName) fail("The workbook does not contain a worksheet.");
+    if (!sheetName) fail("The uploaded NP Promotion workbook has no worksheet.");
     const matrix = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], {
       header: 1,
       blankrows: false,
@@ -4557,12 +5187,43 @@ export const uploadAndAssignNewsletter = async (req, res, next) => {
     const columnNames = (matrix[0] || []).map(
       (value, index) => String(value || `Column ${index + 1}`).trim(),
     );
+    const normalizedColumns = columnNames.map(normalizeColumnName);
+    const missingHeaders = NP_PROMOTION_HEADERS.filter(
+      (header) =>
+        !normalizedColumns.includes(normalizeColumnName(header)),
+    );
+    if (missingHeaders.length) {
+      fail(
+        `The uploaded workbook is missing required NP Promotion columns: ${missingHeaders.join(", ")}.`,
+      );
+    }
+    if (!normalizedColumns.includes("assetname")) {
+      fail('Add an "Asset Name" column to the generated NP Promotion workbook before uploading.');
+    }
     const leadRows = matrix.slice(1).filter((row) =>
       Array.isArray(row) &&
-      row.some((value) => value !== null && value !== undefined && String(value).trim() !== ""),
+      row.some(
+        (value) =>
+          value !== null &&
+          value !== undefined &&
+          String(value).trim() !== "",
+      ),
     );
+    const generated = await buildNpPromotionWorkbook(file, month, year);
+    if (leadRows.length !== generated.leadCount) {
+      fail(
+        `The uploaded workbook has ${leadRows.length} lead rows; the selected campaign has ${generated.leadCount}. Keep every campaign lead row.`,
+      );
+    }
+    const assetNameIndex = normalizedColumns.indexOf("assetname");
+    const missingAssetNames = leadRows.filter(
+      (row) => String(row[assetNameIndex] || "").trim() === "",
+    ).length;
+    if (missingAssetNames) {
+      fail(`Enter Asset Name for every lead row (${missingAssetNames} missing).`);
+    }
     const originalName = path.basename(req.file.originalname);
-    const extension = path.extname(originalName).toLowerCase();
+    const extension = path.extname(originalName).toLowerCase() || ".xlsx";
     const storageKey = `${crypto.randomUUID()}${extension}`;
     await fs.mkdir(STORAGE_DIR, { recursive: true });
     const storedPath = path.resolve(STORAGE_DIR, storageKey);
@@ -4573,8 +5234,9 @@ export const uploadAndAssignNewsletter = async (req, res, next) => {
       const handoff = await QualityNewsletterHandoff.create({
         recipientId: recipient._id,
         sentBy: req.user._id,
+        fileId: file._id,
         title,
-        campaignName: title,
+        campaignName: file.campaignName,
         month,
         year,
         leadCount: leadRows.length,
@@ -4593,6 +5255,28 @@ export const uploadAndAssignNewsletter = async (req, res, next) => {
   }
 };
 
+export const generateNewsletterWorkbook = async (req, res, next) => {
+  try {
+    if (!isQualityManager(req.user) && !isQualityEmployee(req.user)) {
+      fail("Only a Quality manager or Quality team member can generate newsletter files.", 403);
+    }
+    const file = await QualityFile.findById(req.body.fileId);
+    if (!file) fail("Select a campaign file.", 404);
+    await assertQualityFileAccess(req, file);
+    const month = safeNumber(req.body.month, "Month", { min: 1, max: 12 });
+    const year = safeNumber(req.body.year, "Year", { min: 2000, max: 2100 });
+    const generated = await buildNpPromotionWorkbook(file, month, year);
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="${generated.originalName.replace(/["\\]/g, "_")}"`,
+    );
+    res.send(generated.buffer);
+  } catch (error) {
+    next(error);
+  }
+};
+
 export const listQualityNewsletterHandoffs = async (req, res, next) => {
   try {
     const month = req.query.month ? safeNumber(req.query.month, "Month", { min: 1, max: 12 }) : null;
@@ -4600,7 +5284,7 @@ export const listQualityNewsletterHandoffs = async (req, res, next) => {
     const query = {};
     if (month) query.month = month;
     if (year) query.year = year;
-    if (isSeniorQualityEmployee(req.user) && !isQualityManager(req.user)) {
+    if (isQualityEmployee(req.user) && !isQualityManager(req.user)) {
       query.sentBy = req.user._id;
     } else if (!isQualityManager(req.user) && !isAdmin(req.user)) {
       query.recipientId = req.user._id;
@@ -4623,7 +5307,9 @@ export const getQualityNewsletterHandoffRows = async (req, res, next) => {
     const canView =
       isQualityManager(req.user) ||
       isAdmin(req.user) ||
-      isSeniorQualityEmployee(req.user) ||
+      (isQualityEmployee(req.user) &&
+        (isSeniorQualityEmployee(req.user) ||
+          String(handoff.sentBy) === String(req.user._id))) ||
       String(handoff.recipientId) === String(req.user._id);
     if (!canView) fail("You cannot view this newsletter file.", 403);
     const offset = safeNumber(req.query.offset ?? 0, "Row offset", { min: 0 });
@@ -4677,6 +5363,9 @@ export const downloadQualityNewsletterHandoffFile = async (req, res, next) => {
     const canDownload =
       isQualityManager(req.user) ||
       isAdmin(req.user) ||
+      (isQualityEmployee(req.user) &&
+        (isSeniorQualityEmployee(req.user) ||
+          String(handoff.sentBy) === String(req.user._id))) ||
       String(handoff.recipientId) === String(req.user._id);
     if (!canDownload) fail("You cannot download this newsletter file.", 403);
     const resolvedPath = path.resolve(STORAGE_DIR, handoff.storageKey);
@@ -5358,7 +6047,23 @@ export const reviewQualityIssue = async (req, res, next) => {
 export const getQualitySettings = async (req, res, next) => {
   try {
     const settings = await getSettings();
-    res.json(settings);
+    const feedbackResourceOptions = await User.find({
+      department: "Operation",
+      designation: {
+        $in: [
+          "Research Analyst",
+          "Senior Research Analyst",
+          "Lead Generation Executive",
+          "Email Marketing Executive",
+        ],
+      },
+    })
+      .select("name username email employeeCode designation department")
+      .sort("name");
+    res.json({
+      ...settings.toObject(),
+      feedbackResourceOptions,
+    });
   } catch (error) {
     next(error);
   }
@@ -5444,6 +6149,62 @@ export const updateQualitySettings = async (req, res, next) => {
     }
     if (input.feedbackScoring !== undefined) {
       settings.feedbackScoring = normalizeFeedbackScoring(input.feedbackScoring);
+    }
+    if (Array.isArray(input.feedbackMappings)) {
+      const mappingIds = input.feedbackMappings.flatMap((mapping) => [
+        mapping.qaEmployeeId,
+        mapping.resourceEmployeeId,
+      ]);
+      if (
+        mappingIds.some(
+          (employeeId) => !mongoose.isValidObjectId(employeeId),
+        )
+      ) {
+        fail("QA reporting mappings require valid Quality Analyst and Operation resource users.");
+      }
+      const users = await User.find({ _id: { $in: mappingIds } }).select(
+        "_id designation department employeeCode",
+      );
+      const userById = new Map(
+        users.map((user) => [String(user._id), user]),
+      );
+      const seenMappings = new Set();
+      const seenResources = new Set();
+      const savedMappings = [];
+      for (const [index, mapping] of input.feedbackMappings.entries()) {
+        const qa = userById.get(String(mapping.qaEmployeeId));
+        const resource = userById.get(String(mapping.resourceEmployeeId));
+        if (!qa || qa.designation !== QUALITY_ANALYST_DESIGNATION) {
+          fail(`QA reporting mapping ${index + 1} requires a Quality Analyst.`);
+        }
+        if (
+          !resource ||
+          resource.department !== "Operation" ||
+          ![
+            "Research Analyst",
+            "Senior Research Analyst",
+            "Lead Generation Executive",
+            "Email Marketing Executive",
+          ].includes(resource.designation)
+        ) {
+          fail(`QA reporting mapping ${index + 1} requires an RA/LGE/EME Operation resource.`);
+        }
+        const key = `${String(qa._id)}:${String(resource._id)}`;
+        if (seenMappings.has(key)) {
+          fail(`QA reporting mapping ${index + 1} duplicates another assignment.`);
+        }
+        seenMappings.add(key);
+        if (seenResources.has(String(resource._id))) {
+          fail(`RA/LGE/EME resource ${resource.employeeCode || String(resource._id)} is already assigned to another Quality Analyst.`);
+        }
+        seenResources.add(String(resource._id));
+        savedMappings.push({
+          qaEmployeeId: qa._id,
+          resourceEmployeeId: resource._id,
+        });
+      }
+      settings.feedbackMappings = savedMappings;
+      settings.feedbackMappingPolicyVersion = 1;
     }
     if (Array.isArray(input.designations)) {
       if (input.designations.length !== 2 ||
@@ -5542,7 +6303,23 @@ export const updateQualitySettings = async (req, res, next) => {
     }
     settings.updatedBy = req.user._id;
     await settings.save();
-    res.json(settings);
+    const feedbackResourceOptions = await User.find({
+      department: "Operation",
+      designation: {
+        $in: [
+          "Research Analyst",
+          "Senior Research Analyst",
+          "Lead Generation Executive",
+          "Email Marketing Executive",
+        ],
+      },
+    })
+      .select("name username email employeeCode designation department")
+      .sort("name");
+    res.json({
+      ...settings.toObject(),
+      feedbackResourceOptions,
+    });
   } catch (error) {
     next(error);
   }

@@ -36,6 +36,7 @@ import {
   getQualityNewsletterHandoffs,
   getQualityNewsletterHandoffRows,
   downloadQualityNewsletterHandoffFile,
+  generateQualityNewsletterHandoff,
   uploadQualityNewsletterHandoff,
   finalizeQualityMonthlyScore,
   saveQualityManagerPoints,
@@ -642,6 +643,7 @@ export default function QualityManagementWorkspace({ tab }) {
   const [newsletterRowData, setNewsletterRowData] = useState(null);
   const [newsletterForm, setNewsletterForm] = useState({
     title: "",
+    campaignFileId: "",
     recipientId: "",
     file: null,
   });
@@ -718,7 +720,7 @@ export default function QualityManagementWorkspace({ tab }) {
         getQualityManagementIssues(),
         getQualityManagementSettings(),
         canCreateTasks ? getQualityManagementUsers() : Promise.resolve([]),
-        (manager || user?.designation === "Senior Quality Analyst")
+        (manager || qualityEmployee)
           ? getEmailMarketingRecipients()
           : Promise.resolve([]),
         getQualityNewsletterHandoffs({ month: period.month, year: period.year }),
@@ -790,15 +792,23 @@ export default function QualityManagementWorkspace({ tab }) {
         setFeedbackTrackerForm((current) => {
           const firstAnalyst = options.qualityAnalysts[0];
           const employeeId = current.employeeId || String(firstAnalyst?._id || "");
-          const currentTracker = trackers.find(
-            (tracker) => String(tracker.employeeId?._id || tracker.employeeId) === employeeId,
-          );
+          const mappedResourceIds = (options.feedbackMappings || [])
+            .filter(
+              (mapping) =>
+                String(mapping.qaEmployeeId?._id || mapping.qaEmployeeId) ===
+                employeeId,
+            )
+            .map((mapping) =>
+              String(
+                mapping.resourceEmployeeId?._id ||
+                  mapping.resourceEmployeeId ||
+                  "",
+              ),
+            );
           return {
             ...current,
             employeeId,
-            assignedRaIds: (currentTracker?.assignedRaIds || []).map((resource) =>
-              String(resource._id || resource),
-            ),
+            assignedRaIds: mappedResourceIds,
           };
         });
       }
@@ -1096,26 +1106,75 @@ export default function QualityManagementWorkspace({ tab }) {
   };
 
   const handleNewsletterUpload = (event) => {
-    event.preventDefault();
-    if (!newsletterForm.file || !newsletterForm.recipientId || !newsletterForm.title.trim()) {
-      toast.error("Title, recipient, and workbook are required.");
+    const file = event.target.files?.[0] || null;
+    if (!file) return;
+    if (!/\.(xls|xlsx)$/i.test(file.name)) {
+      toast.error("Choose an Excel workbook (.xls or .xlsx).");
+      event.target.value = "";
+      return;
+    }
+    if (
+      !newsletterForm.campaignFileId ||
+      !newsletterForm.recipientId ||
+      !newsletterForm.title.trim()
+    ) {
+      toast.error("Select the campaign, recipient, and campaign title first.");
+      event.target.value = "";
       return;
     }
     run(
       async () => {
         const handoff = await uploadQualityNewsletterHandoff({
           ...newsletterForm,
+          file,
           month: period.month,
           year: period.year,
         });
-        setNewsletterForm({ title: "", recipientId: "", file: null });
         setNewsletterHandoffs((current) => [
           handoff,
           ...current.filter((item) => String(item._id) !== String(handoff._id)),
         ]);
+        setNewsletterForm({
+          title: "",
+          campaignFileId: "",
+          recipientId: "",
+          file: null,
+        });
+        event.target.value = "";
       },
-      "Newsletter/Data Promotion file uploaded and assigned.",
+      "NP Promotion workbook uploaded and assigned.",
     );
+  };
+
+  const handleGenerateNewsletterDownload = async () => {
+    if (!newsletterForm.campaignFileId) {
+      toast.error("Select a campaign first.");
+      return;
+    }
+    try {
+      const blob = await generateQualityNewsletterHandoff({
+        fileId: newsletterForm.campaignFileId,
+        month: period.month,
+        year: period.year,
+      });
+      const campaign = files.find(
+        (file) => String(file._id) === newsletterForm.campaignFileId,
+      );
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${String(campaign?.campaignName || "Campaign").replace(/[<>:"/\\|?*]/g, "_")} - NP Promotion.xlsx`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast.success("NP Promotion Excel workbook generated and downloaded.");
+    } catch (error) {
+      toast.error(
+        error.response?.data?.message ||
+          "Unable to generate the NP Promotion workbook.",
+      );
+    }
   };
 
   const submitCampaignAssignment = async (leadRowIndices = []) => {
@@ -1556,6 +1615,12 @@ export default function QualityManagementWorkspace({ tab }) {
               : Number(rule.crossCheckHours),
           })),
           managerReviewMinutesUnder50: Number(settings.managerReviewMinutesUnder50),
+          feedbackMappings: (settings.feedbackMappings || []).map((mapping) => ({
+            qaEmployeeId: String(mapping.qaEmployeeId?._id || mapping.qaEmployeeId || ""),
+            resourceEmployeeId: String(
+              mapping.resourceEmployeeId?._id || mapping.resourceEmployeeId || "",
+            ),
+          })),
           feedbackScoring: {
             ...settings.feedbackScoring,
             maxPoints: Number(settings.feedbackScoring.maxPoints),
@@ -1993,6 +2058,7 @@ export default function QualityManagementWorkspace({ tab }) {
     handleDownloadCampaignWorkbook,
     handleRenameCampaign,
     handleDownloadNewsletter,
+    handleGenerateNewsletterDownload,
     handleFinalize,
     handleSaveManagerPoints,
     handleNewsletterUpload,
@@ -2031,6 +2097,7 @@ export default function QualityManagementWorkspace({ tab }) {
     optionalPersonName,
     pauseReason,
     pendingExtensions,
+    qualityEmployee,
     period,
     personEmail,
     personName,

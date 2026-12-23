@@ -168,6 +168,20 @@ export const isManagerRpfCurrent = (qaCommentUpload, rpfUpload) =>
         new Date(qaCommentUpload.uploadedAt).getTime(),
   );
 
+export const isRectificationCampaignNameMatch = (inputName, campaignName) => {
+  const normalize = (value) =>
+    String(value || "")
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "");
+  const input = normalize(inputName);
+  const candidate = normalize(campaignName);
+  if (!input || !candidate || Math.min(input.length, candidate.length) < 8) {
+    return false;
+  }
+  return input === candidate || candidate.includes(input) || input.includes(candidate);
+};
+
 export const calculateAssignmentDownloadDelayMinutes = ({
   assignedAt,
   downloadedAt,

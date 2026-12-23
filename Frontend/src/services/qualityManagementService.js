@@ -43,12 +43,20 @@ export const getQualityNewsletterHandoffs = (params = {}) =>
 export const uploadQualityNewsletterHandoff = (input) => {
   const formData = new FormData();
   formData.append("file", input.file);
+  formData.append("fileId", input.campaignFileId);
   formData.append("recipientId", input.recipientId);
   formData.append("title", input.title);
   formData.append("month", String(input.month));
   formData.append("year", String(input.year));
   return api.post(`${ROOT}/newsletter-handoffs`, formData).then((response) => response.data);
 };
+
+export const generateQualityNewsletterHandoff = (input) =>
+  api
+    .post(`${ROOT}/newsletter-handoffs/generate`, input, {
+      responseType: "blob",
+    })
+    .then((response) => response.data);
 
 export const getQualityNewsletterHandoffRows = (handoffId, params = {}) =>
   api
@@ -137,6 +145,14 @@ export const downloadQualityRectification = (rectificationId) =>
       responseType: "blob",
     })
     .then((response) => response.data);
+
+export const uploadQualityRectificationReview = (rectificationId, file) => {
+  const formData = new FormData();
+  formData.append("file", file);
+  return api
+    .post(`${ROOT}/rectifications/${rectificationId}/review-upload`, formData)
+    .then((response) => response.data);
+};
 
 export const reanalyzeQualityRectification = (rectificationId) =>
   api

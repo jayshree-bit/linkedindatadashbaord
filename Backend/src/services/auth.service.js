@@ -17,13 +17,22 @@ export const publicUser = (u) => ({
   role: u.role,
 });
 
-export const login = async (email, password) => {
+export const login = async (identifier, password) => {
+  const normalizedIdentifier = String(identifier || "").trim().toLowerCase();
+  if (!normalizedIdentifier) {
+    const e = new Error("Email or username is required");
+    e.status = 400;
+    throw e;
+  }
   const user = await User.findOne({
-    email: String(email).toLowerCase(),
+    $or: [
+      { email: normalizedIdentifier },
+      { username: normalizedIdentifier },
+    ],
   }).populate("role");
 
   if (!user || !(await bcrypt.compare(password, user.password))) {
-    const e = new Error("Invalid email or password");
+    const e = new Error("Invalid email/username or password");
     e.status = 401;
     throw e;
   }
